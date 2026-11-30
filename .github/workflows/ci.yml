@@ -14,11 +14,11 @@ jobs:
     name: Lint, tipos y simulador
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - run: uv sync --group dev
+      - run: uv sync --group dev --extra landcover
       - name: ruff
         run: uv run ruff check src tests
       - name: ty
@@ -31,8 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
       - run: uv sync --group dev
@@ -42,7 +42,7 @@ jobs:
         run: uv run python tests/smoke.py test-results
       - name: Capturas
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: capturas
           path: test-results/

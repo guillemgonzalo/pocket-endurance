@@ -69,7 +69,7 @@ def main():
                 b = p.chromium.launch(channel="chromium", args=["--use-angle=metal", "--ignore-gpu-blocklist"])
             else:
                 b = p.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
-            pg = b.new_page(viewport={"width": 960, "height": 600})
+            pg = b.new_page(viewport={"width": 960, "height": 600} if sys.platform == "darwin" else {"width": 640, "height": 400})  # CPU: menos píxeles
             pg.on("pageerror", lambda e: errs.append(f"JS: {e}"))
             pg.on("console", lambda m: errs.extend(
                 [f"consola: {m.text}"] if m.type == "error" and "Failed to load resource" not in m.text else []))  # red: "response"
@@ -85,7 +85,7 @@ def main():
             pg.reload()
             pg.wait_for_function("window.PE", timeout=20000)
             pg.evaluate("PE.G.view = 'globe'; PE.renderAll()")  # globo y acercar hasta que bajen teselas
-            pg.mouse.move(480, 300)
+            pg.mouse.move(300, 200)
             for _ in range(25):
                 pg.mouse.wheel(0, -400)
                 pg.wait_for_timeout(120)
