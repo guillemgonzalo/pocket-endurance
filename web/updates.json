@@ -1,0 +1,103 @@
+[
+  {
+    "v": "2026-11-30.14",
+    "cambios": [
+      "Mundo: al acercarte la cámara se inclina y ves las montañas en relieve.",
+      "Alrededor de Sebring el suelo del mundo sale de ESA WorldCover (bosque, cultivos, ciudad, agua…) pintado con los colores del juego.",
+      "Nueva vista TV: 9 cámaras fijas (meta, curvas, entrada y salida de boxes). Pulsa TV otra vez para cambiar de cámara; arrastra para girarla y usa la rueda para el zoom.",
+      "Botón de flecha junto a las vistas para recolocar la cámara.",
+      "Fuera el botón de cámara del panel de carrera y el indicador encima de tu coche."
+    ]
+  },
+  {
+    "v": "2026-11-30.13",
+    "cambios": [
+      "El globo es ahora un planeta por teselas: al acercarte carga más detalle y el relieve real (montañas en low poly con sombreado).",
+      "Bordes sin escalera: se pinta en píxel grande con suavizado, como un juego pixel art."
+    ]
+  },
+  {
+    "v": "2026-11-30.12",
+    "cambios": [
+      "Durante la carrera ya no se puede salir al mundo: sin botón MUNDO y la vista AÉREA no pasa al globo al alejarse"
+    ]
+  },
+  {
+    "v": "2026-11-30.11",
+    "cambios": [
+      "El suelo de Sebring es ahora uno solo, por teselas: se carga poco a poco y tiene más detalle cerca de la cámara y menos lejos, sin cortes",
+      "Más bosque y edificios alrededor del circuito, hasta unos 5 km"
+    ]
+  },
+  {
+    "v": "2026-11-30.10",
+    "cambios": [
+      "El suelo lejano de Sebring tiene el mismo detalle que el de cerca: ya no se nota el corte al alejarte",
+      "El relieve se funde con el suelo lejano en el borde"
+    ]
+  },
+  {
+    "v": "2026-11-30.9",
+    "cambios": [
+      "Árboles en todo el bosque de alrededor del circuito, no solo cerca de la pista"
+    ]
+  },
+  {
+    "v": "2026-11-30.8",
+    "cambios": [
+      "Sebring con los colores reales del satélite: al alejar la cámara el suelo encaja con el globo",
+      "El borde del parche del circuito en el globo se funde, ya no se ve el cuadrado",
+      "El globo de cerca se ve suavizado, sin píxeles gigantes"
+    ]
+  },
+  {
+    "v": "2026-11-30.7",
+    "cambios": [
+      "Aleja la vista AÉREA con la rueda y pasarás al globo sin cambiar de pantalla; acércate a Sebring en el globo y vuelves al circuito",
+      "El globo deja acercarse hasta ver el circuito, la pista y los edificios"
+    ]
+  },
+  {
+    "v": "2026-11-30.6",
+    "cambios": [
+      "Coches a tamaño real: antes eran el doble de grandes que la pista",
+      "En AÉREA los coches ya no se agrandan tanto al alejarse",
+      "SEGUIR encuadra mejor tu coche"
+    ]
+  },
+  {
+    "v": "2026-11-30.5",
+    "cambios": [
+      "Vista AÉREA nueva: cámara 3D que gira alrededor del circuito (arrastrar), se desplaza con el botón derecho y acerca con la rueda",
+      "Pulsar AÉREA vuelve a centrar la vista en el circuito"
+    ]
+  },
+  {
+    "v": "2026-11-30.4",
+    "cambios": [
+      "La línea de meta de Sebring ya cruza la pista de lado a lado (antes salía atravesada)"
+    ]
+  },
+  {
+    "v": "2026-11-30.3",
+    "cambios": [
+      "Circuito rehecho en 3D estilo Pocket Pilots: nada de fotos, césped pintado, asfalto oscuro y pianos rojo/blanco en las curvas",
+      "Pistas del aeropuerto, carreteras, aparcamientos y agua reales (OpenStreetMap)",
+      "Árboles low-poly, sombras y cielo con nubes"
+    ]
+  },
+  {
+    "v": "2026-11-30.2",
+    "cambios": [
+      "Aviso de actualización: el juego avisa cuando hay una versión nueva y la carga sin perder la partida"
+    ]
+  },
+  {
+    "v": "2026-11-30.1",
+    "cambios": [
+      "Circuito con la foto aérea real de Sebring al doble de detalle, en colores planos",
+      "Los coches corren por el trazado real y entran en el pit lane real",
+      "Menú de vistas abajo: PLANO, AÉREA y SEGUIR; arrastra para mover la cámara y usa la rueda para acercar"
+    ]
+  }
+]
