@@ -1,0 +1,5 @@
+#!/bin/sh
+# Rápido (< 2 s): lint y tipos del código Python. Saltar en un apuro: git commit --no-verify
+set -e
+uv run --group dev ruff check src tests
+uv run --group dev ty check src tests
