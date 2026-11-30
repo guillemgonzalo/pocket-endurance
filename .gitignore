@@ -1,0 +1,12 @@
+data/raw/*
+!data/raw/.gitkeep
+__pycache__/
+.DS_Store
+node_modules/
+.venv/
+.ruff_cache/
+.codegraph/
+test-results/
+_to_delete/
+CLAUDE.md
+.claude/
