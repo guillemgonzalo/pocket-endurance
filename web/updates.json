@@ -1,4 +1,5 @@
 [
+  {"v": "2026-12-01.4", "changes": ["Fixed a black screen when loading a race saved before the English version."]},
   {
     "v": "2026-12-01.3",
     "changes": [

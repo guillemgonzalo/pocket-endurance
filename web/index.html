@@ -1342,6 +1342,8 @@ function restore() {
   const g = st.G;
   Object.assign(G, {dev: !!g.dev, cls: g.cls || 'GTD', picks: g.picks || [2, 4, 6], livery: g.livery || 0, kit: g.kit || 'M', preset: PRESETS[g.preset] ? g.preset : 'Balanced', arrival: g.arrival || 0, extra: g.extra || 0});
   G.trans = g.trans ? TRANS.find(t => t.id === g.trans) || null : null;
+  const OLD = {Velocidad: 'Speed', Equilibrado: 'Balanced', Resistencia: 'Endurance'}; // presets of saves from before the English translation
+  if (st.R) for (const c of st.R.cars) c.preset = PRESETS[c.preset] ? c.preset : OLD[c.preset] || 'Balanced';
   if (g.phase === 'race' && st.R) {
     R = st.R; R.me = R.cars.find(c => c.me); G.phase = 'race'; G.view = 'track';
     CATCHUP = true; const target = Math.min(RACE, (Date.now() - R.startMs) / 1000 * MULT()); while (R.t < target - 1e-6 && !R.done) step(Math.min(10, target - R.t)); CATCHUP = false;
