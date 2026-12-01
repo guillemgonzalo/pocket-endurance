@@ -28,16 +28,15 @@ jobs:
 
   juego:
     name: El juego arranca y no pete (Chromium)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # En el Mac del equipo (runner propio con la etiqueta gpu): Chromium pinta con Metal, ≈ 20 s en vez de ≈ 4 min por CPU.
+    # Si el Mac está apagado, el trabajo espera en cola hasta que vuelva.
+    runs-on: [self-hosted, macOS, gpu]
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
       - run: uv sync --group dev
       - name: Instalar Chromium
-        run: uv run playwright install --with-deps chromium
+        run: uv run playwright install chromium
       - name: Prueba de humo
         run: uv run python tests/smoke.py test-results
       - name: Capturas
