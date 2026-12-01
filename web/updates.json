@@ -1,5 +1,13 @@
 [
   {
+    "v": "2026-12-01.2",
+    "changes": [
+      "New menu: a centred panel with your status, shortcuts to Team, Classes, Drivers, Logistics, Setup, World, Options and Credits, and the build number.",
+      "Restarting the game now asks you to tap twice.",
+      "Esc or tapping outside closes the menu."
+    ]
+  },
+  {
     "v": "2026-12-01.1",
     "changes": [
       "The whole game is now in English."
