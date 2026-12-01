@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   python:
-    name: Lint, tipos y simulador
+    name: Lint, types and simulator
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -23,25 +23,25 @@ jobs:
         run: uv run ruff check src tests
       - name: ty
         run: uv run ty check src tests
-      - name: Simulador de equilibrio
+      - name: Balance simulator
         run: uv run pe-sim --runs 30 --seed 1
 
-  juego:
-    name: El juego arranca y no pete (Chromium)
-    # En el Mac del equipo (runner propio con la etiqueta gpu): Chromium pinta con Metal, ≈ 20 s en vez de ≈ 4 min por CPU.
-    # Si el Mac está apagado, el trabajo espera en cola hasta que vuelva.
+  game:
+    name: Game starts without crashing (Chromium)
+    # On the team Mac (self-hosted runner labelled gpu): Chromium renders with Metal, ≈ 20 s instead of ≈ 4 min on CPU.
+    # If the Mac is off, the job waits in the queue until it is back.
     runs-on: [self-hosted, macOS, gpu]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - run: uv sync --group dev
-      - name: Instalar Chromium
+      - name: Install Chromium
         run: uv run playwright install chromium
-      - name: Prueba de humo
+      - name: Smoke test
         run: uv run python tests/smoke.py test-results
-      - name: Capturas
+      - name: Screenshots
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: capturas
+          name: screenshots
           path: test-results/

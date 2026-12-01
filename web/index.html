@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -148,7 +148,7 @@ button:focus-visible,.jr:focus-visible{outline:2px solid var(--amber);outline-of
 </style>
 </head>
 <body>
-<canvas id="gl" aria-label="Vista 3D del circuito de Sebring o del globo"></canvas>
+<canvas id="gl" aria-label="3D view of the Sebring circuit or the globe"></canvas>
 <div id="rain"></div>
 <div id="tl">
   <div class="ibs" id="ibs"></div>
@@ -162,7 +162,7 @@ button:focus-visible,.jr:focus-visible{outline:2px solid var(--amber);outline-of
 <div id="mapui" hidden></div>
 <div id="plan" hidden></div>
 <div class="pn" id="upd" hidden role="alertdialog" aria-labelledby="updT"></div>
-<div class="pn" id="vmenu" role="group" aria-label="Vista del circuito"></div>
+<div class="pn" id="vmenu" role="group" aria-label="Circuit view"></div>
 <script src="three.min.js"></script>
 <script src="world.js"></script>
 <script src="airports.js"></script>
@@ -170,54 +170,54 @@ button:focus-visible,.jr:focus-visible{outline:2px solid var(--amber);outline-of
 <script src="cities.js"></script>
 <script>
 {
-/* ================= datos ================= */
+/* ================= data ================= */
 const RACE = 12 * 3600, LAST = 11 * 3600;
 const CLASSES = {
-  GTP:      {base:108.5, tank:28, cars:11, fee:90000, lic:2, mult:2.5, tag:'t-red',   col:'#ff5a5f', short:'GTP',  desc:'Prototipo híbrido · 11 coches'},
-  LMP2:     {base:111.5, tank:30, cars:12, fee:50000, lic:1, mult:1.5, tag:'t-blue',  col:'#5aa9ff', short:'LMP2', desc:'ORECA privado · 12 coches'},
-  'GTD PRO':{base:121.5, tank:26, cars:13, fee:50000, lic:1, mult:1.5, tag:'t-amber', col:'#ffb340', short:'PRO',  desc:'GT3 todo pro · 13 coches'},
-  GTD:      {base:122.0, tank:26, cars:19, fee:20000, lic:0, mult:1,   tag:'t-green', col:'#4fd17a', short:'GTD',  desc:'GT3 pro-am · 19 coches'}
+  GTP:      {base:108.5, tank:28, cars:11, fee:90000, lic:2, mult:2.5, tag:'t-red',   col:'#ff5a5f', short:'GTP',  desc:'Hybrid prototype · 11 cars'},
+  LMP2:     {base:111.5, tank:30, cars:12, fee:50000, lic:1, mult:1.5, tag:'t-blue',  col:'#5aa9ff', short:'LMP2', desc:'Privateer ORECA · 12 cars'},
+  'GTD PRO':{base:121.5, tank:26, cars:13, fee:50000, lic:1, mult:1.5, tag:'t-amber', col:'#ffb340', short:'PRO',  desc:'All-pro GT3 · 13 cars'},
+  GTD:      {base:122.0, tank:26, cars:19, fee:20000, lic:0, mult:1,   tag:'t-green', col:'#4fd17a', short:'GTD',  desc:'Pro-am GT3 · 19 cars'}
 };
-const RULES = {GTP:'Tres pilotos de cualquier nivel', LMP2:'Al menos un Bronze, 3 h mínimo', 'GTD PRO':'Solo Gold y Platinum', GTD:'Un Bronze como mínimo, máx. un Platinum'};
-const LIC = [{name:'Regional', pts:0}, {name:'Nacional', pts:300}, {name:'Internacional', pts:800}];
+const RULES = {GTP:'Three drivers of any rating', LMP2:'At least one Bronze, 3 h minimum', 'GTD PRO':'Gold and Platinum only', GTD:'At least one Bronze, max. one Platinum'};
+const LIC = [{name:'Regional', pts:0}, {name:'National', pts:300}, {name:'International', pts:800}];
 const RAT = {Platinum:{pace:.992, err:.0008, cost:15000, tag:'t-grey', s:'PLAT'}, Gold:{pace:.996, err:.0012, cost:9000, tag:'t-amber', s:'GOLD'}, Silver:{pace:1, err:.002, cost:5000, tag:'t-blue', s:'SILV'}, Bronze:{pace:1.015, err:.004, cost:-3000, tag:'t-red', s:'BRNZ'}};
 const PRESETS = {
-  Velocidad:  {pace:.995, tyre:1.3, fuel:1.08, fail:2,  tag:'t-red',   s:'VEL', txt:'+0,5 % ritmo · neum. ×1,3 · consumo ×1,08', ch:[['r','Averías ×2'], ['r','Suspensión en baches']]},
-  Equilibrado:{pace:1,    tyre:1,   fuel:1,    fail:1,  tag:'t-grey',  s:'EQU', txt:'Sin ventajas ni riesgos extra', ch:[]},
-  Resistencia:{pace:1.003,tyre:.8,  fuel:.9,   fail:.4, tag:'t-green', s:'RES', txt:'−0,3 % ritmo · neum. ×0,8 · consumo ×0,9', ch:[['g','Averías ×0,4']]}
+  Speed:      {pace:.995, tyre:1.3, fuel:1.08, fail:2,  tag:'t-red',   s:'SPD', txt:'+0.5% pace · tyres ×1.3 · fuel ×1.08', ch:[['r','Failures ×2'], ['r','Suspension over bumps']]},
+  Balanced:   {pace:1,    tyre:1,   fuel:1,    fail:1,  tag:'t-grey',  s:'BAL', txt:'No extra advantages or risks', ch:[]},
+  Endurance:  {pace:1.003,tyre:.8,  fuel:.9,   fail:.4, tag:'t-green', s:'END', txt:'−0.3% pace · tyres ×0.8 · fuel ×0.9', ch:[['g','Failures ×0.4']]}
 };
 const DRIVERS = [
-  {n:'Lena Kraus', r:'Platinum', from:'Alemania'}, {n:'Tomás Reyes', r:'Platinum', from:'México'}, {n:'Marta Vidal', r:'Gold', from:'España'}, {n:'Jake Turner', r:'Gold', from:'EE. UU.'},
-  {n:'Paolo Ferri', r:'Silver', from:'Italia'}, {n:'Hugo Lenoir', r:'Silver', from:'Francia'}, {n:'Sam Oduya', r:'Bronze', from:'Reino Unido'}, {n:'Ricard Pons', r:'Bronze', from:'España'}
+  {n:'Lena Kraus', r:'Platinum', from:'Germany'}, {n:'Tomás Reyes', r:'Platinum', from:'Mexico'}, {n:'Marta Vidal', r:'Gold', from:'Spain'}, {n:'Jake Turner', r:'Gold', from:'USA'},
+  {n:'Paolo Ferri', r:'Silver', from:'Italy'}, {n:'Hugo Lenoir', r:'Silver', from:'France'}, {n:'Sam Oduya', r:'Bronze', from:'United Kingdom'}, {n:'Ricard Pons', r:'Bronze', from:'Spain'}
 ];
 const LIVERIES = [{n:'Vantor GT', c:'#ffe14d'}, {n:'Kestrel', c:'#f2f4f7'}, {n:'Orsa', c:'#ff7ad9'}, {n:'Bravura', c:'#6ff2ff'}];
 const AP = AIRPORTS.key, SEB = {lat: AP.KSEF.lat, lon: AP.KSEF.lon}, MCO = {code: 'KMCO', lat: AP.KMCO.lat, lon: AP.KMCO.lon};
 const APC = new Map(AIRPORTS.ap.map(a => [a[2], {lat: a[0], lon: a[1]}]));
 const KM = (a, b) => { const r = Math.PI / 180, dl = (b.lat - a.lat) * r, dn = (b.lon - a.lon) * r, x = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2; return 12742 * Math.asin(Math.sqrt(x)); };
-const km0 = n => Math.round(n).toLocaleString('es-ES') + ' km';
+const km0 = n => Math.round(n).toLocaleString('en-US') + ' km';
 const VEH = {
-  a330f: {kind:'air', tg:'AIRE', n:'Airbus A330-200F', note:'carguero bimotor · 870 km/h', kmh:870, range:8500, cost:40000, risk:.05, delay:2},
-  a300f: {kind:'air', tg:'AIRE', n:'Airbus A300-600F', note:'carguero veterano · 830 km/h', kmh:830, range:4800, cost:30000, risk:.08, delay:3},
-  volvo: {kind:'road', tg:'RUTA', n:'Volvo FH16', note:'1 conductor · descansos obligatorios', kmh:80, drivers:1, cost:8000, risk:.10, delay:2},
-  actros:{kind:'road', tg:'RUTA', n:'Mercedes-Benz Actros', note:'2 conductores · sin paradas largas', kmh:80, drivers:2, cost:12000, risk:.10, delay:2}
+  a330f: {kind:'air', tg:'AIR', n:'Airbus A330-200F', note:'twin-engine freighter · 870 km/h', kmh:870, range:8500, cost:40000, risk:.05, delay:2},
+  a300f: {kind:'air', tg:'AIR', n:'Airbus A300-600F', note:'veteran freighter · 830 km/h', kmh:830, range:4800, cost:30000, risk:.08, delay:3},
+  volvo: {kind:'road', tg:'ROAD', n:'Volvo FH16', note:'1 driver · mandatory rest stops', kmh:80, drivers:1, cost:8000, risk:.10, delay:2},
+  actros:{kind:'road', tg:'ROAD', n:'Mercedes-Benz Actros', note:'2 drivers · no long stops', kmh:80, drivers:2, cost:12000, risk:.10, delay:2}
 };
-const restH = (km, drivers) => drivers > 1 ? 0 : Math.floor(km / 80 / 11) * 10; // 1 conductor: 10 h de descanso cada 11 h al volante
-/* Transportes desde la base. Carretera: km reales (OSRM) si hay ruta por tierra a Sebring.
-   Aire: camión hasta el aeropuerto grande + vuelo a Orlando + 4 h de aduana + camión Orlando → Sebring. */
+const restH = (km, drivers) => drivers > 1 ? 0 : Math.floor(km / 80 / 11) * 10; // 1 driver: 10 h rest every 11 h at the wheel
+/* Transport from the base. Road: real km (OSRM) if there is an overland route to Sebring.
+   Air: truck to the large airport + flight to Orlando + 4 h of customs + truck Orlando → Sebring. */
 function transports(b) {
   if (!b) return [];
   const ap = APC.get(b.ap), fly = ap ? KM(ap, MCO) : 0, out = [];
   for (const [id, v] of Object.entries(VEH)) {
-    if (v.kind === 'road' && b.road) { const rest = restH(b.road, v.drivers); out.push(Object.assign({id}, v, {h: b.road / v.kmh + rest, km: b.road, detail: `${km0(b.road)} por carretera${rest ? ' · ' + rest + ' h de descanso' : ''}`})); }
-    if (v.kind === 'air' && fly > 300) { const stops = Math.floor(fly / v.range); out.push(Object.assign({id}, v, {h: b.apKm / 80 + fly / v.kmh + stops * 1.5 + 4 + CITIES.mco / 80, km: fly, detail: `${km0(b.apKm)} en camión a ${b.ap} · ${km0(fly)} de vuelo a ${MCO.code}${stops ? ' · escala técnica' : ''} · ${km0(CITIES.mco)} a Sebring`})); }
+    if (v.kind === 'road' && b.road) { const rest = restH(b.road, v.drivers); out.push(Object.assign({id}, v, {h: b.road / v.kmh + rest, km: b.road, detail: `${km0(b.road)} by road${rest ? ' · ' + rest + ' h of rest' : ''}`})); }
+    if (v.kind === 'air' && fly > 300) { const stops = Math.floor(fly / v.range); out.push(Object.assign({id}, v, {h: b.apKm / 80 + fly / v.kmh + stops * 1.5 + 4 + CITIES.mco / 80, km: fly, detail: `${km0(b.apKm)} by truck to ${b.ap} · ${km0(fly)} flight to ${MCO.code}${stops ? ' · fuel stop' : ''} · ${km0(CITIES.mco)} to Sebring`})); }
   }
   for (const t of out) t.h = Math.round(t.h * 10) / 10;
   return out;
 }
-const KITS = [{id:'S', n:'Kit pequeño', cost:5000, rep:1}, {id:'M', n:'Kit mediano', cost:10000, rep:2}, {id:'L', n:'Kit grande', cost:18000, rep:4}];
+const KITS = [{id:'S', n:'Small kit', cost:5000, rep:1}, {id:'M', n:'Medium kit', cost:10000, rep:2}, {id:'L', n:'Large kit', cost:18000, rep:4}];
 const TEAMS = ['Arrow','Coral','Delta','Everglade','Falcon','Gulfstream','Harbor','Ibis','Jetty','Key West','Lakeside','Mangrove','Night Owl','Orange Grove','Palmetto','Quay','Redline','Sawgrass','Tidewater','Ultra','Velo','Wildcat','Yucca','Zephyr'];
 const $ = id => document.getElementById(id);
-const fmt = n => (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('es-ES') + ' cr';
+const fmt = n => (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US') + ' cr';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ICON = {
   plane:'<path fill="currentColor" d="M19 10l-3-1.3h-4L7.5 2.5H5.6l2.2 6.2H4.4L2.8 6.7H1.6l.9 3.3-.9 3.3h1.2l1.6-2h3.4l-2.2 6.2h1.9l4.5-6.2h4z"/>',
@@ -233,17 +233,17 @@ const ICON = {
   map:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 5l5-2 6 2 5-2v12l-5 2-6-2-5 2z M7 3v12M13 5v12"/></svg>'
 };
 
-/* ================= guardado y estado ================= */
-let save = {money:150000, points:0, base:null}; // base: ciudad elegida {n, cc, lat, lon, road, ap, apKm, code}
+/* ================= save and state ================= */
+let save = {money:150000, points:0, base:null}; // base: chosen city {n, cc, lat, lon, road, ap, apKm, code}
 try {
   const s = JSON.parse(localStorage.getItem('pe-save') || 'null');
   if (s && typeof s.money === 'number' && s.base && typeof s.base === 'object') save = Object.assign(save, s);
-  else { localStorage.removeItem('pe-save'); localStorage.removeItem('pe-state'); } // partida antigua (bases fijas BCN/CLT): se empieza de cero
+  else { localStorage.removeItem('pe-save'); localStorage.removeItem('pe-state'); } // old save (fixed BCN/CLT bases): start from scratch
 } catch (e) {}
 let TRANS = transports(save.base);
 const persist = () => { try { localStorage.setItem('pe-save', JSON.stringify(save)); } catch (e) {} };
 const licLevel = () => save.points >= 800 ? 2 : save.points >= 300 ? 1 : 0;
-const G = {dev:false, phase:'paddock', tab:'clases', cls:'GTD', picks:[2, 4, 6], livery:0, trans:null, kit:'M', preset:'Equilibrado', unlock:false, view:'track', cam:'chase', trip:null, arrival:0, late:false, extra:0, menu:'', showBoard:false, showMini:innerWidth > 760};
+const G = {dev:false, phase:'paddock', tab:'classes', cls:'GTD', picks:[2, 4, 6], livery:0, trans:null, kit:'M', preset:'Balanced', unlock:false, view:'track', cam:'chase', trip:null, arrival:0, late:false, extra:0, menu:'', showBoard:false, showMini:innerWidth > 760};
 let R = null;
 const MULT = () => G.dev ? 60 : 1;
 const TZ = new Intl.DateTimeFormat('en-US', {timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short'});
@@ -263,23 +263,23 @@ function persistState() {
   } catch (e) {}
 }
 
-/* ================= reglas y costes ================= */
+/* ================= rules and costs ================= */
 function lineupError(cls, rs) {
-  if (rs.length !== 3) return `Elige ${3 - rs.length} piloto${3 - rs.length === 1 ? '' : 's'} más`;
+  if (rs.length !== 3) return `Pick ${3 - rs.length} more driver${3 - rs.length === 1 ? '' : 's'}`;
   const c = r => rs.filter(x => x === r).length;
-  if (cls === 'GTD PRO' && (c('Silver') || c('Bronze'))) return 'GTD PRO: solo Gold y Platinum';
-  if ((cls === 'LMP2' || cls === 'GTD') && !c('Bronze')) return cls + ': falta un piloto Bronze';
-  if (cls === 'GTD' && c('Platinum') > 1) return 'GTD: máximo un Platinum';
+  if (cls === 'GTD PRO' && (c('Silver') || c('Bronze'))) return 'GTD PRO: Gold and Platinum only';
+  if ((cls === 'LMP2' || cls === 'GTD') && !c('Bronze')) return cls + ': a Bronze driver is missing';
+  if (cls === 'GTD' && c('Platinum') > 1) return 'GTD: one Platinum at most';
   return '';
 }
 const driverCost = () => G.picks.reduce((s, i) => s + RAT[DRIVERS[i].r].cost, 0);
 const kitObj = () => KITS.find(k => k.id === G.kit);
 const totalCost = () => CLASSES[G.cls].fee + driverCost() + (G.trans ? G.trans.cost : 0) + kitObj().cost;
 
-/* ================= interfaz: botones arriba a la izquierda ================= */
+/* ================= interface: top-left buttons ================= */
 function renderIcons() {
   const btn = (id, ic, label, on) => `<button class="ib ${on ? 'on' : ''}" data-ib="${id}" aria-label="${label}">${ICON[ic]}<span>${label}</span></button>`;
-  $('ibs').innerHTML = btn('menu', 'menu', 'MENÚ', G.menu === 'menu') + btn('team', 'team', 'EQUIPO', G.menu === 'team') + (G.phase === 'race' ? '' : btn('world', 'world', 'MUNDO', G.view === 'globe')); // en carrera no se sale al mundo
+  $('ibs').innerHTML = btn('menu', 'menu', 'MENU', G.menu === 'menu') + btn('team', 'team', 'TEAM', G.menu === 'team') + (G.phase === 'race' ? '' : btn('world', 'world', 'WORLD', G.view === 'globe')); // no going out to the world during a race
   document.querySelectorAll('[data-ib]').forEach(b => b.onclick = () => {
     const k = b.dataset.ib;
     if (k === 'menu' || k === 'team') G.menu = G.menu === k ? '' : k;
@@ -289,25 +289,25 @@ function renderIcons() {
   const m = $('menu');
   m.hidden = !G.menu;
   if (G.menu === 'menu') {
-    m.innerHTML = `<div class="jt">Menú</div>
-      <button class="mb" id="mUnlock">${G.unlock ? '☑' : '☐'} Desbloquear todas las clases <span class="js">(modo pruebas)</span></button>
-      <button class="mb" id="mDev">${G.dev ? '☑' : '☐'} Tiempo ×60 <span class="js">(solo para probar; el juego va a tiempo real)</span></button>
-      <button class="mb" id="mReset">Reiniciar partida <span class="js">· 150.000 cr, sin puntos</span></button>
-      <p class="js" style="margin:0">Prototipo. Equipos, pilotos y marcas son ficticios. Todo corre en tiempo real y sigue avanzando con la página cerrada.</p>
-      <div class="grp" style="color:var(--amber)">DE DÓNDE SALE EL MUNDO</div>
-      <p class="js" style="margin:0">Imagen de la Tierra: NASA Earth Observatory, Blue Marble (dominio público) · Países y costas: Natural Earth (dominio público), vía world-atlas · Aeropuertos: OurAirports (dominio público) · Ciudades: Natural Earth (dominio público) · Rutas por carretera: OSRM sobre © colaboradores de OpenStreetMap · Trazado de Sebring: dibujado a partir del plano del circuito · Relieve: 3DEP, GMTED2010 y SRTM, cortesía del U.S. Geological Survey; Terrain Tiles accedido desde registry.opendata.aws/terrain-tiles · Bosque, hierba seca y arena clasificados a partir de ortoimágenes USDA NAIP (USGS The National Map, dominio público) · Trazado, pit lane, pistas del aeropuerto, carreteras, agua y edificios: © colaboradores de OpenStreetMap (ODbL) · Pendiente: meteo (NOAA AWC)</p>`;
+    m.innerHTML = `<div class="jt">Menu</div>
+      <button class="mb" id="mUnlock">${G.unlock ? '☑' : '☐'} Unlock all classes <span class="js">(test mode)</span></button>
+      <button class="mb" id="mDev">${G.dev ? '☑' : '☐'} Time ×60 <span class="js">(testing only; the game runs in real time)</span></button>
+      <button class="mb" id="mReset">Restart game <span class="js">· 150,000 cr, no points</span></button>
+      <p class="js" style="margin:0">Prototype. Teams, drivers and brands are fictional. Everything runs in real time and keeps going with the page closed.</p>
+      <div class="grp" style="color:var(--amber)">WHERE THE WORLD COMES FROM</div>
+      <p class="js" style="margin:0">Earth imagery: NASA Earth Observatory, Blue Marble (public domain) · Countries and coastlines: Natural Earth (public domain), via world-atlas · Airports: OurAirports (public domain) · Cities: Natural Earth (public domain) · Road routes: OSRM on © OpenStreetMap contributors · Sebring layout: drawn from the circuit map · Elevation: 3DEP, GMTED2010 and SRTM, courtesy of the U.S. Geological Survey; Terrain Tiles accessed from registry.opendata.aws/terrain-tiles · Forest, dry grass and sand classified from USDA NAIP orthoimagery (USGS The National Map, public domain) · Track, pit lane, airport runways, roads, water and buildings: © OpenStreetMap contributors (ODbL) · Land cover: ESA WorldCover 2021 (CC BY 4.0) · Pending: weather (NOAA AWC)</p>`;
     $('mUnlock').onclick = () => { G.unlock = !G.unlock; if (!G.unlock && CLASSES[G.cls].lic > licLevel()) G.cls = 'GTD'; renderAll(); };
     $('mDev').onclick = () => { const was = MULT(); G.dev = !G.dev; if (R && !R.done) R.startMs = Date.now() - R.t * 1000 / MULT(); if (G.trip) { const el = (Date.now() - G.trip.startMs) * was; G.trip.startMs = Date.now() - el / MULT(); } persistState(); renderAll(); };
     $('mReset').onclick = () => { save = {money:150000, points:0, base:save.base}; persist(); G.menu = ''; queue.length = 0; $('prompt').hidden = true; toPaddock(); };
   } else if (G.menu === 'team') {
     const lv = licLevel(), next = LIC[lv + 1];
-    m.innerHTML = `<div class="hd"><span class="code">${save.base ? esc(save.base.code) : '—'}</span><span class="nm">Tu equipo</span><span class="money">${fmt(save.money)}</span></div>
-      <div class="rl"><span>Licencia</span><b>${LIC[lv].name}</b></div><div class="rl"><span>Puntos</span><b>${save.points}</b></div>
-      ${next ? `<div class="prog"><i style="width:${Math.min(100, save.points / next.pts * 100)}%"></i></div><div class="js">${next.pts - save.points} puntos para la licencia ${next.name}</div>` : '<div class="js">Licencia máxima: puedes correr en GTP.</div>'}`;
+    m.innerHTML = `<div class="hd"><span class="code">${save.base ? esc(save.base.code) : '—'}</span><span class="nm">Your team</span><span class="money">${fmt(save.money)}</span></div>
+      <div class="rl"><span>Licence</span><b>${LIC[lv].name}</b></div><div class="rl"><span>Points</span><b>${save.points}</b></div>
+      ${next ? `<div class="prog"><i style="width:${Math.min(100, save.points / next.pts * 100)}%"></i></div><div class="js">${next.pts - save.points} points to the ${next.name} licence</div>` : '<div class="js">Top licence: you can race in GTP.</div>'}`;
   }
 }
 
-/* ================= interfaz: panel lateral ================= */
+/* ================= interface: side panel ================= */
 function header(code, name, money, sub) {
   return `<div class="hd"><span class="code">${code}</span><span class="nm">${name}</span><span class="money">${money}</span></div><div class="sub">${sub}</div>`;
 }
@@ -324,33 +324,33 @@ function renderSide() {
   side.hidden = false;
   if (G.phase === 'results') return renderResults();
   const lv = G.unlock ? 2 : licLevel(), base = save.base, locked = G.phase !== 'paddock';
-  const tabs = [['clases', 'Clases', 4], ['pilotos', 'Pilotos', 8], ['logistica', 'Logística', ''], ['setup', 'Setup', '']];
+  const tabs = [['classes', 'Classes', 4], ['drivers', 'Drivers', 8], ['logistics', 'Logistics', ''], ['setup', 'Setup', '']];
   let list = '';
-  if (G.tab === 'clases') {
-    list = Object.entries(CLASSES).map(([k, c]) => rowHTML({tag:c.tag, tg:c.short, t:k, em:c.lic ? 'LIC. ' + LIC[c.lic].name.toUpperCase() : '', s:c.desc, p:fmt(c.fee), ps:'premios ×' + String(c.mult).replace('.', ','), sel:G.cls === k, dis:c.lic > lv || locked, data:`data-c="${k}"`, ch:[[c.lic > lv ? 'r' : 'g', c.lic > lv ? 'Requiere licencia ' + LIC[c.lic].name : RULES[k]]]})).join('');
-  } else if (G.tab === 'pilotos') {
+  if (G.tab === 'classes') {
+    list = Object.entries(CLASSES).map(([k, c]) => rowHTML({tag:c.tag, tg:c.short, t:k, em:c.lic ? 'LIC. ' + LIC[c.lic].name.toUpperCase() : '', s:c.desc, p:fmt(c.fee), ps:'prizes ×' + c.mult, sel:G.cls === k, dis:c.lic > lv || locked, data:`data-c="${k}"`, ch:[[c.lic > lv ? 'r' : 'g', c.lic > lv ? 'Requires ' + LIC[c.lic].name + ' licence' : RULES[k]]]})).join('');
+  } else if (G.tab === 'drivers') {
     const err = lineupError(G.cls, G.picks.map(i => DRIVERS[i].r));
     list = `<div class="bar2"><span>${esc(G.cls)}: ${RULES[G.cls]}</span><span class="${err ? '' : 'gr'}">${G.picks.length}/3</span></div>` +
-      DRIVERS.map((d, i) => { const r = RAT[d.r]; return rowHTML({tag:r.tag, tg:r.s, t:d.n, s:`${d.r} · ${d.from}`, p:r.cost < 0 ? '+' + fmt(-r.cost) : fmt(r.cost), ps:r.cost < 0 ? 'patrocinio' : 'por carrera', sel:G.picks.includes(i), dis:locked, data:`data-d="${i}"`}); }).join('');
-  } else if (G.tab === 'logistica') {
-    list = !base || G.pickBase ? basePicker() : `<div class="grp">Transporte desde ${esc(base.n)} (${esc(base.cc)}) · el viaje dura horas reales</div>` +
-      TRANS.map(t => rowHTML({tag:'t-amber', tg:t.tg, t:t.n, em:t.note, s:`${t.detail} · ${Math.round(t.risk * 100)} % de retraso +${t.delay} h`, p:fmt(t.cost), ps:hm(t.h * 3600), sel:G.trans && G.trans.id === t.id, dis:locked, data:`data-t="${t.id}"`, ch:t.h < 12 ? [['g', 'Llega hoy']] : t.h < 48 ? [['a', 'Más de medio día']] : [['r', `Unos ${Math.round(t.h / 24)} días`]]})).join('') +
-      `<div class="grp">Recambios para reparar daños en carrera</div>` +
-      KITS.map(k => rowHTML({tag:'t-grey', tg:'KIT ' + k.id, t:k.n, s:`${k.rep} reparaci${k.rep > 1 ? 'ones' : 'ón'} en carrera`, p:fmt(k.cost), sel:G.kit === k.id, dis:locked, data:`data-k="${k.id}"`})).join('');
+      DRIVERS.map((d, i) => { const r = RAT[d.r]; return rowHTML({tag:r.tag, tg:r.s, t:d.n, s:`${d.r} · ${d.from}`, p:r.cost < 0 ? '+' + fmt(-r.cost) : fmt(r.cost), ps:r.cost < 0 ? 'sponsorship' : 'per race', sel:G.picks.includes(i), dis:locked, data:`data-d="${i}"`}); }).join('');
+  } else if (G.tab === 'logistics') {
+    list = !base || G.pickBase ? basePicker() : `<div class="grp">Transport from ${esc(base.n)} (${esc(base.cc)}) · the trip takes real hours</div>` +
+      TRANS.map(t => rowHTML({tag:'t-amber', tg:t.tg, t:t.n, em:t.note, s:`${t.detail} · ${Math.round(t.risk * 100)} % delay risk +${t.delay} h`, p:fmt(t.cost), ps:hm(t.h * 3600), sel:G.trans && G.trans.id === t.id, dis:locked, data:`data-t="${t.id}"`, ch:t.h < 12 ? [['g', 'Arrives today']] : t.h < 48 ? [['a', 'Over half a day']] : [['r', `About ${Math.round(t.h / 24)} days`]]})).join('') +
+      `<div class="grp">Spares to repair damage during the race</div>` +
+      KITS.map(k => rowHTML({tag:'t-grey', tg:'KIT ' + k.id, t:k.n, s:`${k.rep} repair${k.rep > 1 ? 's' : ''} during the race`, p:fmt(k.cost), sel:G.kit === k.id, dis:locked, data:`data-k="${k.id}"`})).join('');
     if (G.phase === 'trip' || G.phase === 'arrived') list = tripRows() + list;
   } else {
-    list = `<div class="grp">Preset de setup · se puede cambiar antes de salir</div>` +
+    list = `<div class="grp">Setup preset · can be changed before going out</div>` +
       Object.entries(PRESETS).map(([k, p]) => rowHTML({tag:p.tag, tg:p.s, t:k, s:p.txt, sel:G.preset === k, data:`data-p="${k}"`, ch:p.ch})).join('') +
-      `<div class="grp">Decoración · mismo rendimiento por BoP</div>` +
-      LIVERIES.map((l, i) => rowHTML({tag:'t-grey', tg:'GT3', t:l.n, s:`<span style="display:inline-block;width:10px;height:10px;background:${l.c};margin-right:6px"></span>color del coche`, sel:G.livery === i, dis:locked, data:`data-l="${i}"`})).join('');
+      `<div class="grp">Livery · same performance thanks to BoP</div>` +
+      LIVERIES.map((l, i) => rowHTML({tag:'t-grey', tg:'GT3', t:l.n, s:`<span style="display:inline-block;width:10px;height:10px;background:${l.c};margin-right:6px"></span>car colour`, sel:G.livery === i, dis:locked, data:`data-l="${i}"`})).join('');
   }
   const cta = ctaState();
-  side.innerHTML = header('SEB', 'Sebring', fmt(save.money), `12 h · 6,02 km · 17 curvas · ahora ${sebClock(Date.now())}`) +
+  side.innerHTML = header('SEB', 'Sebring', fmt(save.money), `12 h · 6.02 km · 17 turns · now ${sebClock(Date.now())}`) +
     `<div class="tabs">${tabs.map(([k, n, c]) => `<button data-tab="${k}" class="${G.tab === k ? 'on' : ''}">${n}${c ? `<small>(${c})</small>` : ''}</button>`).join('')}</div>
     <div class="list">${list}</div>
     <div class="ft"><button class="cta" id="cta" ${cta.dis ? 'disabled' : ''}>${cta.t}<small>${cta.s}</small></button>
-    <button class="sq" id="sqBase" ${locked ? 'disabled' : ''} aria-label="Cambiar base">BASE<br><b>${base ? esc(base.code) : '—'}</b></button></div>`;
-  side.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { G.tab = b.dataset.tab; if (G.tab === 'logistica' && G.phase === 'paddock') G.view = 'globe'; if (G.tab !== 'logistica' && G.phase === 'paddock') G.view = 'track'; renderAll(); });
+    <button class="sq" id="sqBase" ${locked ? 'disabled' : ''} aria-label="Change base">BASE<br><b>${base ? esc(base.code) : '—'}</b></button></div>`;
+  side.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { G.tab = b.dataset.tab; if (G.tab === 'logistics' && G.phase === 'paddock') G.view = 'globe'; if (G.tab !== 'logistics' && G.phase === 'paddock') G.view = 'track'; renderAll(); });
   side.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { G.cls = b.dataset.c; renderAll(); });
   side.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { const i = +b.dataset.d, k = G.picks.indexOf(i); if (k >= 0) G.picks.splice(k, 1); else if (G.picks.length < 3) G.picks.push(i); renderAll(); });
   side.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { G.trans = TRANS.find(t => t.id === b.dataset.t); renderAll(); });
@@ -358,25 +358,25 @@ function renderSide() {
   side.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { G.preset = b.dataset.p; renderAll(); });
   side.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { G.livery = +b.dataset.l; paintPlayer(); renderAll(); });
   $('cta').onclick = cta.go;
-  $('sqBase').onclick = () => { G.pickBase = !G.pickBase || !base; G.tab = 'logistica'; G.view = 'globe'; renderAll(); };
+  $('sqBase').onclick = () => { G.pickBase = !G.pickBase || !base; G.tab = 'logistics'; G.view = 'globe'; renderAll(); };
   if ($('bq')) bindPicker();
 }
-/* elegir la base: cualquier ciudad del mundo (Natural Earth), las más pobladas primero */
+/* pick the base: any city in the world (Natural Earth), most populated first */
 const fold = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 let CITY_IDX = null;
-const REG = new Intl.DisplayNames(['es'], {type: 'region'});
+const REG = new Intl.DisplayNames(['en'], {type: 'region'});
 CITIES.c.forEach(c => { if (/^[A-Z]{2}$/.test(c[1])) try { c[1] = REG.of(c[1]); } catch (e) {} });
 function basePicker() {
-  return `<div class="grp">Elige la ciudad de tu base · cualquier ciudad del mundo</div>
-    <input id="bq" class="bq" type="search" placeholder="Buscar ciudad o país" autocomplete="off" aria-label="Buscar ciudad" value="${esc(G.q || '')}"><div id="bres"></div>`;
+  return `<div class="grp">Pick your base city · any city in the world</div>
+    <input id="bq" class="bq" type="search" placeholder="Search city or country" autocomplete="off" aria-label="Search city" value="${esc(G.q || '')}"><div id="bres"></div>`;
 }
 function bindPicker() {
   const q = $('bq'), res = $('bres');
   const show = () => {
     G.q = q.value; const f = fold(q.value.trim()), hits = [];
-    CITY_IDX = CITY_IDX || CITIES.c.map(c => fold(c[0] + ' ' + c[1] + ' ' + (c[7] || '')));
+    CITY_IDX = CITY_IDX || CITIES.c.map(c => fold(c[0] + ' ' + c[1]));
     for (let i = 0; i < CITIES.c.length && hits.length < 30; i++) if (!f || CITY_IDX[i].includes(f)) hits.push(i);
-    res.innerHTML = hits.length ? hits.map(i => { const c = CITIES.c[i]; return rowHTML({tag: c[4] ? 't-green' : 't-blue', tg: c[4] ? 'RUTA' : 'AIRE', t: esc(c[0] + (c[7] ? ' · ' + c[7] : '')), em: esc(c[1]), s: c[4] ? `${km0(c[4])} por carretera a Sebring` : `sale por avión desde ${c[5]} · ${km0(c[6])} en camión`, sel: save.base && save.base.n === c[0] && save.base.lat === c[2], data: `data-city="${i}"`}); }).join('') : '<div class="js">Ninguna ciudad con ese nombre</div>';
+    res.innerHTML = hits.length ? hits.map(i => { const c = CITIES.c[i]; return rowHTML({tag: c[4] ? 't-green' : 't-blue', tg: c[4] ? 'ROAD' : 'AIR', t: esc(c[0]), em: esc(c[1]), s: c[4] ? `${km0(c[4])} by road to Sebring` : `flies out from ${c[5]} · ${km0(c[6])} by truck`, sel: save.base && save.base.n === c[0] && save.base.lat === c[2], data: `data-city="${i}"`}); }).join('') : '<div class="js">No city with that name</div>';
     res.querySelectorAll('[data-city]').forEach(b => b.onclick = () => setBase(CITIES.c[+b.dataset.city]));
   };
   q.oninput = show; show();
@@ -386,103 +386,103 @@ function setBase(c) {
   TRANS = transports(save.base); G.trans = null; G.pickBase = false; G.q = ''; persist(); buildRoute(); renderAll();
 }
 function ctaState() {
-  if (G.phase === 'trip') return {t:'Saltar viaje', s:`llegar ya a Sebring · quedan ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))}`, go:jumpTrip};
-  if (G.phase === 'arrived') return {t:'Salir a pista', s:`${G.preset} · 12 h en tiempo real`, go:startRace};
+  if (G.phase === 'trip') return {t:'Skip trip', s:`arrive at Sebring now · ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))} left`, go:jumpTrip};
+  if (G.phase === 'arrived') return {t:'Go on track', s:`${G.preset} · 12 h in real time`, go:startRace};
   const err = lineupError(G.cls, G.picks.map(i => DRIVERS[i].r));
-  if (err) return {t:err, s:'pestaña Pilotos', dis:true};
-  if (!save.base) return {t:'Elige tu base', s:'pestaña Logística', dis:true};
-  if (!G.trans) return {t:'Elige transporte', s:'pestaña Logística', dis:true};
+  if (err) return {t:err, s:'Drivers tab', dis:true};
+  if (!save.base) return {t:'Pick your base', s:'Logistics tab', dis:true};
+  if (!G.trans) return {t:'Pick transport', s:'Logistics tab', dis:true};
   const c = totalCost();
-  if (c > save.money) return {t:'Sin dinero suficiente', s:fmt(c) + ' necesarios', dis:true};
-  return {t:'Inscribirse y enviar', s:`${fmt(c)} · ${hm(G.trans.h * 3600)} a Sebring`, go:sendCargo};
+  if (c > save.money) return {t:'Not enough money', s:fmt(c) + ' needed', dis:true};
+  return {t:'Enter and ship', s:`${fmt(c)} · ${hm(G.trans.h * 3600)} to Sebring`, go:sendCargo};
 }
 function tripRows() {
-  if (G.phase === 'arrived') return rowHTML({static:true, tag:'t-green', tg:'OK', t:'Material en Sebring', s:`Viaje de ${hm(G.arrival * 3600)}${G.extra ? ' · desvío ' + fmt(G.extra) : ''}`, ch:[['g', 'Verificaciones superadas']]});
-  const t = G.trip; return rowHTML({static:true, tag:'t-amber', tg:'VIAJE', t:G.trans.n, em:save.base.code + ' → SEB', s:`quedan ${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))} · llega ${sebClock(t.startMs + t.hours * 3600000 / MULT())}`});
+  if (G.phase === 'arrived') return rowHTML({static:true, tag:'t-green', tg:'OK', t:'Gear at Sebring', s:`${hm(G.arrival * 3600)} trip${G.extra ? ' · detour ' + fmt(G.extra) : ''}`, ch:[['g', 'Scrutineering passed']]});
+  const t = G.trip; return rowHTML({static:true, tag:'t-amber', tg:'TRIP', t:G.trans.n, em:save.base.code + ' → SEB', s:`${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))} left · arrives ${sebClock(t.startMs + t.hours * 3600000 / MULT())}`});
 }
 
-/* ================= interfaz: arriba a la izquierda ================= */
+/* ================= interface: top left ================= */
 function renderTL() {
   let h = '';
   if (G.phase === 'paddock') {
     const err = lineupError(G.cls, G.picks.map(i => DRIVERS[i].r));
-    const [a, b] = err ? ['PRIMERO', 'Elige clase y tres pilotos'] : !save.base ? ['LUEGO', 'Elige la ciudad de tu base en Logística'] : !G.trans ? ['LUEGO', 'Elige transporte y recambios en Logística'] : ['LISTO', 'Pulsa Inscribirse y enviar'];
-    h = `<div class="pn hint"><b>${a}</b>${b}<span>12 h en tiempo real, pagadas al cruzar la meta</span></div>`;
+    const [a, b] = err ? ['FIRST', 'Pick a class and three drivers'] : !save.base ? ['NEXT', 'Pick your base city in Logistics'] : !G.trans ? ['NEXT', 'Pick transport and spares in Logistics'] : ['READY', 'Press Enter and ship'];
+    h = `<div class="pn hint"><b>${a}</b>${b}<span>12 h in real time, paid when you cross the line</span></div>`;
   } else if (G.phase === 'trip') {
     const t = G.trip;
-    h = `<div class="pn" id="race"><div class="rl"><b>${esc(save.base.code)} → SEB · ${esc(G.trans.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">Coche · equipo · ${esc(kitObj().n.toLowerCase())}</span><span class="mu">llega ${sebClock(t.startMs + t.hours * 3600000 / MULT())}</span></div></div>`;
+    h = `<div class="pn" id="race"><div class="rl"><b>${esc(save.base.code)} → SEB · ${esc(G.trans.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">Coche · equipo · ${esc(kitObj().n.toLowerCase())}</span><span class="mu">arrives ${sebClock(t.startMs + t.hours * 3600000 / MULT())}</span></div></div>`;
   } else if (G.phase === 'arrived') {
-    h = `<div class="pn hint"><b>LISTO</b>Todo el material en Sebring<span>Revisa el setup y pulsa Salir a pista</span></div>`;
+    h = `<div class="pn hint"><b>READY</b>All the gear is at Sebring<span>Check the setup and press Go on track</span></div>`;
   }
   if (G.phase !== 'race') $('tlBody').innerHTML = h;
 }
 
-/* ================= HUD de carrera ================= */
+/* ================= race HUD ================= */
 function renderRaceUI() {
   const c = R.me, k = CLASSES[c.cls], st = standings(c.cls), pos = st.indexOf(c) + 1, tank = tankOf(c);
   const y = cautionAt(R.t) >= 0, rain = raining(R.t), left = RACE - R.t;
   const prize = prizeFor(pos, c.dnf, c.cls)[0];
   $('tlBody').innerHTML = `<div class="pn" id="race">
-    <div class="rl"><b>SEB 12 Horas de Sebring</b><span>${hm(left)} ${G.dev ? '<span class="devb">×60</span>' : ''}</span></div>
+    <div class="rl"><b>SEB 12 Hours of Sebring</b><span>${hm(left)} ${G.dev ? '<span class="devb">×60</span>' : ''}</span></div>
     <div class="prog"><i style="width:${R.t / RACE * 100}%"></i></div>
-    <div class="rl"><span>${c.dnf ? 'Abandono' : 'P' + pos + ' ' + esc(c.cls)} · ${c.laps} vueltas</span><span class="am">meta ${sebClock(raceMs(RACE))}</span></div>
+    <div class="rl"><span>${c.dnf ? 'Retired' : 'P' + pos + ' ' + esc(c.cls)} · ${c.laps} laps</span><span class="am">finish ${sebClock(raceMs(RACE))}</span></div>
     <div class="rl"><span class="am">${fmt(prize)} · ${esc(drv(c).n)}</span><span class="mu">${drv(c).r}</span></div></div>
-    <div class="pn wx">${sebClock(raceMs(R.t))} <span class="${y ? 'ye' : 'gr'}">${y ? 'Amarilla' : 'Verde'}</span> <span class="${rain ? 'bl' : 'mu'}">${rain ? 'Lluvia' : 'Seco'}</span>${isNight(R.t) ? ' <span class="mu">Noche</span>' : ''}</div>
-    <div class="ibs"><button class="ib ${G.showMini ? 'on' : ''}" id="bMini" aria-label="Minimapa">${ICON.map}<span>MINI</span></button></div>
+    <div class="pn wx">${sebClock(raceMs(R.t))} <span class="${y ? 'ye' : 'gr'}">${y ? 'Yellow' : 'Green'}</span> <span class="${rain ? 'bl' : 'mu'}">${rain ? 'Rain' : 'Dry'}</span>${isNight(R.t) ? ' <span class="mu">Night</span>' : ''}</div>
+    <div class="ibs"><button class="ib ${G.showMini ? 'on' : ''}" id="bMini" aria-label="Minimap">${ICON.map}<span>MINI</span></button></div>
     <div class="pn" id="mini" ${G.showMini ? '' : 'hidden'}>${miniSVG()}</div>
     <div class="pn radio">${R.log.slice(0, 3).map(l => `<span>${esc(l)}</span>`).join('')}</div>`;
   $('bMini').onclick = () => { G.showMini = !G.showMini; renderRaceUI(); };
   const segs = (f, cls) => `<div class="seg ${cls}">${Array.from({length: 12}, (_, i) => `<i class="${i < Math.round(f * 12) ? 'on' : ''}"></i>`).join('')}</div>`;
   const fuelF = Math.max(0, 1 - c.fuel / tank), tyreF = Math.max(0, 1 - c.tyre / lifeOf(c));
-  const tag = c.dnf ? ['t-red', 'FUERA'] : c.pit > 0 ? ['t-amber', 'BOXES'] : y ? ['t-amber', 'AMARILLA'] : rain ? ['t-blue', 'LLUVIA'] : ['t-green', 'VERDE'];
+  const tag = c.dnf ? ['t-red', 'OUT'] : c.pit > 0 ? ['t-amber', 'PITS'] : y ? ['t-amber', 'YELLOW'] : rain ? ['t-blue', 'RAIN'] : ['t-green', 'GREEN'];
   const hud = $('hud'); hud.hidden = false;
   hud.style.right = G.showBoard && innerWidth > 760 ? 'calc(min(440px,46vw) + 10px)' : '10px';
-  hud.innerHTML = `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · kit ${R.kit}${c.damage ? ' · <span style="color:var(--red)">daño</span>' : ''}</span></div>
-    <div class="nums"><div><b>${c.dnf ? '—' : 'P' + pos}</b><span>POS ${esc(k.short)}</span></div><div><b>${c.laps}</b><span>VUELTAS</span></div>
-    <div><b>${Math.round(fuelF * 100)}%</b><span>COMBUSTIBLE</span>${segs(fuelF, '')}</div><div><b>${Math.round(tyreF * 100)}%</b><span>NEUM.${c.wets ? ' LLUVIA' : ''}</span>${segs(tyreF, tyreF < .12 ? 'w' : 't')}</div></div>
-    <div class="icons"><button id="bBoard" aria-label="Clasificación" style="${G.showBoard ? 'border-color:var(--amber);color:var(--amber)' : ''}">${ICON.list}</button></div>`;
+  hud.innerHTML = `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · kit ${R.kit}${c.damage ? ' · <span style="color:var(--red)">damage</span>' : ''}</span></div>
+    <div class="nums"><div><b>${c.dnf ? '—' : 'P' + pos}</b><span>POS ${esc(k.short)}</span></div><div><b>${c.laps}</b><span>LAPS</span></div>
+    <div><b>${Math.round(fuelF * 100)}%</b><span>FUEL</span>${segs(fuelF, '')}</div><div><b>${Math.round(tyreF * 100)}%</b><span>TYRES${c.wets ? ' WET' : ''}</span>${segs(tyreF, tyreF < .12 ? 'w' : 't')}</div></div>
+    <div class="icons"><button id="bBoard" aria-label="Standings" style="${G.showBoard ? 'border-color:var(--amber);color:var(--amber)' : ''}">${ICON.list}</button></div>`;
   $('bBoard').onclick = () => { G.showBoard = !G.showBoard; renderSide(); renderRaceUI(); renderVM(); };
   if (G.showBoard) renderBoard();
 }
 function miniSVG(cars = R.cars, big) {
   const me = cars.find(c => c.me), dots = cars.filter(c => !c.dnf).map(c => { const p = trackPoint2D(c); return c.me ? '' : `<circle cx="${p[0]}" cy="${p[1]}" r="9" fill="${CLASSES[c.cls].col}"/>`; }).join('');
   const m = trackPoint2D(me), sf = PTS[0];
-  return `<svg viewBox="0 0 850 690" role="img" aria-label="${big ? 'Plano' : 'Minimapa'} del circuito"><path d="${TRACK}" fill="none" stroke="#5d6774" stroke-width="22"/>${big ? `<path d="${TRACK}" fill="none" stroke="#3e4651" stroke-width="14"/><path d="M362 525H532" stroke="#2c333d" stroke-width="8"/><rect x="${sf.sx - 3}" y="${sf.sy - 13}" width="6" height="26" fill="#e6e8eb"/>` : ''}${dots}<circle cx="${m[0]}" cy="${m[1]}" r="17" fill="${LIVERIES[G.livery].c}" stroke="#000" stroke-width="5"/></svg>`;
+  return `<svg viewBox="0 0 850 690" role="img" aria-label="Circuit ${big ? 'map' : 'minimap'}"><path d="${TRACK}" fill="none" stroke="#5d6774" stroke-width="22"/>${big ? `<path d="${TRACK}" fill="none" stroke="#3e4651" stroke-width="14"/><path d="M362 525H532" stroke="#2c333d" stroke-width="8"/><rect x="${sf.sx - 3}" y="${sf.sy - 13}" width="6" height="26" fill="#e6e8eb"/>` : ''}${dots}<circle cx="${m[0]}" cy="${m[1]}" r="17" fill="${LIVERIES[G.livery].c}" stroke="#000" stroke-width="5"/></svg>`;
 }
 function renderBoard() {
   const side = $('side'), view = R.view, vs = standings(view), lead = vs[0], k = CLASSES[view];
   const rows = vs.slice(0, 12); if (R.me.cls === view && !rows.includes(R.me)) rows.push(R.me);
-  side.innerHTML = header('P' + (standings(R.me.cls).indexOf(R.me) + 1), 'Clasificación', R.me.laps + ' v', `Hora ${((R.t) / 3600).toFixed(1)} de 12 · ${R.caut.length} amarillas previstas no se muestran`) +
+  side.innerHTML = header('P' + (standings(R.me.cls).indexOf(R.me) + 1), 'Standings', R.me.laps + ' L', `Hour ${((R.t) / 3600).toFixed(1)} of 12`) +
     `<div class="tabs">${Object.keys(CLASSES).map(c => `<button data-v="${c}" class="${view === c ? 'on' : ''}">${c}</button>`).join('')}</div>
-    <div class="list">${rows.map(x => { const gapL = (lead.laps + lead.dist) - (x.laps + x.dist); return rowHTML({static:true, tag:k.tag, tg:'P' + (vs.indexOf(x) + 1), t:'#' + x.num + ' ' + esc(x.name), s:`${x.preset}${x.dnf ? ' · abandono' : x.pit > 0 ? ' · en boxes' : x.hold > 0 ? ' · incidente' : ''}`, p:x.laps + ' v', ps:x === lead ? 'líder' : gapL >= 1 ? '+' + Math.floor(gapL) + ' v' : '+' + Math.round(gapL * k.base) + ' s', sel:x.me}); }).join('')}</div>`;
-  side.querySelector('.sub').textContent = `Hora ${(R.t / 3600).toFixed(1)} de 12`;
+    <div class="list">${rows.map(x => { const gapL = (lead.laps + lead.dist) - (x.laps + x.dist); return rowHTML({static:true, tag:k.tag, tg:'P' + (vs.indexOf(x) + 1), t:'#' + x.num + ' ' + esc(x.name), s:`${x.preset}${x.dnf ? ' · retired' : x.pit > 0 ? ' · in the pits' : x.hold > 0 ? ' · incident' : ''}`, p:x.laps + ' L', ps:x === lead ? 'leader' : gapL >= 1 ? '+' + Math.floor(gapL) + ' L' : '+' + Math.round(gapL * k.base) + ' s', sel:x.me}); }).join('')}</div>`;
+  side.querySelector('.sub').textContent = `Hour ${(R.t / 3600).toFixed(1)} of 12`;
   side.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { R.view = b.dataset.v; renderBoard(); });
 }
 
-/* ================= logística ================= */
+/* ================= logistics ================= */
 function sendCargo() {
   save.money -= totalCost(); G.extra = 0; persist();
   const hours = G.trans.h + (Math.random() < G.trans.risk ? G.trans.delay : 0);
-  G.phase = 'trip'; G.tab = 'logistica'; G.view = 'globe';
+  G.phase = 'trip'; G.tab = 'logistics'; G.view = 'globe';
   G.trip = {p: 0, hours, startMs: Date.now(), event: Math.random() < .55, asked: false, road: G.trans.kind === 'road'};
   persistState(); renderAll();
 }
 function jumpTrip() { G.trip.jump = true; tickTrip(0); persistState(); renderAll(); }
 function tickTrip(dt) {
   const t = G.trip; if (!t || G.phase !== 'trip') return;
-  if (t.jump) t.startMs = Date.now() - t.hours * 3600000 / MULT(); // salto: el viaje se da por hecho (también si un aviso suma horas)
+  if (t.jump) t.startMs = Date.now() - t.hours * 3600000 / MULT(); // skip: the trip counts as done (also if an alert adds hours)
   t.p = Math.max(0, Math.min(1, (Date.now() - t.startMs) * MULT() / (t.hours * 3600000)));
   if (t.event && !t.asked && t.p >= .5) {
     t.asked = true;
-    ask({title: t.road ? 'Obras en la autopista I-95' : 'Huelga en el aeropuerto de Orlando', text: 'Puedes pagar un desvío seguro o arriesgarte con la ruta prevista.',
-      a: {t: 'Arriesgarse', d: `50 % de llegar 4 h más tarde`}, b: {t: 'Pagar el desvío', d: '8.000 cr, sin retraso'}},
+    ask({title: t.road ? 'Roadworks on the I-95' : 'Strike at Orlando airport', text: 'You can pay for a safe detour or risk the planned route.',
+      a: {t: 'Take the risk', d: `50% chance of arriving 4 h late`}, b: {t: 'Pay the detour', d: '8,000 cr, no delay'}},
       ch => { if (ch === 'a') { if (Math.random() < .5) t.hours += 4; } else { save.money -= 8000; G.extra = 8000; persist(); } persistState(); if (!CATCHUP) renderAll(); });
     return;
   }
   if (t.p >= 1 && !(t.event && !t.asked)) { G.arrival = t.hours; G.phase = 'arrived'; persistState(); G.tab = 'setup'; setTimeout(() => { if (G.phase === 'arrived') { G.view = 'track'; renderAll(); } }, 1200); renderAll(); }
 }
 
-/* ================= simulación ================= */
+/* ================= simulation ================= */
 function aiLineup(cls) {
   const pick = a => a[Math.floor(Math.random() * a.length)];
   if (cls === 'GTP') return [0, 0, 0].map(() => pick(['Platinum', 'Platinum', 'Gold']));
@@ -495,7 +495,7 @@ function makeCars() {
   const cars = []; let num = 1, team = 0, slot = 0;
   for (const [cls, c] of Object.entries(CLASSES)) for (let i = 0; i < c.cars; i++) {
     const me = cls === G.cls && i === 0;
-    cars.push({num: num++, cls, me, name: me ? 'Tu equipo' : TEAMS[team++ % TEAMS.length] + ' Racing',
+    cars.push({num: num++, cls, me, name: me ? 'Your team' : TEAMS[team++ % TEAMS.length] + ' Racing',
       lineup: me ? G.picks.map(j => DRIVERS[j]) : aiLineup(cls).map(r => ({n: '', r})),
       preset: me ? G.preset : Object.keys(PRESETS)[Math.floor(Math.random() * 3)], q: me ? 0 : gauss() * .004,
       laps: 0, dist: -(slot++) * .0045 - .002, fuel: 0, tyre: 0, wets: false, holdWets: -1, damage: false, dnf: false,
@@ -512,7 +512,7 @@ function startRace() {
   R = {t: 0, startMs: Date.now(), cars, rain, warns: warns.sort((a, b) => a - b), caut, view: G.cls, log: [], asked: {}, kit: kitObj().rep, done: false};
   R.me = cars.find(c => c.me);
   G.phase = 'race'; G.view = 'track'; G.cam = 'chase'; G.showBoard = false; G.menu = '';
-  buildCars(); addLog('Bandera verde: arrancan las 12 Horas de Sebring.');
+  buildCars(); addLog('Green flag: the 12 Hours of Sebring are underway.');
   persistState(); renderAll();
 }
 const raining = t => R.rain.some(([a, b]) => t >= a && t < b);
@@ -543,27 +543,27 @@ function doPit(c, opts = {}) {
   if (repair) { c.damage = false; if (c.me) R.kit--; }
   if (change) { c.driver = (c.driver + 1) % 3; c.cont = 0; c.tired = 1; }
   c.fuel = 0; c.stint++; c.forceStop = false; c.limit = 0;
-  if (c.me) { R.asked.fuel = false; addLog(`Boxes${tyres ? ', neumáticos' + (c.wets ? ' de lluvia' : '') : ''}${change ? ', entra ' + drv(c).n : ''}${repair ? ', reparación' : ''}.`); }
+  if (c.me) { R.asked.fuel = false; addLog(`Pit stop${tyres ? ', ' + (c.wets ? 'wet tyres' : 'tyres') : ''}${change ? ', ' + drv(c).n + ' gets in' : ''}${repair ? ', repairs' : ''}.`); }
 }
 function onLap(c) {
   c.laps++; c.fuel++; c.tyre++; c.noise = 1 + gauss() * .003;
   const p = PRESETS[c.preset], y = cautionAt(R.t) >= 0, rain = raining(R.t);
   const err = RAT[drv(c).r].err * (rain && !c.wets ? 4 : 1) * (isNight(R.t) ? 1.3 : 1) * c.tired * (c.attack ? 4 : 1);
-  if (!y && Math.random() < err) { c.hold += 8 + Math.random() * 12; if (Math.random() < .1) damageEvt(c, 'Error del piloto: toca un muro'); else if (c.me) addLog('Trompo: pierdes unos segundos.'); }
-  if (c.preset === 'Velocidad' && Math.random() < .0005) damageEvt(c, 'Los baches dañan la suspensión');
-  if (c.tyre > lifeOf(c) && Math.random() < .01) { c.hold += 90; c.tyre = 0; if (c.me) addLog('Pinchazo: vuelta lenta a boxes.'); }
-  if (Math.random() < .0002 * p.fail) { c.dnf = true; if (c.me) addLog('Avería grave: abandono.'); else if (Math.random() < .5) addLog(`Abandona el #${c.num} (${c.cls}).`); return; }
+  if (!y && Math.random() < err) { c.hold += 8 + Math.random() * 12; if (Math.random() < .1) damageEvt(c, 'Driver error: hit a wall'); else if (c.me) addLog('Spin: you lose a few seconds.'); }
+  if (c.preset === 'Speed' && Math.random() < .0005) damageEvt(c, 'The bumps damage the suspension');
+  if (c.tyre > lifeOf(c) && Math.random() < .01) { c.hold += 90; c.tyre = 0; if (c.me) addLog('Puncture: slow lap back to the pits.'); }
+  if (Math.random() < .0002 * p.fail) { c.dnf = true; if (c.me) addLog('Major failure: retired.'); else if (Math.random() < .5) addLog(`#${c.num} (${c.cls}) retires.`); return; }
   const tank = tankOf(c), limit = c.limit || tank;
-  if (c.me && c.limit && c.fuel === tank + 1 && Math.random() < .05) { c.hold += 120; addLog('Sin gasolina: vuelves a boxes despacio.'); }
+  if (c.me && c.limit && c.fuel === tank + 1 && Math.random() < .05) { c.hold += 120; addLog('Out of fuel: crawling back to the pits.'); }
   const mismatch = (rain && !c.wets) || (c.wets && !rain && R.t > c.holdWets);
   let stop = c.fuel >= limit || mismatch || c.forceStop;
   if (!c.me && y && c.fuel >= tank * .5) stop = true;
   if (!c.me) { if (stop) doPit(c); return; }
   const stint = c.stint;
-  if (c.fuel === tank - 3 && c.stint % 2 === 1 && c.cont < 2.6 * 3600 && !stop) { ask({title: 'Piloto cansado', text: `${drv(c).n} lleva ${(c.cont / 3600).toFixed(1)} h al volante. Toca cambio en la próxima parada.`, a: {t: 'Seguir un tramo más', d: 'Más errores por cansancio'}, b: {t: 'Cambiar de piloto', d: 'Turno normal'}}, ch => { if (ch === 'a' && c.stint === stint) c.skipChange = true; }); return; }
-  if (c.fuel === tank - 1 && !R.asked.fuel && !stop) { R.asked.fuel = true; ask({title: 'Combustible para 1 vuelta', text: 'El ingeniero pregunta si estiras el tramo.', a: {t: 'Aguantar una vuelta más', d: 'Ganas tiempo · 5 % de quedarte sin gasolina'}, b: {t: 'Entrar en la próxima', d: 'Parada normal'}}, ch => { if (c.stint === stint) c.limit = ch === 'a' ? tank + 1 : tank; }); return; }
-  if (c.tyre >= lifeOf(c) * .9 && c.tyre < lifeOf(c) * .9 + 1 && c.fuel < limit - 3) { ask({title: 'Neumáticos al límite', text: 'El desgaste ya cuesta ritmo.', a: {t: 'Empujar hasta la parada', d: 'Más ritmo · riesgo de pinchazo'}, b: {t: 'Parar en esta vuelta', d: 'Neumáticos nuevos ya'}}, ch => { if (ch === 'b' && c.stint === stint) c.forceStop = true; }); return; }
-  if (Math.random() < .012 && !stop) { const gt = c.cls.startsWith('GTD'); ask({title: gt ? 'Prototipo detrás' : 'GT delante', text: gt ? 'Un GTP llega muy rápido por detrás en la curva 17.' : 'Un GT ocupa la trazada antes de la recta Ullman.', a: {t: gt ? 'Defender la trazada' : 'Forzar el adelantamiento', d: 'Ganas tiempo · riesgo de contacto'}, b: {t: gt ? 'Ceder el paso' : 'Esperar a la recta', d: 'Pierdes medio segundo'}}, ch => { if (ch === 'a') { c.dist += .6 / lapTime(c); if (Math.random() < .015) damageEvt(c, 'Contacto en el tráfico'); } else c.dist -= .5 / lapTime(c); }); return; }
+  if (c.fuel === tank - 3 && c.stint % 2 === 1 && c.cont < 2.6 * 3600 && !stop) { ask({title: 'Tired driver', text: `${drv(c).n} has been at the wheel for ${(c.cont / 3600).toFixed(1)} h. A driver change is due at the next stop.`, a: {t: 'One more stint', d: 'More errors from fatigue'}, b: {t: 'Change driver', d: 'Normal rotation'}}, ch => { if (ch === 'a' && c.stint === stint) c.skipChange = true; }); return; }
+  if (c.fuel === tank - 1 && !R.asked.fuel && !stop) { R.asked.fuel = true; ask({title: 'Fuel for 1 lap', text: 'The engineer asks whether to stretch the stint.', a: {t: 'Stay out one more lap', d: 'Gain time · 5% chance of running dry'}, b: {t: 'Pit next lap', d: 'Normal stop'}}, ch => { if (c.stint === stint) c.limit = ch === 'a' ? tank + 1 : tank; }); return; }
+  if (c.tyre >= lifeOf(c) * .9 && c.tyre < lifeOf(c) * .9 + 1 && c.fuel < limit - 3) { ask({title: 'Tyres at the limit', text: 'The wear is already costing pace.', a: {t: 'Push to the stop', d: 'More pace · puncture risk'}, b: {t: 'Pit this lap', d: 'Fresh tyres now'}}, ch => { if (ch === 'b' && c.stint === stint) c.forceStop = true; }); return; }
+  if (Math.random() < .012 && !stop) { const gt = c.cls.startsWith('GTD'); ask({title: gt ? 'Prototype behind' : 'GT ahead', text: gt ? 'A GTP is closing fast behind you into Turn 17.' : 'A GT is on the racing line before the Ullman Straight.', a: {t: gt ? 'Defend the line' : 'Force the pass', d: 'Gain time · contact risk'}, b: {t: gt ? 'Let it through' : 'Wait for the straight', d: 'Lose half a second'}}, ch => { if (ch === 'a') { c.dist += .6 / lapTime(c); if (Math.random() < .015) damageEvt(c, 'Contact in traffic'); } else c.dist -= .5 / lapTime(c); }); return; }
   if (stop) {
     if (c.skipChange) { c.skipChange = false; doPit(c, {change: false}); c.tired = 1.5; } else doPit(c);
   }
@@ -571,17 +571,17 @@ function onLap(c) {
 function damageEvt(c, why) {
   c.damage = true; if (!c.me) return;
   const can = R.kit > 0;
-  ask({title: 'Daño en el coche', text: why + '. ' + (can ? `Te quedan ${R.kit} reparaciones.` : 'No te quedan recambios.'), a: {t: 'Seguir hasta la parada', d: 'Pierdes ritmo hasta reparar'}, b: can ? {t: 'Reparar ahora', d: 'Paras y pierdes unos minutos'} : null}, ch => { if (ch === 'b' && can && c.damage && !c.pit && !c.dnf) doPit(c, {change: false}); });
+  ask({title: 'Car damage', text: why + '. ' + (can ? `${R.kit} repairs left.` : 'No spares left.'), a: {t: 'Carry on to the stop', d: 'Lose pace until repaired'}, b: can ? {t: 'Repair now', d: 'Pit and lose a few minutes'} : null}, ch => { if (ch === 'b' && can && c.damage && !c.pit && !c.dnf) doPit(c, {change: false}); });
 }
 function globalEvents(prev) {
-  for (const w of R.warns) if (w > prev && w <= R.t) ask({title: 'Lluvia en 10 minutos', text: 'El radar marca un chubasco acercándose a Sebring. Puede que no llegue.', a: {t: 'Entrar ya a por lluvias', d: 'Ganas si llueve, pierdes si no'}, b: {t: 'Esperar a ver si llueve', d: 'Paras cuando empiece'}}, ch => { if (ch === 'a' && !R.me.dnf) { doPit(R.me, {tyres: true, wets: true, change: false}); R.me.holdWets = R.t + 900; } });
-  for (const [a] of R.rain) if (a > prev && a <= R.t) addLog('Empieza a llover.');
+  for (const w of R.warns) if (w > prev && w <= R.t) ask({title: 'Rain in 10 minutes', text: 'Radar shows a shower heading for Sebring. It may not arrive.', a: {t: 'Pit now for wets', d: 'Win if it rains, lose if not'}, b: {t: 'Wait and see', d: 'Pit when it starts'}}, ch => { if (ch === 'a' && !R.me.dnf) { doPit(R.me, {tyres: true, wets: true, change: false}); R.me.holdWets = R.t + 900; } });
+  for (const [a] of R.rain) if (a > prev && a <= R.t) addLog('It starts to rain.');
   for (const [a] of R.caut) if (a > prev && a <= R.t) {
-    addLog('Coche de seguridad en pista.');
+    addLog('Safety car on track.');
     const c = R.me;
-    if (!c.dnf && !c.pit && c.fuel >= tankOf(c) * .5) ask({title: 'Coche de seguridad', text: 'Parar ahora cuesta mucho menos. Quedarte fuera te da posiciones en la relanzada.', a: {t: 'Quedarse fuera', d: '50 % de ganar unos 70 s'}, b: {t: 'Parar ahora', d: 'Parada barata'}}, ch => { if (ch === 'a') { if (Math.random() < .5) c.dist += 70 / CLASSES[c.cls].base; } else if (cautionAt(R.t) >= 0 && !c.pit && !c.dnf) doPit(c); else addLog('La amarilla ya terminó: sigues en pista.'); });
+    if (!c.dnf && !c.pit && c.fuel >= tankOf(c) * .5) ask({title: 'Safety car', text: 'Pitting now costs much less. Staying out gains places at the restart.', a: {t: 'Stay out', d: '50% chance of gaining ~70 s'}, b: {t: 'Pit now', d: 'Cheap stop'}}, ch => { if (ch === 'a') { if (Math.random() < .5) c.dist += 70 / CLASSES[c.cls].base; } else if (cautionAt(R.t) >= 0 && !c.pit && !c.dnf) doPit(c); else addLog('The yellow is over: you stay out.'); });
   }
-  if (prev < LAST && R.t >= LAST && !R.me.dnf) ask({title: 'Última hora', text: 'Queda una hora. ¿Atacas o aseguras la posición?', a: {t: 'Atacar', d: 'Más ritmo, más riesgo de error'}, b: {t: 'Asegurar', d: 'Ritmo normal'}}, ch => { R.me.attack = ch === 'a'; });
+  if (prev < LAST && R.t >= LAST && !R.me.dnf) ask({title: 'Final hour', text: 'One hour to go. Attack or secure the position?', a: {t: 'Attack', d: 'More pace, more risk of errors'}, b: {t: 'Secure', d: 'Normal pace'}}, ch => { R.me.attack = ch === 'a'; });
 }
 function step(dt) {
   const prev = R.t; R.t = Math.min(RACE, R.t + dt);
@@ -614,20 +614,20 @@ function finish() {
 function renderResults() {
   const c = R.me, r = R.result, st = standings(c.cls), k = CLASSES[c.cls];
   const rows = st.slice(0, 10).concat(st.indexOf(c) >= 10 ? [c] : []);
-  $('side').innerHTML = header(c.dnf ? 'DNF' : 'P' + r.pos, `${esc(c.cls)} · ${c.laps} vueltas`, '+' + fmt(r.money), `${r.pts} puntos de licencia${r.up ? ' · nueva licencia ' + LIC[licLevel()].name : ''}${R.penalty ? ' · −2 vueltas: el Bronze no llegó a 3 h' : ''}`) +
-    `<div class="list"><div class="grp">Clasificación ${esc(c.cls)}</div>${rows.map(x => rowHTML({static:true, tag:k.tag, tg:'P' + (st.indexOf(x) + 1), t:'#' + x.num + ' ' + esc(x.name), s:x.preset + (x.dnf ? ' · abandono' : ''), p:x.laps + ' v', ps:x.me ? fmt(r.money) : '', sel:x.me})).join('')}
-    <div class="grp">Ganadores por clase</div>${Object.keys(CLASSES).map(n => { const w = standings(n)[0]; return rowHTML({static:true, tag:CLASSES[n].tag, tg:CLASSES[n].short, t:'#' + w.num + ' ' + esc(w.name), s:w.preset, p:w.laps + ' v'}); }).join('')}
-    <div class="grp">Tu carrera</div>${c.lineup.map((d, i) => rowHTML({static:true, tag:RAT[d.r].tag, tg:RAT[d.r].s, t:esc(d.n), s:'al volante', p:(c.driveT[i] / 3600).toFixed(1) + ' h'})).join('')}
-    ${rowHTML({static:true, tag:'t-grey', tg:'INFO', t:`${c.stint} paradas`, s:`${R.caut.length} coches de seguridad · ${R.rain.length ? 'hubo lluvia' : 'carrera en seco'}`})}</div>
-    <div class="ft"><button class="cta" id="cta">Volver a boxes<small>dinero ${fmt(save.money)}</small></button></div>`;
+  $('side').innerHTML = header(c.dnf ? 'DNF' : 'P' + r.pos, `${esc(c.cls)} · ${c.laps} laps`, '+' + fmt(r.money), `${r.pts} licence points${r.up ? ' · new licence ' + LIC[licLevel()].name : ''}${R.penalty ? ' · −2 laps: the Bronze did not reach 3 h' : ''}`) +
+    `<div class="list"><div class="grp">${esc(c.cls)} standings</div>${rows.map(x => rowHTML({static:true, tag:k.tag, tg:'P' + (st.indexOf(x) + 1), t:'#' + x.num + ' ' + esc(x.name), s:x.preset + (x.dnf ? ' · retired' : ''), p:x.laps + ' L', ps:x.me ? fmt(r.money) : '', sel:x.me})).join('')}
+    <div class="grp">Class winners</div>${Object.keys(CLASSES).map(n => { const w = standings(n)[0]; return rowHTML({static:true, tag:CLASSES[n].tag, tg:CLASSES[n].short, t:'#' + w.num + ' ' + esc(w.name), s:w.preset, p:w.laps + ' L'}); }).join('')}
+    <div class="grp">Your race</div>${c.lineup.map((d, i) => rowHTML({static:true, tag:RAT[d.r].tag, tg:RAT[d.r].s, t:esc(d.n), s:'at the wheel', p:(c.driveT[i] / 3600).toFixed(1) + ' h'})).join('')}
+    ${rowHTML({static:true, tag:'t-grey', tg:'INFO', t:`${c.stint} stops`, s:`${R.caut.length} safety cars · ${R.rain.length ? 'there was rain' : 'dry race'}`})}</div>
+    <div class="ft"><button class="cta" id="cta">Back to the paddock<small>money ${fmt(save.money)}</small></button></div>`;
   $('cta').onclick = toPaddock;
 }
-function toPaddock() { R = null; G.phase = 'paddock'; G.extra = 0; G.tab = 'clases'; G.trans = null; G.trip = null; G.view = 'track'; G.cam = 'chase'; G.showBoard = false; $('hud').hidden = true; buildCars(); persistState(); renderAll(); }
+function toPaddock() { R = null; G.phase = 'paddock'; G.extra = 0; G.tab = 'classes'; G.trans = null; G.trip = null; G.view = 'track'; G.cam = 'chase'; G.showBoard = false; $('hud').hidden = true; buildCars(); persistState(); renderAll(); }
 
-/* ================= avisos ================= */
+/* ================= alerts ================= */
 const queue = []; let pT0 = 0;
 function ask(q, cb) {
-  if (CATCHUP) { const ch = q.b ? 'b' : 'a'; cb(ch); if (R && !R.done) addLog(`${q.title}: el equipo eligió «${(q[ch] || q.a).t}».`); return; }
+  if (CATCHUP) { const ch = q.b ? 'b' : 'a'; cb(ch); if (R && !R.done) addLog(`${q.title}: the team chose “${(q[ch] || q.a).t}”.`); return; }
   queue.push({q, cb}); if (queue.length === 1) showAsk();
 }
 const ASK_MS = () => G.dev ? 10000 : 300000;
@@ -635,7 +635,7 @@ function showAsk() {
   const {q} = queue[0]; pT0 = performance.now();
   const opt = (k, o, tag, tg) => o ? `<button class="jr" data-a="${k}"><span class="tg ${tag}">${tg}</span><span><span class="jt">${esc(o.t)}</span><br><span class="js">${esc(o.d)}</span></span></button>` : '';
   const p = $('prompt'); p.hidden = false;
-  p.innerHTML = `<div class="st"><span class="tg t-amber">RADIO</span><b class="jt" id="pTitle" style="color:var(--ink)">${esc(q.title)}</b></div><div class="js">${esc(q.text)}</div>${opt('a', q.a, 't-red', 'RIESGO')}${opt('b', q.b, 't-green', 'SEGURA')}<div class="tim"><i id="pTim"></i></div><div class="js" id="pLeft"></div>`;
+  p.innerHTML = `<div class="st"><span class="tg t-amber">RADIO</span><b class="jt" id="pTitle" style="color:var(--ink)">${esc(q.title)}</b></div><div class="js">${esc(q.text)}</div>${opt('a', q.a, 't-red', 'RISKY')}${opt('b', q.b, 't-green', 'SAFE')}<div class="tim"><i id="pTim"></i></div><div class="js" id="pLeft"></div>`;
   p.querySelectorAll('[data-a]').forEach(b => b.onclick = () => answer(b.dataset.a));
   const f = p.querySelector('[data-a]'); if (f) f.focus({preventScroll: true});
 }
@@ -644,25 +644,25 @@ function tickPrompt() {
   if (!queue.length) return;
   const T = ASK_MS(), f = 1 - (performance.now() - pT0) / T, el = $('pTim'), lt = $('pLeft');
   if (el) el.style.width = Math.max(0, f * 100) + '%';
-  if (lt) { const sec = Math.max(0, Math.ceil(f * T / 1000)); lt.textContent = `Si no eliges en ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}, el equipo aplica la opción segura.`; }
+  if (lt) { const sec = Math.max(0, Math.ceil(f * T / 1000)); lt.textContent = `If you don't choose within ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}, the team takes the safe option.`; }
   if (f <= 0) answer(queue[0].q.b ? 'b' : 'a');
 }
 addEventListener('keydown', e => { if (!queue.length) return; if (e.key === '1') answer('a'); if (e.key === '2' && queue[0].q.b) answer('b'); });
 
-/* ================= 3D: circuito ================= */
+/* ================= 3D: circuit ================= */
 const TRACK = 'M335 497L545 500Q610 498 628 465Q640 440 636 400L632 285Q630 215 618 205Q600 198 585 195Q560 175 530 172Q505 175 490 200Q450 290 380 320Q330 335 250 336L90 338Q62 340 58 325Q56 305 70 290L90 245Q110 205 140 192Q200 165 250 148Q270 135 345 65Q380 30 400 18Q412 15 425 35Q445 60 470 62Q500 75 540 70Q580 55 610 42L680 40Q692 45 690 70L688 280Q688 310 700 330L790 450Q805 475 790 500L770 600Q760 630 730 632L210 632Q140 632 112 600Q95 575 108 530Q120 505 170 500Z';
 const N = 900, PTS = [], NOR = [];
 {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('width', 0); svg.setAttribute('height', 0); svg.style.position = 'absolute';
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', TRACK); svg.appendChild(path); document.body.appendChild(svg);
   const L = path.getTotalLength();
-  for (let i = 0; i < N; i++) { const p = path.getPointAtLength(i / N * L); PTS.push({x: TERRAIN.loop[2 * i], z: TERRAIN.loop[2 * i + 1], sx: p.x, sy: p.y}); } // 3D: trazado real de OSM, 2D: plano
+  for (let i = 0; i < N; i++) { const p = path.getPointAtLength(i / N * L); PTS.push({x: TERRAIN.loop[2 * i], z: TERRAIN.loop[2 * i + 1], sx: p.x, sy: p.y}); } // 3D: real OSM layout, 2D: map
   for (let i = 0; i < N; i++) { const a = PTS[(i - 1 + N) % N], b = PTS[(i + 1) % N], dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1; NOR.push({x: -dz / l, z: dx / l, hx: dx / l, hz: dz / l}); }
   svg.remove();
 }
 function trackPoint2D(c) { if (c.pit > 0) return [362 + ((c.num * 23) % 170), 525]; const f = (((c.dist % 1) + 1) % 1) * N, i = Math.floor(f) % N; return [PTS[i].sx, PTS[i].sy]; }
 
-const renderer = new THREE.WebGLRenderer({canvas: $('gl'), antialias: true}); // como Pocket Pilots: se pinta a baja resolución CON antialias y se amplía por bloques: píxel grande, borde sin escalera renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap; // sombras duras pixeladas
+const renderer = new THREE.WebGLRenderer({canvas: $('gl'), antialias: true}); // like Pocket Pilots: rendered at low resolution WITH antialias and scaled up in blocks: big pixels, no jagged edges renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap; // hard pixelated shadows
 const PIX = .42;
 const track = new THREE.Scene(), globe = new THREE.Scene();
 const cam = new THREE.PerspectiveCamera(55, 1, 1, 6000), gcam = new THREE.PerspectiveCamera(40, 1, 1, 5000);
@@ -670,7 +670,7 @@ function resize() { renderer.setPixelRatio(PIX * Math.min(2, devicePixelRatio ||
 addEventListener('resize', resize);
 const sun = new THREE.DirectionalLight(0xffffff, 1); sun.position.set(-300, 500, 200); track.add(sun, sun.target);
 const SUN_DIR = new THREE.Vector3(-.45, .75, .3).normalize(); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0003;
-const sky = (() => { // cúpula de cielo: degradado + nubes difuminadas, sigue a la cámara
+const sky = (() => { // sky dome: gradient + blurred clouds, follows the camera
   const m = new THREE.Mesh(new THREE.SphereGeometry(4500, 24, 12), new THREE.MeshBasicMaterial({side: THREE.BackSide, fog: false, depthWrite: false, map: canvasTex(512, 256, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, 0, h / 2); gr.addColorStop(0, '#3f86d6'); gr.addColorStop(1, '#8fc3e8'); g.fillStyle = gr; g.fillRect(0, 0, w, h / 2); g.fillStyle = '#8fc3e8'; g.fillRect(0, h / 2, w, h / 2);
     let s = 11; const r = () => (s = s * 16807 % 2147483647) / 2147483647;
@@ -683,11 +683,11 @@ function canvasTex(w, h, draw, rep) { const cv = document.createElement('canvas'
 const tmpV0 = new THREE.Vector3(), tmpS = new THREE.Vector3();
 let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
 const photo = f => { const t = new THREE.TextureLoader().load(f); t.magFilter = THREE.NearestFilter; t.anisotropy = 4; return t; };
-const TINT = new THREE.Color(...TERRAIN.tint), TREE_C = new THREE.Color(0x2f5a22).multiply(TINT); // tono de la Blue Marble (colores reales)
-const GROUND_K = 0xb9b9b9; // la luz del sol + cielo aclara: así el suelo se ve con el color de su textura (igual que en el globo)
-/* terreno real: relieve AWS Terrain Tiles + OpenStreetMap, ya en coordenadas de la escena (web/terrain.js, `uv run pe-data terrain`) */
-const TER = window.TERRAIN, RELIEF = 2; // RELIEF: exageración vertical, Sebring es casi plano (−5/+2 m)
-for (let j = 0, G = TER.grid; j < G; j++) for (let i = 0; i < G; i++) { // el relieve baja suave hasta el suelo lejano (y −1) en el último 10 % del borde
+const TINT = new THREE.Color(...TERRAIN.tint), TREE_C = new THREE.Color(0x2f5a22).multiply(TINT); // Blue Marble tone (real colours)
+const GROUND_K = 0xb9b9b9; // sun + sky light brightens: this way the ground shows its texture colour (same as on the globe)
+/* real terrain: AWS Terrain Tiles elevation + OpenStreetMap, already in scene coordinates (web/terrain.js, `uv run pe-data terrain`) */
+const TER = window.TERRAIN, RELIEF = 2; // RELIEF: vertical exaggeration, Sebring is almost flat (−5/+2 m)
+for (let j = 0, G = TER.grid; j < G; j++) for (let i = 0; i < G; i++) { // the elevation eases down to the far ground (y −1) in the last 10% of the edge
   const e = Math.min(i, j, G - 1 - i, G - 1 - j) / (G * .05), t = Math.min(1, e); TER.h[j * G + i] = TER.h[j * G + i] * t - TER.scale / RELIEF * (1 - t);
 }
 function groundY(x, z) {
@@ -695,12 +695,12 @@ function groundY(x, z) {
   const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, h = (a, b) => TER.h[b * TER.grid + a];
   return ((h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v) * RELIEF / TER.scale;
 }
-/* suelo por teselas (web/ground/<nivel>_<col>_<fila>.jpg, `pe-data terrain`): un solo suelo pintado en pirámide.
-   Cerca de la cámara se cargan las teselas de más detalle; mientras llegan se ve la del nivel de arriba (sin huecos ni costuras) */
+/* tiled ground (web/ground/<level>_<col>_<row>.jpg, `pe-data terrain`): a single painted ground as a pyramid.
+   Near the camera the more detailed tiles load; while they arrive the level above shows (no holes or seams) */
 const GROUND = (() => {
   const [LV, TP] = TER.tile, E = TER.far, S = 32, N = S + 3, SPLIT = 1.5, nodes = new Map(), grp = new THREE.Group(), cl = v => Math.min(S, Math.max(0, v));
   track.add(grp);
-  function geoFor(x0, z0, sz) { // malla S×S sobre el relieve + faldón de 4 unidades hacia abajo (tapa las rendijas entre niveles)
+  function geoFor(x0, z0, sz) { // S×S mesh over the elevation + a 4-unit skirt downwards (hides cracks between levels)
     const pos = [], uv = [], idx = [];
     for (let jj = 0; jj < N; jj++) for (let ii = 0; ii < N; ii++) {
       const a = cl(ii - 1) / S, b = cl(jj - 1) / S, x = x0 + a * sz, z = z0 + b * sz, rim = ii % (N - 1) === 0 || jj % (N - 1) === 0;
@@ -723,7 +723,7 @@ const GROUND = (() => {
     n.mesh.receiveShadow = true; n.mesh.visible = false; grp.add(n.mesh);
   }
   let tick = 0;
-  function sel(n, p) { // más detalle si la cámara está a menos de SPLIT × el lado de la tesela (≈ 1,5 px por píxel de tesela)
+  function sel(n, p) { // more detail if the camera is closer than SPLIT × the tile side (≈ 1.5 px per tile pixel)
     load(n); n.used = tick;
     const d = Math.hypot(Math.max(0, Math.abs(p.x - n.x) - n.sz / 2), p.y, Math.max(0, Math.abs(p.z - n.z) - n.sz / 2));
     if (n.l < LV - 1 && d < n.sz * SPLIT) {
@@ -736,18 +736,18 @@ const GROUND = (() => {
   return {update(p) {
     tick++; for (const n of nodes.values()) if (n.mesh) n.mesh.visible = false;
     sel(node(0, 0, 0), p);
-    if (tick % 300 === 0) for (const n of [...nodes.values()]) if (n.l > 1 && n.mesh && tick - n.used > 600) { // libera las que llevan ~10 s sin verse
+    if (tick % 300 === 0) for (const n of [...nodes.values()]) if (n.l > 1 && n.mesh && tick - n.used > 600) { // frees the ones unseen for ~10 s
       grp.remove(n.mesh); n.mesh.geometry.dispose(); n.mesh.material.map.dispose(); n.mesh.material.dispose(); nodes.delete(n.k);
     }
   }};
 })();
-{ // edificios OSM extruidos
-  for (const [h, col, r] of TER.buildings) { // edificios OSM extruidos
+{ // extruded OSM buildings
+  for (const [h, col, r] of TER.buildings) {
     const s = new THREE.Shape(); s.moveTo(r[0], -r[1]); for (let k = 2; k < r.length; k += 2) s.lineTo(r[k], -r[k + 1]);
     const m = new THREE.Mesh(new THREE.ExtrudeGeometry(s, {depth: h, bevelEnabled: false}), new THREE.MeshLambertMaterial({color: col})); m.rotation.x = -Math.PI / 2; m.position.y = groundY(r[0], r[1]); m.castShadow = m.receiveShadow = true; track.add(m);
   }
 }
-function ribbon(a, b, y, colorFn) { // banda cerrada a lo largo del trazado, entre las distancias laterales a y b
+function ribbon(a, b, y, colorFn) { // closed strip along the track, between lateral distances a and b
   const pos = [], col = [], cc = new THREE.Color();
   for (let i = 0; i < N; i++) {
     const j = (i + 1) % N, p = PTS[i], q = PTS[j], np = NOR[i], nq = NOR[j];
@@ -758,72 +758,72 @@ function ribbon(a, b, y, colorFn) { // banda cerrada a lo largo del trazado, ent
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
   const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide})); m.receiveShadow = true; return m;
 }
-const CURVE = PTS.map((_, i) => { const a = NOR[(i - 3 + N) % N], b = NOR[(i + 3) % N]; return Math.abs(a.x * b.z - a.z * b.x); }); // giro local
-const kerb = i => (CURVE[i] > .06 ? ((i >> 1) % 2 ? '#d8352f' : '#f2f2f2') : null); // pianos rojo/blanco solo en curva
-track.add(ribbon(-5, 5, .25, () => '#3c3f45'), ribbon(4.5, 4.9, .3, () => '#e8e8e8'), ribbon(-4.9, -4.5, .3, () => '#e8e8e8'), ribbon(5, 6.6, .28, kerb), ribbon(-6.6, -5, .28, kerb)); // asfalto a su ancho real (~16 m)
-{ // línea de meta
+const CURVE = PTS.map((_, i) => { const a = NOR[(i - 3 + N) % N], b = NOR[(i + 3) % N]; return Math.abs(a.x * b.z - a.z * b.x); }); // local turn
+const kerb = i => (CURVE[i] > .06 ? ((i >> 1) % 2 ? '#d8352f' : '#f2f2f2') : null); // red/white kerbs only in corners
+track.add(ribbon(-5, 5, .25, () => '#3c3f45'), ribbon(4.5, 4.9, .3, () => '#e8e8e8'), ribbon(-4.9, -4.5, .3, () => '#e8e8e8'), ribbon(5, 6.6, .28, kerb), ribbon(-6.6, -5, .28, kerb)); // asphalt at its real width (~16 m)
+{ // finish line
   const sf = new THREE.Mesh(new THREE.PlaneGeometry(11, 2.5), new THREE.MeshLambertMaterial({map: canvasTex(16, 4, (g) => { for (let x = 0; x < 16; x++) for (let y = 0; y < 4; y++) { g.fillStyle = (x + y) % 2 ? '#fff' : '#111'; g.fillRect(x, y, 1, 1); } })}));
-  sf.rotation.x = -Math.PI / 2; sf.rotation.z = Math.atan2(-NOR[0].z, NOR[0].x); sf.position.set(PTS[0].x, .4, PTS[0].z); track.add(sf); // el ancho (eje x local) cruza la pista a lo largo de la normal
+  sf.rotation.x = -Math.PI / 2; sf.rotation.z = Math.atan2(-NOR[0].z, NOR[0].x); sf.position.set(PTS[0].x, .4, PTS[0].z); track.add(sf); // the width (local x axis) crosses the track along the normal
 }
-const PITL = []; for (let k = 0; k < TER.pit.length; k += 2) PITL.push({x: TER.pit[k], z: TER.pit[k + 1]}); // pit lane real (OSM)
-function pitPoint(t) { // t 0..1 a lo largo del pit lane
+const PITL = []; for (let k = 0; k < TER.pit.length; k += 2) PITL.push({x: TER.pit[k], z: TER.pit[k + 1]}); // real pit lane (OSM)
+function pitPoint(t) { // t 0..1 along the pit lane
   let len = 0; const seg = PITL.slice(1).map((q, k) => { const l = Math.hypot(q.x - PITL[k].x, q.z - PITL[k].z); len += l; return l; });
   let d = t * len, k = 0; while (k < seg.length - 1 && d > seg[k]) d -= seg[k++];
   const a = PITL[k], b = PITL[k + 1], u = d / seg[k];
   return {x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u, h: Math.atan2(b.z - a.z, b.x - a.x)};
 }
-// cámaras de TV fijas, colocadas como en una retransmisión: plataformas por fuera de las 6 curvas más cerradas (≈ 55 m de la pista),
-// meta desde el lado de la tribuna (enfrente de los boxes) y entrada/salida de boxes desde el muro, entre pit lane y pista; a 8 unidades (≈ 13 m) de altura
+// fixed TV cameras, placed like a broadcast: platforms outside the 6 tightest corners (≈ 55 m from the track),
+// finish line from the grandstand side (opposite the pits) and pit entry/exit from the wall, between pit lane and track; 8 units (≈ 13 m) high
 const TVS = (() => {
   let cx = 0, cz = 0; for (const p of PTS) { cx += p.x / N; cz += p.z / N; }
-  const cam = (tx, tz, dx, dz, d, i) => { // torre a d unidades del punto (tx, tz) en la dirección (dx, dz), mirando al punto
+  const cam = (tx, tz, dx, dz, d, i) => { // tower d units from point (tx, tz) in direction (dx, dz), looking at the point
     const l = Math.hypot(dx, dz) || 1, x = tx + dx / l * d, z = tz + dz / l * d, y = groundY(x, z) + 8;
     return {i, x, y, z, tx, tz, yaw: Math.atan2(tz - z, tx - x), pitch: Math.atan2(groundY(tx, tz) + 1 - y, d)};
   };
-  const side = (p, nx, nz) => (p.x - cx) * nx + (p.z - cz) * nz > 0 ? [nx, nz] : [-nx, -nz]; // normal hacia fuera del circuito
+  const side = (p, nx, nz) => (p.x - cx) * nx + (p.z - cz) * nz > 0 ? [nx, nz] : [-nx, -nz]; // normal pointing out of the circuit
   const inPoly = (x, z, q) => { let o = false; for (let a = 0, b = q.length - 2; a < q.length; b = a, a += 2) if ((q[a + 1] > z) !== (q[b + 1] > z) && x < (q[b] - q[a]) * (z - q[a + 1]) / (q[b + 1] - q[a + 1]) + q[a]) o = !o; return o; };
-  const clear = c => { // ningún edificio corta la línea de visión (muestras cada ~3 unidades)
+  const clear = c => { // no building blocks the line of sight (samples every ~3 units)
     const n = Math.ceil(Math.hypot(c.tx - c.x, c.tz - c.z) / 3);
     for (let s = 1; s < n; s++) { const t = s / n, x = c.x + (c.tx - c.x) * t, z = c.z + (c.tz - c.z) * t, y = c.y + (groundY(c.tx, c.tz) + 1 - c.y) * t; if (TER.buildings.some(([bh, , q]) => bh + 14 > y && inPoly(x, z, q))) return false; }
     return true;
   };
-  const best = (tx, tz, dx, dz, d, i) => { // fuera primero, luego dentro; distancia preferida y alternativas
-    const cs = [d, d * .75, d * 1.4, d * .5].map(e => cam(tx, tz, dx, dz, e, i)); return cs.find(clear) || cs[0]; // siempre en su lado; si algo tapa, más cerca o más lejos
+  const best = (tx, tz, dx, dz, d, i) => { // preferred distance and alternatives
+    const cs = [d, d * .75, d * 1.4, d * .5].map(e => cam(tx, tz, dx, dz, e, i)); return cs.find(clear) || cs[0]; // always on its side; if something blocks, closer or further
   };
   const w = 15, k = PTS.map((_, i) => { const a = PTS[(i - w + N) % N], b = PTS[i], c = PTS[(i + w) % N]; return Math.abs(Math.atan2(c.z - b.z, c.x - b.x) - Math.atan2(b.z - a.z, b.x - a.x) + 3 * Math.PI) % (2 * Math.PI) - Math.PI; });
-  const pm = PITL[PITL.length >> 1], ps = (pm.x - PTS[0].x) * NOR[0].x + (pm.z - PTS[0].z) * NOR[0].z > 0 ? -1 : 1; // lado contrario a los boxes
-  const out = [best(PTS[0].x, PTS[0].z, NOR[0].x * ps, NOR[0].z * ps, 30, 0)]; // línea de meta, desde la tribuna
+  const pm = PITL[PITL.length >> 1], ps = (pm.x - PTS[0].x) * NOR[0].x + (pm.z - PTS[0].z) * NOR[0].z > 0 ? -1 : 1; // side opposite the pits
+  const out = [best(PTS[0].x, PTS[0].z, NOR[0].x * ps, NOR[0].z * ps, 30, 0)]; // finish line, from the grandstand
   for (const i of k.map((_, i) => i).sort((a, b) => Math.abs(k[b]) - Math.abs(k[a]))) {
     if (out.length === 7) break; if (out.some(o => Math.min(Math.abs(o.i - i), N - Math.abs(o.i - i)) < 60)) continue;
     const a = PTS[(i - w + N) % N], b = PTS[i], c = PTS[(i + w) % N];
-    out.push(best(b.x, b.z, b.x - (a.x + c.x) / 2, b.z - (a.z + c.z) / 2, 35, i)); // por fuera del vértice
+    out.push(best(b.x, b.z, b.x - (a.x + c.x) / 2, b.z - (a.z + c.z) / 2, 35, i)); // outside the apex
   }
   out.sort((a, b) => a.i - b.i);
-  const m = PITL.length - 1, pit = (p, f, i) => { // en el muro, ≈ 70 m pit lane abajo, mirando atrás a los coches que entran/salen
+  const m = PITL.length - 1, pit = (p, f, i) => { // on the wall, ≈ 70 m down the pit lane, looking back at cars coming in/out
     const l = Math.hypot(f.x - p.x, f.z - p.z) || 1, ux = (f.x - p.x) / l, uz = (f.z - p.z) / l, c = {x: p.x + ux * 45, z: p.z + uz * 45};
     const t = PTS.reduce((a, b) => Math.hypot(b.x - c.x, b.z - c.z) < Math.hypot(a.x - c.x, a.z - c.z) ? b : a), wx = t.x - c.x, wz = t.z - c.z, wl = Math.hypot(wx, wz) || 1;
-    const x = c.x + wx / wl * Math.min(8, wl * .5), z = c.z + wz / wl * Math.min(8, wl * .5); // del pit lane hacia la pista: el muro
+    const x = c.x + wx / wl * Math.min(8, wl * .5), z = c.z + wz / wl * Math.min(8, wl * .5); // from the pit lane towards the track: the wall
     return best(p.x, p.z, x - p.x, z - p.z, Math.hypot(x - p.x, z - p.z), i);
   };
-  return [...out, pit(PITL[0], PITL[Math.min(m, 3)], N), pit(PITL[m], PITL[Math.max(0, m - 3)], N + 1)]; // entrada y salida de boxes al final
+  return [...out, pit(PITL[0], PITL[Math.min(m, 3)], N), pit(PITL[m], PITL[Math.max(0, m - 3)], N + 1)]; // pit entry and exit at the end
 })();
-{ // árboles low-poly (copa facetada) donde el suelo es bosque
-  const segD = (x, z, c) => { // distancia en planta del árbol a la línea de visión de una cámara de TV (esos árboles no se ponen)
+{ // low-poly trees (faceted crown) where the ground is forest
+  const segD = (x, z, c) => { // plan distance from the tree to a TV camera's line of sight (those trees are skipped)
     const vx = c.tx - c.x, vz = c.tz - c.z, u = Math.min(1, Math.max(0, ((x - c.x) * vx + (z - c.z) * vz) / (vx * vx + vz * vz))); return Math.hypot(x - c.x - vx * u, z - c.z - vz * u);
   };
   const T = TER.trees, n = T.length / 2, crown = new THREE.IcosahedronGeometry(4.2, 0), trunk = new THREE.CylinderGeometry(.6, .8, 4, 5);
   const tm = new THREE.InstancedMesh(crown, new THREE.MeshPhongMaterial({flatShading: true, shininess: 0}), n);
   const km = new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({color: 0x5a3f26}), n), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), cc = new THREE.Color();
   for (let k = 0; k < n; k++) {
-    const x = T[2 * k] + (rnd() - .5) * 5, z = T[2 * k + 1] + (rnd() - .5) * 5, s = (.8 + rnd() * .9) * !TVS.some(c => segD(x, z, c) < 9), y = Math.max(Math.abs(x), Math.abs(z)) > TER.half ? -1 : groundY(x, z); // fuera del relieve, el suelo lejano está a −1
+    const x = T[2 * k] + (rnd() - .5) * 5, z = T[2 * k + 1] + (rnd() - .5) * 5, s = (.8 + rnd() * .9) * !TVS.some(c => segD(x, z, c) < 9), y = Math.max(Math.abs(x), Math.abs(z)) > TER.half ? -1 : groundY(x, z); // outside the elevation, the far ground is at −1
     q.setFromEuler(e.set(0, rnd() * 6.3, 0)); m4.compose(tmpV0.set(x, y + 4 * s + 2.6 * s, z), q, tmpS.set(s * 1.1, s * .95, s * 1.1)); tm.setMatrixAt(k, m4);
     tm.setColorAt(k, cc.setHSL(.27 + rnd() * .06, .45 + rnd() * .15, .2 + rnd() * .08).multiply(TINT));
     m4.makeScale(s, s, s).setPosition(x, y + 2 * s, z); km.setMatrixAt(k, m4);
   }
   tm.castShadow = km.castShadow = true; track.add(tm, km);
 }
-/* coches */
-const CAR_S = .29; // escala real: 10×5 unidades ×0,29 ×1,607 m ≈ 4,7 × 2,3 m (un GT)
+/* cars */
+const CAR_S = .29; // real scale: 10×5 units ×0.29 ×1.607 m ≈ 4.7 × 2.3 m (a GT)
 const carGeo = new THREE.BoxGeometry(10, 3, 5), cabGeo = new THREE.BoxGeometry(4.5, 2.2, 4), cabMat = new THREE.MeshLambertMaterial({color: 0x15181d});
 const classMat = {}; for (const [k, c] of Object.entries(CLASSES)) classMat[k] = new THREE.MeshLambertMaterial({color: c.col, emissive: 0x000000});
 const playerMat = new THREE.MeshLambertMaterial({color: LIVERIES[0].c});
@@ -845,13 +845,13 @@ function carWorld(c, i) {
   const p = PTS[i0], q = PTS[i1], n = NOR[i0], lane = R ? (((c.num * 7) % 5) - 2) * 1.3 : (i % 2 ? 2.2 : -2.2);
   return {x: p.x + (q.x - p.x) * t + n.x * lane, z: p.z + (q.z - p.z) * t + n.z * lane, h: Math.atan2(n.hz, n.hx)};
 }
-/* ================= 3D: mapa del mundo (globo o plano) =================
-   Imagen: NASA Blue Marble (web/earth.jpg + teselas web/earth/). Costas y fronteras: Natural Earth 1:50m (web/world.js). Aeropuertos: OurAirports (web/airports.js).
-   Nivel de detalle: al acercarte aparecen los aeropuertos de nivel 1 y 2 y más etiquetas (las que no se pisan). */
-const GR = 100, FS = GR * Math.PI / 180, gGroup = new THREE.Group(); globe.add(gGroup); // FS: unidades por grado en el plano
+/* ================= 3D: world map (globe or flat) =================
+   Imagery: NASA Blue Marble (web/earth.jpg + tiles web/earth/). Coastlines and borders: Natural Earth 1:50m (web/world.js). Airports: OurAirports (web/airports.js).
+   Level of detail: as you zoom in, tier 1 and 2 airports and more labels appear (those that don't overlap). */
+const GR = 100, FS = GR * Math.PI / 180, gGroup = new THREE.Group(); globe.add(gGroup); // FS: units per degree on the flat map
 const MAP = Object.assign({view: 'globe', ap: 'all', borders: true, names: true, route: true}, JSON.parse(localStorage.getItem('pe-map') || '{}'));
 const mapView = {zoom: 1, panX: -40 * FS, panY: 30 * FS, open: false};
-function patchTex(src, size, fade, draw) { // textura de un parche del globo con el borde fundido (transparente) para que no se vea el cuadrado
+function patchTex(src, size, fade, draw) { // texture for a globe patch with a faded (transparent) edge so the square doesn't show
   const c = document.createElement('canvas'), tex = new THREE.CanvasTexture(c), img = new Image(); c.width = c.height = size; tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
   img.onload = () => {
     const g = c.getContext('2d'), f = size * fade; g.drawImage(img, 0, 0, size, size); if (draw) draw(g);
@@ -863,23 +863,23 @@ function patchTex(src, size, fade, draw) { // textura de un parche del globo con
   };
   img.src = src; return tex;
 }
-const groundTopTex = patchTex('ground/top.jpg', 2048, .2, g => { // todo el suelo visto desde arriba, para el globo: pista, edificios y árboles de la escena 3D
+const groundTopTex = patchTex('ground/top.jpg', 2048, .2, g => { // the whole ground seen from above, for the globe: track, buildings and trees from the 3D scene
     const H = TERRAIN.far, k = 2048 / (2 * H), px = v => (v + H) * k;
     const path = (a, close) => { g.beginPath(); for (let i = 0; i < a.length; i += 2) g.lineTo(px(a[i]), px(a[i + 1])); if (close) g.closePath(); };
     g.lineJoin = 'round'; path(TERRAIN.loop, true); g.strokeStyle = '#f2f2f2'; g.lineWidth = 11 * k; g.stroke(); g.strokeStyle = '#3c3f45'; g.lineWidth = 9 * k; g.stroke();
     for (const [, col, pts] of TERRAIN.buildings) { path(pts, true); g.fillStyle = col; g.fill(); }
     g.fillStyle = '#' + TREE_C.getHexString(); for (let i = 0; i < TERRAIN.trees.length; i += 2) g.fillRect(px(TERRAIN.trees[i]) - 4 * k, px(TERRAIN.trees[i + 1]) - 4 * k, 8 * k, 8 * k);
 });
-const PATCH_R = GR * 1.00045, TIER_ZOOM = [1, 2.2, 4]; // zoom a partir del cual se ve cada nivel de aeropuerto
+const PATCH_R = GR * 1.00045, TIER_ZOOM = [1, 2.2, 4]; // zoom from which each airport tier shows
 const ll = (lat, lon, r = GR) => { const phi = (90 - lat) * Math.PI / 180, th = (lon + 180) * Math.PI / 180; return new THREE.Vector3(-r * Math.sin(phi) * Math.cos(th), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(th)); };
 const P = (lat, lon, alt = 0) => MAP.view === 'globe' ? ll(lat, lon, GR * (1 + alt)) : new THREE.Vector3(lon * FS, lat * FS, alt * GR);
 const earthTex = new THREE.TextureLoader().load('earth.jpg'); earthTex.magFilter = THREE.NearestFilter;
-/* detalle al acercar: teselas de 22,5° de la Blue Marble de 21600 px (web/earth/<fila>_<col>.jpg), solo las que se ven */
+/* detail when zooming in: 22.5° tiles from the 21600 px Blue Marble (web/earth/<row>_<col>.jpg), only the visible ones */
 const DET = 22.5, detail = new Map(), detLoader = new THREE.TextureLoader();
 function tileMesh(r, c, tex) {
   const d = DET * Math.PI / 180;
   const g = MAP.view === 'flat' ? new THREE.PlaneGeometry(DET * FS, DET * FS).translate((-180 + (c + .5) * DET) * FS, (90 - (r + .5) * DET) * FS, .02)
-    : new THREE.SphereGeometry(GR * 1.0004, 24, 24, c * d, d, r * d, d); // phi = lon + 180°, theta = 90° − lat, como ll()
+    : new THREE.SphereGeometry(GR * 1.0004, 24, 24, c * d, d, r * d, d); // phi = lon + 180°, theta = 90° − lat, like ll()
   return new THREE.Mesh(g, new THREE.MeshBasicMaterial({map: tex}));
 }
 function dropTile(k) { const m = detail.get(k); detail.delete(k); if (m) { gGroup.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); } }
@@ -893,35 +893,35 @@ function updateDetail() {
       if (dist < rad) want.push([dist, r + '_' + c]);
     }
   }
-  const keep = new Set(want.sort((x, y) => x[0] - y[0]).slice(0, 20).map(w => w[1])); // ponytail: máx. 20 teselas en memoria (≈ 150 MB de GPU)
+  const keep = new Set(want.sort((x, y) => x[0] - y[0]).slice(0, 20).map(w => w[1])); // ponytail: max. 20 tiles in memory (≈ 150 MB of GPU)
   for (const k of [...detail.keys()]) if (!keep.has(k)) dropTile(k);
   for (const k of keep) if (!detail.has(k)) {
     detail.set(k, null);
     detLoader.load(`earth/${k}.jpg`, tex => {
-      if (!detail.has(k) || detail.get(k)) return tex.dispose(); // ya no hace falta
-      tex.anisotropy = 4; // suavizado: de cerca los píxeles de la Blue Marble miden ~2 km
+      if (!detail.has(k) || detail.get(k)) return tex.dispose(); // no longer needed
+      tex.anisotropy = 4; // smoothing: up close the Blue Marble pixels are ~2 km
       const [r, c] = k.split('_').map(Number), m = tileMesh(r, c, tex); detail.set(k, m); gGroup.add(m);
     });
   }
 }
-/* planeta por teselas (Web Mercator z/x/y, como los mapas web): color de la Blue Marble y relieve AWS Terrain Tiles (Terrarium).
-   Árbol de teselas: cada punto lo cubre una sola tesela; la madre se oculta solo cuando sus cuatro hijas están listas (sin solapes ni huecos).
-   Cada tesela guarda sus vértices respecto a su centro (precisión de float32 a cualquier zoom) y lleva faldón contra las rendijas entre niveles. */
+/* tiled planet (Web Mercator z/x/y, like web maps): Blue Marble colour and AWS Terrain Tiles elevation (Terrarium).
+   Tile tree: each point is covered by a single tile; the parent hides only when its four children are ready (no overlaps or holes).
+   Each tile stores its vertices relative to its centre (float32 precision at any zoom) and has a skirt against cracks between levels. */
 const PLANET = (() => {
   const grp = new THREE.Group(), tiles = new Map(), imgs = new Map(), S = 32, N = S + 3, MAXZ = 16, SPLIT = 2.2, ER = 6371000;
-  const DEM = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium/'; // AWS Terrain Tiles: público, con CORS
+  const DEM = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium/'; // AWS Terrain Tiles: public, with CORS
   const latY = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 2 ** z))) * 180 / Math.PI, cl = v => Math.min(S, Math.max(0, v));
-  function img(src) { // imágenes en caché (las 48 últimas)
+  function img(src) { // cached images (the last 48)
     let p = imgs.get(src);
     if (!p) { p = new Promise((ok, ko) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = ko; i.src = src; }); imgs.set(src, p); if (imgs.size > 48) imgs.delete(imgs.keys().next().value); }
     return p;
   }
-  // ESA WorldCover (web/landcover/, lo genera `pe-data landcover`): clases 10 árbol … 100 musgo; hierba y bosque teñidos como el suelo de Sebring
+  // ESA WorldCover (web/landcover/, made by `pe-data landcover`): classes 10 tree … 100 moss; grass and forest tinted like the Sebring ground
   const avg = (TINT.r + TINT.g + TINT.b) / 3, LC_COL = [], LC = fetch('landcover/index.json').then(r => r.json()).catch(() => null);
   for (const [c, rgb, tint] of [[10, [46, 92, 38], 1], [20, [96, 110, 60], 1], [30, [98, 150, 56], 1], [40, [150, 150, 80], 1], [50, [150, 146, 138], 0], [60, [196, 180, 128], 0],
     [70, [240, 244, 248], 0], [80, [52, 98, 124], 0], [90, [70, 110, 80], 1], [95, [40, 80, 50], 1], [100, [140, 150, 110], 1]])
     LC_COL[c] = tint ? [rgb[0] * TINT.r, rgb[1] * TINT.g, rgb[2] * TINT.b] : rgb.map(v => v * avg);
-  async function landcover(z, x, y) { // devuelve (u, v) -> clase, o null si la tesela no tiene datos
+  async function landcover(z, x, y) { // returns (u, v) -> class, or null if the tile has no data
     const ix = await LC; if (!ix || z < ix.z[0]) return null;
     const n = 2 ** z, lo0 = x / n * 360 - 180, lo1 = (x + 1) / n * 360 - 180, la1 = latY(y, z), la0 = latY(y + 1, z);
     if (!ix.bounds.some(([w, s, e, nn]) => lo1 > w && lo0 < e && la1 > s && la0 < nn)) return null;
@@ -933,26 +933,26 @@ const PLANET = (() => {
   }
   async function build(t) {
     const {z, x, y} = t, n = 2 ** z, lo0 = x / n * 360 - 180, lo1 = (x + 1) / n * 360 - 180, la1 = latY(y, z), la0 = latY(y + 1, z);
-    const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); // color: recorte lat/lon de la Blue Marble
+    const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); // colour: lat/lon crop of the Blue Marble
     if (z < 4) { const im = await img('earth.jpg'), k = im.width / 360; g.drawImage(im, (lo0 + 180) * k, (90 - la1) * k, (lo1 - lo0) * k, (la1 - la0) * k, 0, 0, 256, 256); }
     else {
-      const col = Math.floor((lo0 + 180) / DET + 1e-9); // desde z4 cada tesela cae en una sola columna de 22,5°; puede tocar dos filas
+      const col = Math.floor((lo0 + 180) / DET + 1e-9); // from z4 each tile falls in a single 22.5° column; it may touch two rows
       for (let r = Math.floor((90 - la1) / DET); r * DET < 90 - la0; r++) {
         const im = await img(`earth/${r}_${col}.jpg`), k = im.width / DET, a = Math.max(la0, 90 - (r + 1) * DET), b = Math.min(la1, 90 - r * DET);
         g.drawImage(im, (lo0 + 180 - col * DET) * k, (90 - b - r * DET) * k, (lo1 - lo0) * k, (b - a) * k, 0, (la1 - b) / (la1 - la0) * 256, 256, (b - a) / (la1 - la0) * 256);
       }
     }
-    const lc = await landcover(z, x, y); // ESA WorldCover: clase por píxel pintada con la paleta del juego (donde hay datos)
+    const lc = await landcover(z, x, y); // ESA WorldCover: per-pixel class painted with the game palette (where there is data)
     if (lc) {
       const d = g.getImageData(0, 0, 256, 256), q = d.data;
       for (let v = 0; v < 256; v++) for (let u = 0; u < 256; u++) {
         const k = LC_COL[lc(u / 256, v / 256)]; if (!k) continue;
-        const p = 4 * (v * 256 + u), r = Math.sin((x * 256 + u) * 12.9898 + (y * 256 + v) * 78.233) * 43758.5453, gr = .93 + .14 * (r - Math.floor(r)); // grano
+        const p = 4 * (v * 256 + u), r = Math.sin((x * 256 + u) * 12.9898 + (y * 256 + v) * 78.233) * 43758.5453, gr = .93 + .14 * (r - Math.floor(r)); // grain
         q[p] = k[0] * gr; q[p + 1] = k[1] * gr; q[p + 2] = k[2] * gr;
       }
       g.putImageData(d, 0, 0);
     }
-    let H = null; // relieve en metros (el mar a 0)
+    let H = null; // elevation in metres (sea at 0)
     if (z >= 5) {
       const zt = Math.min(z, 15), d = 2 ** (z - zt), im = await img(`${DEM}${zt}/${Math.floor(x / d)}/${Math.floor(y / d)}.png`).catch(() => null);
       if (im) {
@@ -969,7 +969,7 @@ const PLANET = (() => {
       if (ii < N - 1 && jj < N - 1) { const q = jj * N + ii; idx.push(q, q + N, q + 1, q + 1, q + N, q + N + 1); }
     }
     let geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx);
-    if (H) { // sombreado por pendiente con luz fija del noroeste, en caras planas (low poly); el llano queda igual que la Blue Marble
+    if (H) { // slope shading with a fixed north-west light, on flat faces (low poly); flat land stays like the Blue Marble
       geo = geo.toNonIndexed(); geo.computeVertexNormals();
       const up = t.c.clone().normalize(), N = northAt(up), L = N.clone().sub(N.clone().cross(up)).normalize().multiplyScalar(.8).add(up).normalize(), l0 = up.dot(L), nr = geo.attributes.normal, col = [];
       for (let i = 0; i < nr.count; i++) { const s = Math.min(1.2, Math.max(.6, 1 + .7 * (nr.getX(i) * L.x + nr.getY(i) * L.y + nr.getZ(i) * L.z - l0))); col.push(s, s, s); }
@@ -985,10 +985,10 @@ const PLANET = (() => {
   }
   function want(t) {
     if (t.mesh || t.busy) return; t.busy = true;
-    build(t).then(m => { if (!tiles.has(t.k)) return; t.mesh = m; m.visible = false; grp.add(m); }, () => {}); // si falla se queda la madre
+    build(t).then(m => { if (!tiles.has(t.k)) return; t.mesh = m; m.visible = false; grp.add(m); }, () => {}); // if it fails the parent stays
   }
   let tick = 0; const camL = new THREE.Vector3(), inv = new THREE.Matrix4();
-  function sel(t) { // más detalle si la cámara está a menos de SPLIT × el lado de la tesela
+  function sel(t) { // more detail if the camera is closer than SPLIT × the tile side
     want(t); t.used = tick;
     if (t.z < MAXZ && t.c.distanceTo(camL) < t.sz * SPLIT) {
       const ch = [0, 1, 2, 3].map(q => tile(t.z + 1, 2 * t.x + (q & 1), 2 * t.y + (q >> 1)));
@@ -1001,12 +1001,12 @@ const PLANET = (() => {
     tick++; camL.copy(cam.position).applyMatrix4(inv.copy(gGroup.matrixWorld).invert());
     for (const t of tiles.values()) if (t.mesh) t.mesh.visible = false;
     sel(tile(0, 0, 0));
-    if (tick % 120 === 0) for (const t of [...tiles.values()]) if (t.z > 2 && tick - t.used > 300) { // libera las que llevan ~5 s sin usarse
+    if (tick % 120 === 0) for (const t of [...tiles.values()]) if (t.z > 2 && tick - t.used > 300) { // frees the ones unused for ~5 s
       tiles.delete(t.k); if (t.mesh) { grp.remove(t.mesh); t.mesh.geometry.dispose(); t.mesh.material.map.dispose(); t.mesh.material.dispose(); }
     }
   }};
 })();
-function borderLines() { // costas y fronteras Natural Earth 1:50m como líneas: nítidas a cualquier zoom
+function borderLines() { // Natural Earth 1:50m coastlines and borders as lines: sharp at any zoom
   const v = [];
   for (const line of WORLD.borders) for (let i = 1; i < line.length; i++) {
     const a = line[i - 1], b = line[i]; if (Math.abs(a[0] - b[0]) > 180) continue;
@@ -1016,16 +1016,16 @@ function borderLines() { // costas y fronteras Natural Earth 1:50m como líneas:
 }
 const glowMat = new THREE.ShaderMaterial({side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   vertexShader: 'varying vec3 vN; void main(){ vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: 'varying vec3 vN; void main(){ float i = pow(clamp(-vN.z / 0.55, 0.0, 1.0), 1.5); gl_FragColor = vec4(0.3, 0.55, 1.0, 1.0) * i; }'}); // vN.z: 0 en el borde exterior, ≈ −0,55 junto al planeta
+  fragmentShader: 'varying vec3 vN; void main(){ float i = pow(clamp(-vN.z / 0.55, 0.0, 1.0), 1.5); gl_FragColor = vec4(0.3, 0.55, 1.0, 1.0) * i; }'}); // vN.z: 0 at the outer edge, ≈ −0.55 next to the planet
 { const sp = []; for (let i = 0; i < 1600; i++) { const v = new THREE.Vector3(rnd() - .5, rnd() - .5, rnd() - .5).normalize().multiplyScalar(2500); sp.push(v.x, v.y, v.z); }
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
   globe.add(new THREE.Points(sg, new THREE.PointsMaterial({color: 0xffffff, size: 2, sizeAttenuation: false}))); }
 const APS = AIRPORTS.ap, apDot = new THREE.PointsMaterial({color: 0xffffff, size: 3, sizeAttenuation: false});
 let apPos = [], tierPts = [], borderMesh = null, routeLine = null, routePts = [];
-function buildMap() { // (re)crea el contenido según la vista: globo o plano
+function buildMap() { // (re)builds the content for the view: globe or flat
   gGroup.clear(); gGroup.quaternion.identity();
   const flat = MAP.view === 'flat', W = 360 * FS, H = 180 * FS;
-  gGroup.add(new THREE.Mesh(flat ? new THREE.PlaneGeometry(W, H) : new THREE.SphereGeometry(GR * .998, 96, 64), new THREE.MeshBasicMaterial({map: earthTex}))); // en el globo: fondo (polos y teselas aún sin cargar)
+  gGroup.add(new THREE.Mesh(flat ? new THREE.PlaneGeometry(W, H) : new THREE.SphereGeometry(GR * .998, 96, 64), new THREE.MeshBasicMaterial({map: earthTex}))); // on the globe: background (poles and tiles not loaded yet)
   if (!flat) gGroup.add(PLANET.grp);
   [...detail.keys()].forEach(dropTile);
   borderMesh = borderLines(); gGroup.add(borderMesh);
@@ -1040,7 +1040,7 @@ function buildMap() { // (re)crea el contenido según la vista: globo o plano
   buildRoute();
 }
 let routeDone = null, routeKey = '', geomBusy = false;
-function roadGeom(b) { // trazado real por carretera (OSRM, una sola petición por base; se guarda en la partida)
+function roadGeom(b) { // real road route (OSRM, a single request per base; stored in the save)
   if (b.geom || geomBusy) return; geomBusy = true;
   fetch(`https://router.project-osrm.org/route/v1/driving/${b.lon},${b.lat};${SEB.lon},${SEB.lat}?overview=full&geometries=geojson`)
     .then(r => r.json()).then(d => { if (d.code === 'Ok' && save.base === b) { const c = d.routes[0].geometry.coordinates, k = Math.ceil(c.length / 400); b.geom = c.filter((_, i) => i % k === 0).map(([lo, la]) => [+la.toFixed(3), +lo.toFixed(3)]); persist(); } })
@@ -1051,14 +1051,14 @@ function buildRoute(recenter = true) {
   const b = save.base || SEB, v1 = ll(b.lat, b.lon).normalize(), v2 = ll(SEB.lat, SEB.lon).normalize(), road = !!(save.base && G.trans && G.trans.kind === 'road');
   routeKey = (road ? 'r' : 'a') + (road && b.geom ? 'g' : ''); routePts = [];
   if (road) roadGeom(b);
-  if (road && b.geom) routePts = b.geom.concat([[SEB.lat, SEB.lon]]).map(([la, lo]) => P(la, lo, .0006)); // pegada al suelo, por la carretera
-  else for (let i = 0; i <= 64; i++) { // arco de círculo máximo (avión, o carretera mientras llega el trazado)
+  if (road && b.geom) routePts = b.geom.concat([[SEB.lat, SEB.lon]]).map(([la, lo]) => P(la, lo, .0006)); // on the ground, along the road
+  else for (let i = 0; i <= 64; i++) { // great-circle arc (plane, or road while the route arrives)
     const v = v1.clone().lerp(v2, i / 64).normalize(), lat = 90 - Math.acos(v.y) * 180 / Math.PI, lon = ((Math.atan2(v.z, -v.x) * 180 / Math.PI + 360) % 360) - 180;
     routePts.push(P(lat, lon, (road ? 0 : .12 * Math.sin(Math.PI * i / 64) * Math.min(1, KM(b, SEB) / 7000)) + .0015));
   }
   const g = new THREE.BufferGeometry().setFromPoints(routePts);
   routeLine = new THREE.Line(g, new THREE.LineDashedMaterial({color: 0xf6b83c, dashSize: 1.2, gapSize: .8})); routeLine.computeLineDistances();
-  routeDone = new THREE.Line(g.clone(), new THREE.LineBasicMaterial({color: 0xffffff})); routeDone.renderOrder = 1; // tramo ya recorrido
+  routeDone = new THREE.Line(g.clone(), new THREE.LineBasicMaterial({color: 0xffffff})); routeDone.renderOrder = 1; // part already travelled
   gGroup.add(routeLine, routeDone);
   if (!recenter) return;
   const mid = v1.clone().add(v2).normalize(), mlat = 90 - Math.acos(mid.y) * 180 / Math.PI, mlon = ((Math.atan2(mid.z, -mid.x) * 180 / Math.PI + 360) % 360) - 180;
@@ -1067,49 +1067,49 @@ function buildRoute(recenter = true) {
 }
 const cargoP = () => G.phase === 'trip' && G.trip ? G.trip.p : G.phase === 'arrived' ? 1 : 0;
 function saveMap() { localStorage.setItem('pe-map', JSON.stringify(MAP)); }
-/* arrastrar para girar (globo) o desplazar (plano); rueda o pellizco para acercar */
+/* drag to rotate (globe) or pan (flat); wheel or pinch to zoom */
 let drag = null; const touches = new Map();
 const setZoom = z => { mapView.zoom = Math.min(zMax(), Math.max(1, z)); };
-/* paso continuo AÉREA <-> globo: misma altura, mismo centro y mismo rumbo; el suelo pintado de Sebring va pegado al globo */
+/* seamless AERIAL <-> globe: same height, centre and heading; the painted Sebring ground is stuck onto the globe */
 const AMAX = 2600, globeBase = () => 330 * Math.max(1, .95 / (innerWidth / innerHeight));
-const hAerial = () => AMAX * TERRAIN.scale * GR / 6371000 * Math.tan(27.5 * Math.PI / 180) / Math.tan(20 * Math.PI / 180); // mismo encuadre con fov 55 (escena) y 40 (globo)
+const hAerial = () => AMAX * TERRAIN.scale * GR / 6371000 * Math.tan(27.5 * Math.PI / 180) / Math.tan(20 * Math.PI / 180); // same framing with fov 55 (scene) and 40 (globe)
 const zoomFor = h => Math.pow((globeBase() - GR) / (h + PATCH_R - GR), 1 / 1.15), zMax = () => MAP.view === 'flat' ? 9 : zoomFor(hAerial());
 const GEO = TERRAIN.geo, sceneLL = (x, z) => [GEO[0] + GEO[2] * x + GEO[4] * z, GEO[1] + GEO[3] * x + GEO[5] * z];
 function llScene(la, lo) { const a = GEO[2], b = GEO[4], c = GEO[3], d = GEO[5], u = la - GEO[0], v = lo - GEO[1], det = a * d - b * c; return [(d * u - b * v) / det, (a * v - c * u) / det]; }
 const northAt = n => new THREE.Vector3(0, 1, 0).addScaledVector(n, -n.y).normalize();
-function orientGlobe(la, lo, b) { // la, lo al centro de la pantalla, con el rumbo b (radianes desde el norte, horario) hacia arriba
+function orientGlobe(la, lo, b) { // la, lo at the centre of the screen, with heading b (radians from north, clockwise) up
   const n = ll(la, lo).normalize(), N = northAt(n), E = N.clone().cross(n), U = N.multiplyScalar(Math.cos(b)).addScaledVector(E, Math.sin(b)), X = U.clone().cross(n);
   gGroup.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, U, n)).invert();
 }
 function toWorld() { const [la, lo] = sceneLL(VC.ax, VC.az); orientGlobe(la, lo, Math.atan2(-Math.cos(VC.ayaw), Math.sin(VC.ayaw))); mapView.zoom = zMax(); G.view = 'globe'; renderAll(); }
-function toAerial() { // true si el centro del globo cae sobre el suelo de Sebring
+function toAerial() { // true if the globe centre falls on the Sebring ground
   const [la, lo] = centerLatLon(), [x, z] = llScene(la, lo); if (Math.max(Math.abs(x), Math.abs(z)) > TERRAIN.far * .7) return false;
   const Ns = northAt(ll(la, lo).normalize()).applyQuaternion(gGroup.quaternion), b = Math.atan2(-Ns.x, Ns.y);
   Object.assign(VC, {ax: x, az: z, ah: AMAX, ayaw: Math.atan2(Math.cos(b), -Math.sin(b)), snap: true}); G.view = 'track'; G.cam = 'aerial'; renderAll(); return true;
 }
 const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 function zoomBy(f) {
-  const seam = MAP.view === 'globe' && G.phase !== 'trip' && G.phase !== 'race'; // en plano, durante el viaje o en carrera no se cruza
+  const seam = MAP.view === 'globe' && G.phase !== 'trip' && G.phase !== 'race'; // no crossing on the flat map, during the trip or in a race
   if (G.view === 'globe') { if (seam && f > 1 && mapView.zoom >= zMax() * .999 && toAerial()) return; setZoom(mapView.zoom * f); }
   else if (G.cam === 'aerial') { if (seam && f < 1 && VC.ah >= AMAX) return toWorld(); VC.ah = clampN(VC.ah / f, 60, AMAX); } else if (G.cam === 'tv') VC.fov = clampN(VC.fov / f, 8, 60); else VC.dist = clampN(VC.dist / f, 8, 400);
 }
 $('gl').addEventListener('pointerdown', e => { touches.set(e.pointerId, {x: e.clientX, y: e.clientY}); drag = {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey}; });
-$('gl').addEventListener('contextmenu', e => e.preventDefault()); // botón derecho = desplazar, sin menú del navegador
+$('gl').addEventListener('contextmenu', e => e.preventDefault()); // right button = pan, no browser menu
 addEventListener('pointerup', e => { touches.delete(e.pointerId); drag = touches.size ? drag : null; });
 addEventListener('pointercancel', e => { touches.delete(e.pointerId); drag = null; });
 addEventListener('pointermove', e => {
   if (!drag) return;
-  if (touches.has(e.pointerId) && touches.size === 2) { // pellizco
+  if (touches.has(e.pointerId) && touches.size === 2) { // pinch
     const [a, b] = [...touches.values()], d0 = Math.hypot(a.x - b.x, a.y - b.y); touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
     const [c, d] = [...touches.values()]; zoomBy(Math.hypot(c.x - d.x, c.y - d.y) / (d0 || 1)); return;
   }
   touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y, k = 1 / mapView.zoom; drag = {x: e.clientX, y: e.clientY, pan: drag.pan};
   if (G.view !== 'globe') {
-    if (G.cam === 'aerial' && drag.pan) { // botón derecho: desplaza el punto central por el suelo, relativo a hacia dónde mira la cámara
+    if (G.cam === 'aerial' && drag.pan) { // right button: moves the centre point over the ground, relative to where the camera looks
       const s = VC.ah * 2 * Math.tan(cam.fov * Math.PI / 360) / innerHeight, fx = -Math.cos(VC.ayaw), fz = -Math.sin(VC.ayaw);
       VC.ax = clampN(VC.ax + fz * dx * s + fx * dy * s / Math.max(.3, Math.sin(VC.apitch)), -TER.far, TER.far); VC.az = clampN(VC.az - fx * dx * s + fz * dy * s / Math.max(.3, Math.sin(VC.apitch)), -TER.far, TER.far);
-    } else if (G.cam === 'aerial') { VC.ayaw -= dx * .008; VC.apitch = clampN(VC.apitch + dy * .006, .12, 1.5); } // botón izquierdo: girar alrededor
+    } else if (G.cam === 'aerial') { VC.ayaw -= dx * .008; VC.apitch = clampN(VC.apitch + dy * .006, .12, 1.5); } // left button: orbit
     else if (G.cam === 'tv') { VC.tvYaw += dx * .003 * VC.fov / 30; VC.tvPitch = clampN(VC.tvPitch - dy * .003 * VC.fov / 30, -.8, .6); }
     else { VC.yaw -= dx * .008; VC.pitch = clampN(VC.pitch + dy * .006, .05, 1.45); }
     return;
@@ -1123,18 +1123,18 @@ function centerLatLon() {
   const v = new THREE.Vector3(0, 0, 1).applyQuaternion(gGroup.quaternion.clone().invert());
   return [90 - Math.acos(Math.max(-1, Math.min(1, v.y))) * 180 / Math.PI, ((Math.atan2(v.z, -v.x) * 180 / Math.PI + 360) % 360) - 180];
 }
-/* panel "Capas del mapa" y zoom, abajo a la izquierda */
+/* "Map layers" panel and zoom, bottom left */
 function renderMapUI() {
   const ui = $('mapui'); ui.hidden = G.view !== 'globe'; if (ui.hidden) return;
   const seg = (key, opts) => `<div class="lrow">${opts.map(([v, t]) => `<button class="${MAP[key] === v ? 'on' : ''}" data-set="${key}" data-v="${v}" aria-pressed="${MAP[key] === v}">${t}</button>`).join('')}</div>`;
-  const tog = k => `<button class="${MAP[k] ? 'on' : ''}" data-tog="${k}" aria-pressed="${MAP[k]}">${{borders: 'Fronteras', names: 'Nombres', route: 'Ruta'}[k]}</button>`;
-  ui.innerHTML = (mapView.open ? `<div class="pn layers" role="dialog" aria-label="Capas del mapa">
-      <div class="lhd"><span>CAPAS DEL MAPA</span><button data-close aria-label="Cerrar">✕</button></div>
-      <div class="grp">VISTA</div>${seg('view', [['globe', 'Globo'], ['flat', 'Plano']])}
-      <div class="grp">AEROPUERTOS</div>${seg('ap', [['all', 'Todos'], ['big', 'Grandes'], ['none', 'Ninguno']])}
-      <div class="grp">MOSTRAR</div><div class="lrow">${tog('borders')}${tog('names')}${tog('route')}</div>
-    </div>` : '') + `<div class="mbar"><button class="lb ${mapView.open ? 'on' : ''}" data-open aria-label="Capas del mapa" aria-expanded="${mapView.open}">${ICON.layers}</button>
-      <button class="zb" data-zoom="1.6" aria-label="Acercar">+</button><button class="zb" data-zoom="0.625" aria-label="Alejar">−</button><span class="coords" id="coords"></span></div>`;
+  const tog = k => `<button class="${MAP[k] ? 'on' : ''}" data-tog="${k}" aria-pressed="${MAP[k]}">${{borders: 'Borders', names: 'Names', route: 'Route'}[k]}</button>`;
+  ui.innerHTML = (mapView.open ? `<div class="pn layers" role="dialog" aria-label="Map layers">
+      <div class="lhd"><span>MAP LAYERS</span><button data-close aria-label="Close">✕</button></div>
+      <div class="grp">VIEW</div>${seg('view', [['globe', 'Globe'], ['flat', 'Flat']])}
+      <div class="grp">AIRPORTS</div>${seg('ap', [['all', 'All'], ['big', 'Large'], ['none', 'None']])}
+      <div class="grp">SHOW</div><div class="lrow">${tog('borders')}${tog('names')}${tog('route')}</div>
+    </div>` : '') + `<div class="mbar"><button class="lb ${mapView.open ? 'on' : ''}" data-open aria-label="Map layers" aria-expanded="${mapView.open}">${ICON.layers}</button>
+      <button class="zb" data-zoom="1.6" aria-label="Zoom in">+</button><button class="zb" data-zoom="0.625" aria-label="Zoom out">−</button><span class="coords" id="coords"></span></div>`;
   ui.querySelectorAll('[data-set]').forEach(b => b.onclick = () => { const k = b.dataset.set; if (MAP[k] === b.dataset.v) return; MAP[k] = b.dataset.v; saveMap(); if (k === 'view') buildMap(); renderMapUI(); });
   ui.querySelectorAll('[data-tog]').forEach(b => b.onclick = () => { MAP[b.dataset.tog] = !MAP[b.dataset.tog]; saveMap(); renderMapUI(); });
   ui.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => setZoom(mapView.zoom * +b.dataset.zoom));
@@ -1143,14 +1143,14 @@ function renderMapUI() {
 }
 function globeTags() {
   const b = save.base, out = [], camPos = gcam.position, tmp = new THREE.Vector3(), flat = MAP.view === 'flat';
-  const screen = v => { // posición en pantalla, o null si está detrás del globo o fuera
+  const screen = v => { // screen position, or null if behind the globe or off-screen
     tmp.copy(v).applyMatrix4(gGroup.matrixWorld);
     if (!flat && tmp.clone().normalize().dot(camPos.clone().sub(tmp).normalize()) < .12) return null;
     const s = tmp.project(gcam), x = (s.x + 1) / 2 * innerWidth, y = (1 - s.y) / 2 * innerHeight;
     return x < -20 || y < -20 || x > innerWidth + 20 || y > innerHeight + 20 ? null : [x, y];
   };
   const place = (v, cls, text) => { const s = screen(v); if (s) out.push(`<div class="gtag ${cls}" style="left:${s[0]}px;top:${s[1]}px">${text}</div>`); };
-  if (MAP.names && MAP.ap !== 'none') { // etiquetas OACI que no se pisan: los aeropuertos grandes van primero
+  if (MAP.names && MAP.ap !== 'none') { // non-overlapping ICAO labels: large airports first
     const used = new Set(), cw = 52, ch = 18; let n = 0;
     for (let i = 0; i < APS.length && n < 180; i++) {
       const t = APS[i][3]; if (mapView.zoom < TIER_ZOOM[t] || (MAP.ap === 'big' && t)) continue;
@@ -1164,11 +1164,11 @@ function globeTags() {
   if (b) place(P(b.lat, b.lon), 'w', 'BASE ' + esc(b.n.toUpperCase()));
   place(P(SEB.lat, SEB.lon), '', 'SEBRING 12H');
   const n = routePts.length - 1, i = Math.round(cargoP() * n), here = (G.phase !== 'paddock' || G.trans) && screen(routePts[i]);
-  if (here) { // marcador plano de tamaño fijo: anillo ámbar con flecha hacia el siguiente punto
+  if (here) { // fixed-size flat marker: plane or truck pointing to the next point
     const ahead = screen(routePts[Math.min(n, i + Math.max(1, n >> 5))]) || screen(routePts[Math.max(0, i - 1)]), dir = i < n && ahead ? ahead : null;
     const ang = dir ? Math.atan2(dir[1] - here[1], dir[0] - here[0]) * 180 / Math.PI : 0;
     out.push(`<div class="gmark" style="left:${here[0]}px;top:${here[1]}px"><svg viewBox="0 0 20 20" style="transform:${G.trans && G.trans.kind === 'air' ? `rotate(${ang}deg)">${ICON.plane}` : `rotate(${ang}deg)">${ICON.truck}`}</svg></div>`);
-    if (G.phase === 'trip' && G.trip) out.push(`<div class="alab gml" style="left:${here[0]}px;top:${here[1]}px">CARGA ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))}</div>`);
+    if (G.phase === 'trip' && G.trip) out.push(`<div class="alab gml" style="left:${here[0]}px;top:${here[1]}px">CARGO ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))}</div>`);
   }
   if (G.phase !== 'trip' && G.trans && MAP.route) place(routePts[n >> 1], 'a', `${G.trans.tg} ${fmt(G.trans.cost)}`);
   $('tags').innerHTML = out.join('');
@@ -1178,7 +1178,7 @@ function globeTags() {
 function frameGlobe(dt) {
   const flat = MAP.view === 'flat', base = globeBase();
   if (flat) { gcam.position.set(mapView.panX, mapView.panY, 2.2 * base / mapView.zoom); gcam.lookAt(mapView.panX, mapView.panY, 0); }
-  else { // al acercar la cámara se inclina hacia el horizonte (hasta ~50°) para ver el relieve; cerca de Sebring vuelve a cenital para pasar a AÉREA sin salto
+  else { // zooming in tilts the camera towards the horizon (up to ~50°) to show the relief; near Sebring it goes back overhead to switch to AERIAL seamlessly
     const d = (base - GR) / Math.pow(mapView.zoom, 1.15), km = Math.acos(Math.min(1, new THREE.Vector3(0, 0, 1).applyQuaternion(gGroup.quaternion.clone().invert()).dot(ll(SEB.lat, SEB.lon).normalize()))) * 6371;
     const t = .9 * clampN((mapView.zoom - 20) / 200, 0, 1) * clampN((km - 30) / 50, 0, 1);
     gcam.position.set(0, -d * Math.sin(t), GR + d * Math.cos(t)); gcam.up.set(0, 1, 0); gcam.lookAt(0, 0, GR);
@@ -1190,15 +1190,15 @@ function frameGlobe(dt) {
   borderMesh.visible = MAP.borders; routeLine.visible = MAP.route; if (flat) updateDetail();
   apDot.size = Math.min(5, 2.5 + mapView.zoom * .3);
   if (routeKey !== (save.base && G.trans && G.trans.kind === 'road' ? 'r' + (save.base.geom ? 'g' : '') : 'a')) buildRoute(false);
-  routeDone.visible = MAP.route; routeLine.material.scale = Math.pow(mapView.zoom, 1.15); // guiones del mismo tamaño en pantalla a cualquier zoom
+  routeDone.visible = MAP.route; routeLine.material.scale = Math.pow(mapView.zoom, 1.15); // dashes keep the same screen size at any zoom
   routeDone.geometry.setDrawRange(0, Math.round(cargoP() * (routePts.length - 1)) + 1);
   gGroup.updateMatrixWorld(); if (!flat) PLANET.update(gcam); renderer.setClearColor(0x03050a); $('rain').style.opacity = 0;
   renderer.render(globe, gcam); globeTags();
 }
 
-/* ================= bucle ================= */
+/* ================= loop ================= */
 const skyK = new THREE.Color(255 / 0x8f, 255 / 0xc3, 255 / 0xe8), skyDay = new THREE.Color(0x8fc3e8), skyDusk = new THREE.Color(0xf09a5a), skyNight = new THREE.Color(0x0c1330), skyRain = new THREE.Color(0x7b8794), tmpC = new THREE.Color();
-const VC = {tv: 0, tvYaw: 0, tvPitch: 0, fov: 30, yaw: 0, pitch: .32, dist: 20, ax: 0, az: 0, ah: 1150, ayaw: Math.PI / 2, apitch: .95, cx: 0, cz: 0}, tmpV = new THREE.Vector3(); let planT = 0; // cámara del circuito
+const VC = {tv: 0, tvYaw: 0, tvPitch: 0, fov: 30, yaw: 0, pitch: .32, dist: 20, ax: 0, az: 0, ah: 1150, ayaw: Math.PI / 2, apitch: .95, cx: 0, cz: 0}, tmpV = new THREE.Vector3(); let planT = 0; // circuit camera
 { let sx = 0, sz = 0; for (const p of PTS) { sx += p.x; sz += p.z; } VC.ax = VC.cx = sx / N; VC.az = VC.cz = sz / N; }
 let lastF = performance.now(), uiT = 0, saveT = 0;
 function lighting(ms, rain) {
@@ -1210,7 +1210,7 @@ function lighting(ms, rain) {
   playerMat.emissive.set(playerMat.color).multiplyScalar(night * .5);
   $('rain').style.opacity = rain ? 1 : 0;
 }
-function fitSun() { // la sombra cubre lo que mira la cámara: centro donde la vista corta el suelo, tamaño según la distancia
+function fitSun() { // the shadow covers what the camera sees: centred where the view hits the ground, sized by distance
   const d = cam.getWorldDirection(tmpV0), t = Math.min(d.y < -.05 ? -cam.position.y / d.y : 300, 900), S = Math.min(Math.max(t * .7, 80), 700);
   sun.target.position.copy(cam.position).addScaledVector(d, t * .8); sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 1500);
   const sc = sun.shadow.camera; if (sc.right !== S) { sc.left = sc.bottom = -S; sc.right = sc.top = S; sc.near = 500; sc.far = 2600; sc.updateProjectionMatrix(); }
@@ -1231,14 +1231,14 @@ function frame(now) {
     let me = null;
     carObjs.forEach(({g, c}, i) => { g.visible = !c.dnf; const w = carWorld(c, i); g.position.set(w.x, 0, w.z); g.rotation.y = -w.h; if (c.me) me = w; });
     const carS = G.cam === 'aerial' ? Math.max(CAR_S, VC.ah / 2500) : CAR_S; carObjs.forEach(({g}) => g.scale.setScalar(carS));
-    if (G.cam === 'aerial' || !me) { // órbita alrededor del centro del circuito: izquierdo = girar, derecho = desplazar, rueda = distancia
+    if (G.cam === 'aerial' || !me) { // orbit around the circuit centre: left = rotate, right = pan, wheel = distance
       const a = VC.ayaw, tB = clampN((VC.ah - 1200) / (AMAX - 1200), 0, 1), p = VC.apitch + (1.5 - VC.apitch) * tB * tB * (3 - 2 * tB), d = VC.ah, want = tmpV.set(VC.ax + Math.cos(a) * Math.cos(p) * d, Math.sin(p) * d, VC.az + Math.sin(a) * Math.cos(p) * d);
       if (VC.snap || cam.position.distanceTo(want) > 3000) { cam.position.copy(want); VC.snap = false; } else cam.position.lerp(want, drag ? .5 : .2); cam.lookAt(VC.ax, 0, VC.az);
-    } else if (G.cam === 'tv') { // cámara fija en una torre por fuera de la curva; izquierdo = girar la cámara, rueda = zoom
+    } else if (G.cam === 'tv') { // fixed camera on a tower outside the corner; left = turn the camera, wheel = zoom
       const s = TVS[VC.tv % TVS.length], a = s.yaw + VC.tvYaw, p = s.pitch + VC.tvPitch;
       cam.position.set(s.x, s.y, s.z); cam.lookAt(s.x + Math.cos(p) * Math.cos(a), s.y + Math.sin(p), s.z + Math.cos(p) * Math.sin(a));
     }
-    else { // seguir: detrás del coche; arrastrar = girar alrededor, rueda = distancia. En el paddock gira sola
+    else { // chase: behind the car; drag = orbit, wheel = distance. In the paddock it rotates by itself
       if (G.phase !== 'race' && !drag) VC.yaw += dt * .05;
       const a = me.h + Math.PI + VC.yaw, d = VC.dist, want = tmpV.set(me.x + Math.cos(a) * Math.cos(VC.pitch) * d, groundY(me.x, me.z) + 1 + Math.sin(VC.pitch) * d, me.z + Math.sin(a) * Math.cos(VC.pitch) * d);
       if (cam.position.distanceTo(want) > 160) cam.position.copy(want); else cam.position.lerp(want, drag ? .5 : .15); cam.lookAt(me.x, groundY(me.x, me.z) + 1, me.z);
@@ -1246,18 +1246,18 @@ function frame(now) {
     if (G.cam === 'map') { if (now - planT > 120) { planT = now; $('plan').innerHTML = miniSVG(R ? R.cars : preview, true); } }
     else { cam.fov = G.cam === 'tv' ? VC.fov : 55; viewOffset(cam); fitSun(); GROUND.update(cam.position); renderer.render(track, cam); }
   }
-  if (now - uiT > 300) { uiT = now; if (G.phase === 'race' && R && !R.done) { renderRaceUI(); } else if (G.phase === 'trip') { renderTL(); if (G.tab === 'logistica') renderSide(); } }
+  if (now - uiT > 300) { uiT = now; if (G.phase === 'race' && R && !R.done) { renderRaceUI(); } else if (G.phase === 'trip') { renderTL(); if (G.tab === 'logistics') renderSide(); } }
   requestAnimationFrame(frame);
 }
-function renderVM() { // menú de vista abajo en el centro de la zona 3D
+function renderVM() { // view menu at the bottom centre of the 3D area
   const vm = $('vmenu'), side = $('side'), wide = innerWidth > 760;
   vm.hidden = G.view !== 'track';
   const sw = !side.hidden && wide ? side.offsetWidth : 0; vm.style.left = `calc((100% - ${sw}px) / 2)`; $('plan').style.paddingRight = sw + 30 + 'px';
-  vm.innerHTML = [['map', 'PLANO'], ['aerial', 'AÉREA'], ['chase', 'SEGUIR'], ['tv', G.cam === 'tv' ? `TV ${VC.tv % TVS.length + 1}/${TVS.length}` : 'TV']].map(([k, t]) => `<button data-vm="${k}" class="${G.cam === k ? 'on' : ''}">${t}</button>`).join('') +
-    (G.cam === 'map' ? '' : `<button class="rs" data-reset aria-label="Centrar cámara" title="Centrar cámara">${ICON.reset}</button>`);
-  const rs = vm.querySelector('[data-reset]'); if (rs) rs.onclick = () => // devuelve la cámara actual a su encuadre inicial
+  vm.innerHTML = [['map', 'MAP'], ['aerial', 'AERIAL'], ['chase', 'CHASE'], ['tv', G.cam === 'tv' ? `TV ${VC.tv % TVS.length + 1}/${TVS.length}` : 'TV']].map(([k, t]) => `<button data-vm="${k}" class="${G.cam === k ? 'on' : ''}">${t}</button>`).join('') +
+    (G.cam === 'map' ? '' : `<button class="rs" data-reset aria-label="Reset camera" title="Reset camera">${ICON.reset}</button>`);
+  const rs = vm.querySelector('[data-reset]'); if (rs) rs.onclick = () => // puts the current camera back to its initial framing
     Object.assign(VC, G.cam === 'aerial' ? {ax: VC.cx, az: VC.cz, ah: 1150, ayaw: Math.PI / 2, apitch: .95} : G.cam === 'tv' ? {tvYaw: 0, tvPitch: 0, fov: 30} : {yaw: 0, pitch: .32, dist: 20});
-  vm.querySelectorAll('[data-vm]').forEach(b => b.onclick = () => { // AÉREA vuelve a centrar el circuito; TV otra vez = siguiente cámara
+  vm.querySelectorAll('[data-vm]').forEach(b => b.onclick = () => { // AERIAL re-centres the circuit; TV again = next camera
     const k = b.dataset.vm; if (k === 'tv') { if (G.cam === 'tv') VC.tv++; Object.assign(VC, {tvYaw: 0, tvPitch: 0, fov: 30}); }
     G.cam = k; if (k === 'aerial') { VC.ax = VC.cx; VC.az = VC.cz; } renderVM();
   });
@@ -1271,7 +1271,7 @@ function restore() {
   let st = null; try { st = JSON.parse(localStorage.getItem('pe-state') || 'null'); } catch (e) {}
   if (!st || !st.G) return;
   const g = st.G;
-  Object.assign(G, {dev: !!g.dev, cls: g.cls || 'GTD', picks: g.picks || [2, 4, 6], livery: g.livery || 0, kit: g.kit || 'M', preset: g.preset || 'Equilibrado', arrival: g.arrival || 0, extra: g.extra || 0});
+  Object.assign(G, {dev: !!g.dev, cls: g.cls || 'GTD', picks: g.picks || [2, 4, 6], livery: g.livery || 0, kit: g.kit || 'M', preset: PRESETS[g.preset] ? g.preset : 'Balanced', arrival: g.arrival || 0, extra: g.extra || 0});
   G.trans = g.trans ? TRANS.find(t => t.id === g.trans) || null : null;
   if (g.phase === 'race' && st.R) {
     R = st.R; R.me = R.cars.find(c => c.me); G.phase = 'race'; G.view = 'track';
@@ -1279,19 +1279,19 @@ function restore() {
     if (R.done) { G.phase = 'results'; G.cam = 'aerial'; }
   } else if (g.phase === 'results' && st.R) { R = st.R; R.me = R.cars.find(c => c.me); G.phase = 'results'; G.cam = 'aerial'; }
   else if ((g.phase === 'trip' || g.phase === 'arrived') && g.trip && G.trans) {
-    G.trip = g.trip; G.phase = g.phase; G.tab = g.phase === 'trip' ? 'logistica' : 'setup'; G.view = g.phase === 'trip' ? 'globe' : 'track';
+    G.trip = g.trip; G.phase = g.phase; G.tab = g.phase === 'trip' ? 'logistics' : 'setup'; G.view = g.phase === 'trip' ? 'globe' : 'track';
     if (G.phase === 'trip') { CATCHUP = true; tickTrip(0); tickTrip(0); CATCHUP = false; }
   }
 }
 addEventListener('pagehide', persistState);
 document.addEventListener('visibilitychange', () => { if (document.hidden) persistState(); });
-resize(); buildMap(); restore(); if (!save.base) { G.tab = 'logistica'; G.view = 'globe'; } buildCars(); renderAll(); requestAnimationFrame(frame);
-window.PE = {G, VC, TVS, startRace, renderAll}; // para las pruebas (tests/smoke.py) y la consola
+resize(); buildMap(); restore(); if (!save.base) { G.tab = 'logistics'; G.view = 'globe'; } buildCars(); renderAll(); requestAnimationFrame(frame);
+window.PE = {G, VC, TVS, startRace, renderAll}; // for tests (tests/smoke.py) and the console
 }
 </script>
 <script>
-// Aviso de actualización: compara la versión de updates.json (y la fecha de los ficheros del juego) con la cargada.
-// Recargar no pierde nada: la partida se guarda en pagehide y el tiempo real se recalcula al volver.
+// Update notice: compares the updates.json version (and the game files' dates) with the loaded one.
+// Reloading loses nothing: the game is saved on pagehide and real time is recalculated on return.
 (() => {
   const FILES = ['index.html', 'terrain.js'], box = document.getElementById('upd');
   let base = null, skip = '';
@@ -1305,11 +1305,11 @@ window.PE = {G, VC, TVS, startRace, renderAll}; // para las pruebas (tests/smoke
     if (!base) { base = cur; return; }
     if (cur.key === base.key || cur.key === skip) return;
     const fresh = cur.list.slice(0, Math.max(0, cur.list.findIndex(u => u.v === base.v)));
-    const items = fresh.length ? fresh.flatMap(u => u.cambios) : ['Cambios internos del juego'];
-    box.innerHTML = '<b id="updT" class="am">Actualización disponible' + (cur.v !== base.v ? ' · ' + cur.v : '') + '</b>'
+    const items = fresh.length ? fresh.flatMap(u => u.changes) : ['Internal game changes'];
+    box.innerHTML = '<b id="updT" class="am">Update available' + (cur.v !== base.v ? ' · ' + cur.v : '') + '</b>'
       + '<ul>' + items.map(c => '<li>' + c.replace(/</g, '&lt;') + '</li>').join('') + '</ul>'
-      + '<div class="mu">La partida y la carrera siguen donde estaban.</div>'
-      + '<div class="row"><button class="cta" id="updGo">ACTUALIZAR</button><button class="ib" id="updNo">LUEGO</button></div>';
+      + '<div class="mu">Your game and race carry on where they were.</div>'
+      + '<div class="row"><button class="cta" id="updGo">UPDATE</button><button class="ib" id="updNo">LATER</button></div>';
     box.hidden = false;
     document.getElementById('updGo').onclick = () => location.reload();
     document.getElementById('updNo').onclick = () => { skip = cur.key; box.hidden = true; };

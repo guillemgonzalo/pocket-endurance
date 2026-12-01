@@ -1,69 +1,70 @@
 # Pocket Endurance
 
-Gestor arcade de un equipo de resistencia, a tiempo real, con el estilo de Pocket Pilots. Prototipo: las 12 Horas de Sebring con las cuatro clases IMSA.
+Arcade manager of an endurance racing team, in real time, in the style of Pocket Pilots. Prototype: the 12 Hours of Sebring with the four IMSA classes.
 
-## Puesta en marcha
+## Getting started
 
-Necesitas [uv](https://docs.astral.sh/uv/) (`brew install uv`).
+You need [uv](https://docs.astral.sh/uv/) (`brew install uv`).
 
 ```bash
 cd ~/Documents/pocket_endurance
-uv sync              # crea el entorno .venv con las dependencias
-uv run pe-serve      # arranca el juego en http://localhost:8000 y abre el navegador
+uv sync              # creates the .venv environment with the dependencies
+uv run pe-serve      # starts the game at http://localhost:8000 and opens the browser
 ```
 
-La partida (dinero, viaje, carrera) se guarda en ese navegador y sigue avanzando con la página cerrada. Para probar sin esperar horas: Menú → "Tiempo ×60".
+The game (money, transport, race) is saved in that browser and keeps advancing with the page closed. To test without waiting hours: Menu → "Time ×60".
 
-## Comandos
+## Commands
 
-| Comando | Qué hace |
+| Command | What it does |
 | --- | --- |
-| `uv run pe-serve` | Sirve el juego en local (`--port 8080`, `--no-open`) |
-| `uv run pe-sim --runs 150` | Monte Carlo de equilibrio: posiciones, podios y dinero por preset |
-| `uv run pe-sim --opciones 150` | Efecto de cada decisión arriesgada por separado |
-| `uv run pe-data fetch` | Descarga relieve (AWS Terrain Tiles), OpenStreetMap y OurAirports |
-| `uv run pe-data fetch --landcover` | Además ESA WorldCover (necesita `uv sync --extra landcover`) |
-| `uv run --extra landcover pe-data landcover` | Teselas de cobertura del suelo del planeta (`web/landcover/`) |
-| `uv run pe-data airports` | Regenera `web/airports.js` desde los datos descargados |
+| `uv run pe-serve` | Serves the game locally (`--port 8080`, `--no-open`) |
+| `uv run pe-sim --runs 150` | Balance Monte Carlo: positions, podiums and money by preset |
+| `uv run pe-sim --options 150` | Effect of each risky decision on its own |
+| `uv run pe-data fetch` | Downloads elevation (AWS Terrain Tiles), OpenStreetMap and OurAirports |
+| `uv run pe-data fetch --landcover` | Also ESA WorldCover (needs `uv sync --extra landcover`) |
+| `uv run --extra landcover pe-data landcover` | Planet land cover tiles (`web/landcover/`) |
+| `uv run pe-data airports` | Rebuilds `web/airports.js` from the downloaded data |
+| `uv run pe-data cities` | Rebuilds `web/cities.js` (cities + road km via OSRM, resumable cache) |
 
-## Estructura
+## Layout
 
 ```
-pyproject.toml            proyecto uv: dependencias y comandos
-src/pocket_endurance/     paquete de Python
-  serve.py                servidor local del juego
-  sim.py                  simulador de equilibrio
-  data.py                 descarga y preparación de datos reales
-web/                      el juego (index.html + three.js + datos del mundo)
-tests/smoke.py            prueba de humo del juego en Chromium
-.github/workflows/ci.yml  CI: ruff, ty, simulador y prueba de humo
-.githooks/                pre-commit (ruff + ty) y pre-push (simulador + prueba de humo)
-data/raw/                 datos descargados (no se suben a git)
-docs/                     fuentes de datos y notas
+pyproject.toml            uv project: dependencies and commands
+src/pocket_endurance/     Python package
+  serve.py                local game server
+  sim.py                  balance simulator
+  data.py                 real data download and preparation
+web/                      the game (index.html + three.js + world data)
+tests/smoke.py            game smoke test in Chromium
+.github/workflows/ci.yml  CI: ruff, ty, simulator and smoke test
+.githooks/                pre-commit (ruff + ty) and pre-push (simulator + smoke test)
+data/raw/                 downloaded data (not committed)
+docs/                     data sources and notes
 ```
 
-## Dependencias
+## Dependencies
 
-- `pillow`: leer las teselas de relieve (PNG Terrarium).
-- Extra `landcover`: `rasterio` para ESA WorldCover (GeoTIFF).
-- Grupo `dev`: `playwright` (pruebas del juego en navegador), `ruff` y `ty`.
+- `pillow`: reads the elevation tiles (Terrarium PNG).
+- Extra `landcover`: `rasterio` for ESA WorldCover (GeoTIFF).
+- Group `dev`: `playwright` (in-browser game tests), `ruff` and `ty`.
 
-## Desarrollo
+## Development
 
 ```bash
 uv sync --group dev
 uv run playwright install chromium
-git config core.hooksPath .githooks   # una vez: comprueba antes de cada commit y push
+git config core.hooksPath .githooks   # once: checks before every commit and push
 ```
 
-| Comando | Qué comprueba |
+| Command | What it checks |
 | --- | --- |
-| `uv run ruff check src tests` | Lint de Python |
-| `uv run ty check src tests` | Tipos de Python |
-| `uv run python tests/smoke.py` | El juego carga y recorre globo, carrera y todas las cámaras sin errores de JS ni ficheros que falten; capturas en `test-results/`. En Mac usa la GPU (≈ 20 s); en CI, CPU (≈ 2 min) |
+| `uv run ruff check src tests` | Python lint |
+| `uv run ty check src tests` | Python types |
+| `uv run python tests/smoke.py` | The game loads and goes through globe, race and every camera without JS errors or missing files; screenshots in `test-results/`. On Mac it uses the GPU (≈ 20 s); without a GPU, the CPU (≈ 2 min) |
 
-Ramas: `main` siempre jugable. Cada cambio en su rama (`feat/…`, `fix/…`) y entra por pull request cuando la CI pasa. Cada cambio que note el jugador se apunta arriba del todo en `web/updates.json` (la prueba de humo comprueba el formato).
+Branches: `main` is always playable. Each change goes on its own branch (`feat/…`, `fix/…`) and lands through a pull request (rebase only) once CI passes. Every change the player notices goes at the top of `web/updates.json` (the smoke test checks the format).
 
-## Documento de diseño
+## Design document
 
 https://claude.ai/artifact/VQZybCuxfnF9W9MoDqqH94

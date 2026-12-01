@@ -1,15 +1,15 @@
 """
-Pocket Endurance - simulador de las 12 Horas de Sebring (prototipo de equilibrio).
+Pocket Endurance - 12 Hours of Sebring simulator (balance prototype).
 
-Simula la carrera vuelta a vuelta para 55 coches (11 GTP, 12 LMP2, 13 GTD PRO, 19 GTD)
-con los valores del documento de diseño: presets, niveles de piloto, clima, coches de
-seguridad, averías y los avisos con su opción A (arriesgada) y B (segura, por defecto).
+Simulates the race lap by lap for 55 cars (11 GTP, 12 LMP2, 13 GTD PRO, 19 GTD)
+with the design document values: presets, driver ratings, weather, safety cars,
+failures and the alerts with their option A (risky) and B (safe, the default).
 
-Uso:
-    uv run pe-sim                  # una carrera con resumen
-    uv run pe-sim --runs 300       # Monte Carlo de equilibrio
-    uv run pe-sim --seed 7         # carrera reproducible
-    uv run pe-sim --opciones 150   # efecto de cada opción arriesgada
+Usage:
+    uv run pe-sim                  # one race with a summary
+    uv run pe-sim --runs 300       # balance Monte Carlo
+    uv run pe-sim --seed 7         # reproducible race
+    uv run pe-sim --options 150    # effect of each risky option
 """
 import argparse
 import random
@@ -17,10 +17,10 @@ import statistics
 from collections import Counter, defaultdict
 
 RACE_SECONDS = 12 * 3600
-NIGHT_FROM = 9.3 * 3600          # salida 10:10 -> anochece hacia las 19:30
+NIGHT_FROM = 9.3 * 3600          # start 10:10 -> dark around 19:30
 LAST_HOUR = 11 * 3600
 
-# --- Clases (tiempo base de vuelta en carrera, vueltas por depósito, coches) ---
+# --- Classes (base race lap time, laps per tank, cars) ---
 CLASSES = {
     "GTP":     {"base": 108.5, "tank": 28, "cars": 11, "prize_mult": 2.5},
     "LMP2":    {"base": 111.5, "tank": 30, "cars": 12, "prize_mult": 1.5},
@@ -28,43 +28,43 @@ CLASSES = {
     "GTD":     {"base": 122.0, "tank": 26, "cars": 19, "prize_mult": 1.0},
 }
 
-# --- Pilotos: multiplicador de ritmo, probabilidad de error por vuelta, coste ---
+# --- Drivers: pace multiplier, error probability per lap, cost ---
 RATINGS = {
     "Platinum": {"pace": 0.992, "err": 0.0008, "cost": 15000},
     "Gold":     {"pace": 0.996, "err": 0.0012, "cost": 9000},
     "Silver":   {"pace": 1.000, "err": 0.0020, "cost": 5000},
-    "Bronze":   {"pace": 1.015, "err": 0.0040, "cost": -3000},  # aporta patrocinio
+    "Bronze":   {"pace": 1.015, "err": 0.0040, "cost": -3000},  # brings sponsorship
 }
 
-# --- Presets de setup (tabla del documento) ---
+# --- Setup presets (design document table) ---
 PRESETS = {
-    "Velocidad":   {"pace": 0.995, "tyre": 1.3, "fuel": 1.08, "fail": 2.0},
-    "Equilibrado": {"pace": 1.000, "tyre": 1.0, "fuel": 1.0, "fail": 1.0},
-    "Resistencia": {"pace": 1.003, "tyre": 0.8, "fuel": 0.9, "fail": 0.4},
+    "Speed":     {"pace": 0.995, "tyre": 1.3, "fuel": 1.08, "fail": 2.0},
+    "Balanced":  {"pace": 1.000, "tyre": 1.0, "fuel": 1.0, "fail": 1.0},
+    "Endurance": {"pace": 1.003, "tyre": 0.8, "fuel": 0.9, "fail": 0.4},
 }
 
-TYRE_LIFE = 45            # vueltas de un juego de secos con preset Equilibrado
-TYRE_DEG = 0.0006         # pérdida de ritmo por vuelta de uso
-FAIL_PER_LAP = 0.0002    # avería terminal por vuelta (Equilibrado)
-PIT_LANE = 65.0           # segundos perdidos por pasar por boxes en verde
+TYRE_LIFE = 45            # laps of a set of slicks with the Balanced preset
+TYRE_DEG = 0.0006         # pace loss per lap of use
+FAIL_PER_LAP = 0.0002    # terminal failure per lap (Balanced)
+PIT_LANE = 65.0           # seconds lost driving through the pits under green
 PIT_FUEL, PIT_TYRES, PIT_DRIVER = 30.0, 15.0, 5.0
-CAUTION_RATE_H = 0.7      # coches de seguridad por hora
+CAUTION_RATE_H = 0.7      # safety cars per hour
 CAUTION_PACE = 1.7
-CAUTION_PIT_FACTOR = 0.35 # parar con bandera amarilla cuesta mucho menos
+CAUTION_PIT_FACTOR = 0.35 # pitting under yellow costs much less
 
 PRIZES_GTD = [(1, 150000, 250), (2, 110000, 220), (3, 85000, 200)]
 
 
 class Weather:
     def __init__(self, rng):
-        self.rain = []      # (inicio, fin)
-        self.warnings = []  # (hora del aviso, llueve de verdad)
+        self.rain = []      # (start, end)
+        self.warnings = []  # (alert time, does it really rain)
         if rng.random() < 0.35:
             start = rng.uniform(4, 9) * 3600
             end = start + rng.uniform(30, 90) * 60
             self.rain.append((start, end))
             self.warnings.append((start - 240, True))
-        if rng.random() < 0.2:  # falsa alarma
+        if rng.random() < 0.2:  # false alarm
             self.warnings.append((rng.uniform(3, 10) * 3600, False))
         self.cautions = []
         t = rng.expovariate(CAUTION_RATE_H / 3600)
@@ -83,7 +83,7 @@ class Weather:
 class Car:
     def __init__(self, num, cls, lineup, preset, quality, player=False, policy="safe"):
         self.num, self.cls, self.lineup, self.preset = num, cls, lineup, preset
-        self.quality = quality       # +-% de nivel del equipo
+        self.quality = quality       # +-% team level
         self.player, self.policy = player, policy
         self.laps, self.time, self.dnf = 0, 0.0, None
         self.prompts = Counter()
@@ -98,7 +98,7 @@ def make_lineup(cls, rng):
         return [rng.choice(["Platinum", "Platinum", "Gold"]) for _ in range(3)]
     if cls == "LMP2":
         return ["Bronze"] + [rng.choice(["Platinum", "Gold", "Silver"]) for _ in range(2)]
-    # GTD: al menos un Bronze, como máximo un Platinum
+    # GTD: at least one Bronze, at most one Platinum
     other = [rng.choice(["Platinum", "Gold", "Silver"]), rng.choice(["Gold", "Silver"])]
     return ["Bronze"] + other
 
@@ -118,8 +118,8 @@ def build_grid(rng, player_preset, policy, player_lineup):
 
 
 def driver_for(car, stint):
-    # Cambio de piloto cada dos tramos (~100 min): nadie pasa de 4 h seguidas y el
-    # Bronze acumula más de las 3 h mínimas.
+    # Driver change every two stints (~100 min): nobody goes over 4 h in a row and the
+    # Bronze builds up more than the 3 h minimum.
     return car.lineup[(stint // 2) % len(car.lineup)]
 
 
@@ -141,28 +141,28 @@ def run_car(car, wx, rng):
         drv = RATINGS[driver_for(car, stint)]
         rain, yellow, night = wx.raining(t), wx.caution(t), t >= NIGHT_FROM
 
-        # --- Avisos del jugador antes de la vuelta ---
+        # --- Player alerts before the lap ---
         if car.player:
             for wt, real in wx.warnings:
                 if wt <= t and wt not in warned:
                     warned.add(wt)
-                    car.prompts["Lluvia en 10 min"] += 1
-                    if A("lluvia") and not wets:
+                    car.prompts["Rain in 10 min"] += 1
+                    if A("rain") and not wets:
                         car.time += pit(car, yellow, tyres=True)
                         wets, tyre_laps, fuel_laps = True, 0, 0
                         stint += 1
-                        hold_wets = t + 15 * 60  # se queda con lluvias al menos 15 min
+                        hold_wets = t + 15 * 60  # keeps wets for at least 15 min
             if yellow:
                 cid = next(a for a, b in wx.cautions if a <= t < b)
                 if cid != last_caution_seen:
                     last_caution_seen = cid
-                    car.prompts["Coche de seguridad"] += 1
-                    # Opción A: quedarse fuera. 50 % de ganar posiciones en la relanzada.
-                    if A("amarilla") and fuel_laps >= tank * 0.5 and rng.random() < 0.5:
+                    car.prompts["Safety car"] += 1
+                    # Option A: stay out. 50% chance of gaining places at the restart.
+                    if A("yellow") and fuel_laps >= tank * 0.5 and rng.random() < 0.5:
                         car.time -= 70
             if rng.random() < 0.012:
-                car.prompts["Tráfico"] += 1
-                if A("trafico"):
+                car.prompts["Traffic"] += 1
+                if A("traffic"):
                     car.time -= 0.6
                     if rng.random() < 0.015:
                         damage = True
@@ -170,7 +170,7 @@ def run_car(car, wx, rng):
                 else:
                     car.time += 0.5
 
-        # --- Tiempo de vuelta ---
+        # --- Lap time ---
         lap = c["base"] * drv["pace"] * p["pace"] * (1 + car.quality)
         lap *= 1 + TYRE_DEG * tyre_laps * p["tyre"]
         if tyre_laps > life:
@@ -183,15 +183,15 @@ def run_car(car, wx, rng):
             lap *= 1.005
         if damage:
             lap *= 1.01
-        if A("ultima") and t >= LAST_HOUR:
+        if A("lasthour") and t >= LAST_HOUR:
             lap *= 0.997
         if yellow:
             lap = c["base"] * CAUTION_PACE
         lap *= rng.gauss(1, 0.003)
 
-        # --- Errores y averías ---
+        # --- Errors and failures ---
         err = drv["err"] * (4 if rain and not wets else 1) * (1.3 if night else 1)
-        if A("ultima") and t >= LAST_HOUR:
+        if A("lasthour") and t >= LAST_HOUR:
             err *= 4
         if not yellow and rng.random() < err:
             lap += rng.uniform(8, 20)
@@ -199,11 +199,11 @@ def run_car(car, wx, rng):
             if rng.random() < 0.1:
                 damage = True
                 if car.player:
-                    car.prompts["Daño"] += 1
-        if car.preset == "Velocidad" and rng.random() < 0.0005:
-            damage = True  # baches de Sebring y suspensión
+                    car.prompts["Damage"] += 1
+        if car.preset == "Speed" and rng.random() < 0.0005:
+            damage = True  # Sebring bumps and suspension
         if tyre_laps > life and rng.random() < 0.01:
-            lap += 90  # pinchazo
+            lap += 90  # puncture
             tyre_laps = 0
         if rng.random() < FAIL_PER_LAP * p["fail"]:
             car.dnf = t
@@ -214,16 +214,16 @@ def run_car(car, wx, rng):
         fuel_laps += 1
         tyre_laps += 1
 
-        # --- Decisión de parar ---
+        # --- Decision to pit ---
         need_change_tyres = (rain and not wets) or (wets and not rain and car.time > hold_wets)
-        limit = tank + (1 if A("combustible") else 0)
+        limit = tank + (1 if A("fuel") else 0)
         stop = fuel_laps >= limit or need_change_tyres
         if car.player and fuel_laps == tank - 1:
-            car.prompts["Combustible para 1 vuelta"] += 1
-        if A("combustible") and fuel_laps == tank + 1 and rng.random() < 0.05:
-            car.time += 120  # sin gasolina, vuelve despacio
-        # Bandera amarilla: la opción segura es parar si ya gastó la mitad del depósito
-        if wx.caution(car.time) and fuel_laps >= tank * (2 if A("amarilla") else 0.5):
+            car.prompts["Fuel for 1 lap"] += 1
+        if A("fuel") and fuel_laps == tank + 1 and rng.random() < 0.05:
+            car.time += 120  # out of fuel, crawls back
+        # Yellow flag: the safe option is to pit if half the tank is used
+        if wx.caution(car.time) and fuel_laps >= tank * (2 if A("yellow") else 0.5):
             stop = True
         if stop:
             change = need_change_tyres or tyre_laps + tank > life or damage
@@ -236,11 +236,11 @@ def run_car(car, wx, rng):
             fuel_laps = 0
             stint += 1
             if car.player and tyre_laps > life * 0.9:
-                car.prompts["Neumáticos al límite"] += 1
+                car.prompts["Tyres at the limit"] += 1
             if car.player and stint % 2 == 0:
-                car.prompts["Piloto cansado"] += 1
+                car.prompts["Tired driver"] += 1
     if car.player:
-        car.prompts["Última hora"] += 1
+        car.prompts["Final hour"] += 1
 
 
 def pit(car, yellow, tyres=False, driver=False, repair=False):
@@ -252,7 +252,7 @@ def pit(car, yellow, tyres=False, driver=False, repair=False):
     return t
 
 
-def race(seed, player_preset="Equilibrado", policy="safe",
+def race(seed, player_preset="Balanced", policy="safe",
          player_lineup=("Gold", "Silver", "Bronze")):
     rng = random.Random(seed)
     wx = Weather(rng)
@@ -296,22 +296,22 @@ def fmt(sec):
 
 def single(seed):
     wx, _cars, results = race(seed)
-    print(f"Carrera semilla {seed}: {len(wx.cautions)} coches de seguridad, "
-          f"lluvia: {'sí' if wx.rain else 'no'}")
+    print(f"Race seed {seed}: {len(wx.cautions)} safety cars, "
+          f"rain: {'yes' if wx.rain else 'no'}")
     for cls, field in results.items():
         w = field[0]
-        print(f"\n{cls}: ganador #{w.num} ({w.preset}) {w.laps} vueltas, {w.stops} paradas")
+        print(f"\n{cls}: winner #{w.num} ({w.preset}) {w.laps} laps, {w.stops} stops")
         for car in field:
             if car.player:
-                state = "ABANDONO" if car.dnf else f"{car.laps} vueltas"
-                print(f"  JUGADOR #{car.num}: P{class_pos(results, car)} de {len(field)}, "
-                      f"{state}, {car.stops} paradas, avisos: {sum(car.prompts.values())}")
+                state = "RETIRED" if car.dnf else f"{car.laps} laps"
+                print(f"  PLAYER #{car.num}: P{class_pos(results, car)} of {len(field)}, "
+                      f"{state}, {car.stops} stops, alerts: {sum(car.prompts.values())}")
                 for k, v in car.prompts.most_common():
                     print(f"    - {k}: {v}")
 
 
 def monte_carlo(runs):
-    print(f"Monte Carlo: {runs} carreras por configuración\n")
+    print(f"Monte Carlo: {runs} races per configuration\n")
     cautions, rain, dnf_all, laps_win = [], 0, [], defaultdict(list)
     ai_preset_pos = defaultdict(list)
 
@@ -325,19 +325,19 @@ def monte_carlo(runs):
         for c in results["GTD"]:
             if not c.player:
                 ai_preset_pos[c.preset].append(class_pos(results, c))
-    print(f"Coches de seguridad por carrera: media {statistics.mean(cautions):.1f} "
+    print(f"Safety cars per race: mean {statistics.mean(cautions):.1f} "
           f"(min {min(cautions)}, max {max(cautions)})")
-    print(f"Carreras con lluvia: {100 * rain / runs:.0f} %")
-    print(f"Abandonos por carrera: media {statistics.mean(dnf_all):.1f} de 55")
+    print(f"Races with rain: {100 * rain / runs:.0f}%")
+    print(f"Retirements per race: mean {statistics.mean(dnf_all):.1f} of 55")
     for cls, v in laps_win.items():
-        print(f"Vueltas del ganador {cls}: media {statistics.mean(v):.0f}")
-    print("\nPosición media en GTD de la IA según preset (19 coches):")
+        print(f"{cls} winner laps: mean {statistics.mean(v):.0f}")
+    print("\nAI mean GTD position by preset (19 cars):")
     for k, v in ai_preset_pos.items():
-        print(f"  {k:12s} {statistics.mean(v):5.1f}   victorias {100 * v.count(1) / len(v):4.1f} %")
+        print(f"  {k:12s} {statistics.mean(v):5.1f}   wins {100 * v.count(1) / len(v):4.1f}%")
 
-    print("\nJugador en GTD (Gold + Silver + Bronze):")
-    print(f"{'preset':12s} {'política':10s} {'pos media':>9s} {'podio':>6s} {'top10':>6s} "
-          f"{'aband.':>6s} {'avisos':>6s} {'beneficio medio':>16s}")
+    print("\nPlayer in GTD (Gold + Silver + Bronze):")
+    print(f"{'preset':12s} {'policy':10s} {'mean pos':>9s} {'podium':>6s} {'top10':>6s} "
+          f"{'DNF':>6s} {'alerts':>6s} {'mean profit':>16s}")
     cost = entry_cost(["Gold", "Silver", "Bronze"])
     for preset in PRESETS:
         for policy in ("safe", "aggressive"):
@@ -353,34 +353,34 @@ def monte_carlo(runs):
                 prompts.append(sum(me.prompts.values()))
                 money, _ = prize(p, me.dnf)
                 profit.append(money - cost)
-            name = "segura" if policy == "safe" else "agresiva"
+            name = policy
             print(f"{preset:12s} {name:10s} {statistics.mean(pos):9.1f} {100*pods/runs:5.0f}% "
                   f"{100*top10/runs:5.0f}% {100*dnfs/runs:5.0f}% {statistics.mean(prompts):6.1f} "
                   f"{statistics.mean(profit):+15,.0f} cr")
-    print(f"\nCoste de la inscripción del jugador: {cost:,} cr (dinero inicial 150.000 cr)")
+    print(f"\nPlayer entry cost: {cost:,} cr (starting money 150,000 cr)")
 
 
 def options(runs):
-    """Mide cada opción arriesgada por separado (preset Equilibrado)."""
-    print(f"Efecto de cada opción A por separado ({runs} carreras, preset Equilibrado)\n")
-    for pol in ["safe", "aggressive", "lluvia", "trafico", "amarilla", "ultima", "combustible"]:
+    """Measures each risky option on its own (Balanced preset)."""
+    print(f"Effect of each option A on its own ({runs} races, Balanced preset)\n")
+    for pol in ["safe", "aggressive", "rain", "traffic", "yellow", "lasthour", "fuel"]:
         pos = []
         for s in range(runs):
-            _wx, cars, res = race(s, "Equilibrado", pol)
+            _wx, cars, res = race(s, "Balanced", pol)
             me = next(c for c in cars if c.player)
             pos.append(class_pos(res, me))
-        name = {"safe": "todo seguro (B)", "aggressive": "todo arriesgado (A)"}.get(pol, pol)
-        print(f"  {name:20s} pos media {statistics.mean(pos):5.2f}   podio {100 * sum(p <= 3 for p in pos) / runs:4.0f} %")
+        name = {"safe": "all safe (B)", "aggressive": "all risky (A)"}.get(pol, pol)
+        print(f"  {name:20s} mean pos {statistics.mean(pos):5.2f}   podium {100 * sum(p <= 3 for p in pos) / runs:4.0f}%")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", type=int, default=0)
     ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--opciones", type=int, default=0, help="medir cada opción A por separado")
+    ap.add_argument("--options", type=int, default=0, help="measure each option A on its own")
     a = ap.parse_args()
-    if a.opciones:
-        options(a.opciones)
+    if a.options:
+        options(a.options)
     elif a.runs:
         monte_carlo(a.runs)
     else:
