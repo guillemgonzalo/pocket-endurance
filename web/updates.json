@@ -1,103 +1,109 @@
 [
   {
+    "v": "2026-12-01.1",
+    "changes": [
+      "The whole game is now in English."
+    ]
+  },
+  {
     "v": "2026-11-30.14",
-    "cambios": [
-      "Mundo: al acercarte la cámara se inclina y ves las montañas en relieve.",
-      "Alrededor de Sebring el suelo del mundo sale de ESA WorldCover (bosque, cultivos, ciudad, agua…) pintado con los colores del juego.",
-      "Nueva vista TV: 9 cámaras fijas (meta, curvas, entrada y salida de boxes). Pulsa TV otra vez para cambiar de cámara; arrastra para girarla y usa la rueda para el zoom.",
-      "Botón de flecha junto a las vistas para recolocar la cámara.",
-      "Fuera el botón de cámara del panel de carrera y el indicador encima de tu coche."
+    "changes": [
+      "World: as you zoom in the camera tilts and you see the mountains in relief.",
+      "Around Sebring the world ground comes from ESA WorldCover (forest, crops, town, water…) painted with the game colours.",
+      "New TV view: 9 fixed cameras (finish line, corners, pit entry and exit). Press TV again to switch camera; drag to turn it and use the wheel to zoom.",
+      "Arrow button next to the views to reset the camera.",
+      "Removed the camera button from the race panel and the marker above your car."
     ]
   },
   {
     "v": "2026-11-30.13",
-    "cambios": [
-      "El globo es ahora un planeta por teselas: al acercarte carga más detalle y el relieve real (montañas en low poly con sombreado).",
-      "Bordes sin escalera: se pinta en píxel grande con suavizado, como un juego pixel art."
+    "changes": [
+      "The globe is now a tiled planet: zooming in loads more detail and real elevation (low-poly shaded mountains).",
+      "No jagged edges: rendered in big pixels with smoothing, like a pixel-art game."
     ]
   },
   {
     "v": "2026-11-30.12",
-    "cambios": [
-      "Durante la carrera ya no se puede salir al mundo: sin botón MUNDO y la vista AÉREA no pasa al globo al alejarse"
+    "changes": [
+      "During the race you can no longer go out to the world: no WORLD button and the AERIAL view doesn't switch to the globe when zooming out"
     ]
   },
   {
     "v": "2026-11-30.11",
-    "cambios": [
-      "El suelo de Sebring es ahora uno solo, por teselas: se carga poco a poco y tiene más detalle cerca de la cámara y menos lejos, sin cortes",
-      "Más bosque y edificios alrededor del circuito, hasta unos 5 km"
+    "changes": [
+      "The Sebring ground is now a single tiled one: it loads gradually, with more detail near the camera and less far away, without seams",
+      "More forest and buildings around the circuit, out to about 5 km"
     ]
   },
   {
     "v": "2026-11-30.10",
-    "cambios": [
-      "El suelo lejano de Sebring tiene el mismo detalle que el de cerca: ya no se nota el corte al alejarte",
-      "El relieve se funde con el suelo lejano en el borde"
+    "changes": [
+      "The far Sebring ground has the same detail as the near one: no visible cut when zooming out",
+      "The elevation blends into the far ground at the edge"
     ]
   },
   {
     "v": "2026-11-30.9",
-    "cambios": [
-      "Árboles en todo el bosque de alrededor del circuito, no solo cerca de la pista"
+    "changes": [
+      "Trees across the whole forest around the circuit, not just near the track"
     ]
   },
   {
     "v": "2026-11-30.8",
-    "cambios": [
-      "Sebring con los colores reales del satélite: al alejar la cámara el suelo encaja con el globo",
-      "El borde del parche del circuito en el globo se funde, ya no se ve el cuadrado",
-      "El globo de cerca se ve suavizado, sin píxeles gigantes"
+    "changes": [
+      "Sebring with real satellite colours: zooming out, the ground matches the globe",
+      "The edge of the circuit patch on the globe fades out, no more visible square",
+      "The globe looks smooth up close, without giant pixels"
     ]
   },
   {
     "v": "2026-11-30.7",
-    "cambios": [
-      "Aleja la vista AÉREA con la rueda y pasarás al globo sin cambiar de pantalla; acércate a Sebring en el globo y vuelves al circuito",
-      "El globo deja acercarse hasta ver el circuito, la pista y los edificios"
+    "changes": [
+      "Zoom the AERIAL view out with the wheel and you move to the globe without changing screen; zoom into Sebring on the globe and you're back at the circuit",
+      "The globe lets you zoom in until you see the circuit, the track and the buildings"
     ]
   },
   {
     "v": "2026-11-30.6",
-    "cambios": [
-      "Coches a tamaño real: antes eran el doble de grandes que la pista",
-      "En AÉREA los coches ya no se agrandan tanto al alejarse",
-      "SEGUIR encuadra mejor tu coche"
+    "changes": [
+      "Cars at real size: before they were twice as big as the track",
+      "In AERIAL the cars no longer grow so much when zooming out",
+      "CHASE frames your car better"
     ]
   },
   {
     "v": "2026-11-30.5",
-    "cambios": [
-      "Vista AÉREA nueva: cámara 3D que gira alrededor del circuito (arrastrar), se desplaza con el botón derecho y acerca con la rueda",
-      "Pulsar AÉREA vuelve a centrar la vista en el circuito"
+    "changes": [
+      "New AERIAL view: 3D camera that orbits the circuit (drag), pans with the right button and zooms with the wheel",
+      "Pressing AERIAL re-centres the view on the circuit"
     ]
   },
   {
     "v": "2026-11-30.4",
-    "cambios": [
-      "La línea de meta de Sebring ya cruza la pista de lado a lado (antes salía atravesada)"
+    "changes": [
+      "The Sebring finish line now crosses the track side to side (before it was skewed)"
     ]
   },
   {
     "v": "2026-11-30.3",
-    "cambios": [
-      "Circuito rehecho en 3D estilo Pocket Pilots: nada de fotos, césped pintado, asfalto oscuro y pianos rojo/blanco en las curvas",
-      "Pistas del aeropuerto, carreteras, aparcamientos y agua reales (OpenStreetMap)",
-      "Árboles low-poly, sombras y cielo con nubes"
+    "changes": [
+      "Circuit rebuilt in 3D, Pocket Pilots style: no photos, painted grass, dark asphalt and red/white kerbs in the corners",
+      "Real airport runways, roads, car parks and water (OpenStreetMap)",
+      "Low-poly trees, shadows and a sky with clouds"
     ]
   },
   {
     "v": "2026-11-30.2",
-    "cambios": [
-      "Aviso de actualización: el juego avisa cuando hay una versión nueva y la carga sin perder la partida"
+    "changes": [
+      "Update notice: the game tells you when there is a new version and loads it without losing your game"
     ]
   },
   {
     "v": "2026-11-30.1",
-    "cambios": [
-      "Circuito con la foto aérea real de Sebring al doble de detalle, en colores planos",
-      "Los coches corren por el trazado real y entran en el pit lane real",
-      "Menú de vistas abajo: PLANO, AÉREA y SEGUIR; arrastra para mover la cámara y usa la rueda para acercar"
+    "changes": [
+      "Circuit with the real Sebring aerial photo at twice the detail, in flat colours",
+      "Cars race on the real layout and enter the real pit lane",
+      "View menu at the bottom: MAP, AERIAL and CHASE; drag to move the camera and use the wheel to zoom"
     ]
   }
 ]

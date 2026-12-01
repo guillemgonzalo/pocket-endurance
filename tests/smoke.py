@@ -1,10 +1,10 @@
-"""Prueba de humo del juego en un Chromium sin pantalla: que cargue y no pete.
+"""Game smoke test in headless Chromium: it loads and doesn't crash.
 
-    uv run python tests/smoke.py [carpeta_capturas]
+    uv run python tests/smoke.py [screenshots_dir]
 
-Arranca pe-serve en un puerto libre, abre el juego, recorre logística, globo, carrera y todas las vistas
-de cámara, y falla (exit 1) si hay errores de JavaScript, ficheros locales que no cargan, pantallas en
-negro o un web/updates.json mal formado. Deja capturas en la carpeta (por defecto test-results/).
+Starts pe-serve on a free port, opens the game, goes through logistics, globe, race and every camera
+view, and fails (exit 1) on JavaScript errors, local files that don't load, black screens or a
+malformed web/updates.json. Leaves screenshots in the folder (test-results/ by default).
 """
 import json
 import re
@@ -28,23 +28,23 @@ def check_updates():
     ups = json.loads((ROOT / "web" / "updates.json").read_text(encoding="utf-8"))
     vs = [u["v"] for u in ups]
     for u in ups:
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.\d+", u["v"]) or not u["cambios"] \
-                or not all(isinstance(c, str) and c for c in u["cambios"]):
-            errs.append(f"updates.json: entrada mal formada {u['v']}")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.\d+", u["v"]) or not u["changes"] \
+                or not all(isinstance(c, str) and c for c in u["changes"]):
+            errs.append(f"updates.json: malformed entry {u['v']}")
     key = [(v.split(".")[0], int(v.split(".")[1])) for v in vs]
     if key != sorted(key, reverse=True) or len(set(vs)) != len(vs):
-        errs.append("updates.json: versiones repetidas o no ordenadas (la más nueva arriba del todo)")
+        errs.append("updates.json: duplicate or unsorted versions (newest at the top)")
 
 
-def click(pg, sel):  # por JS: sin GPU (CI) cada fotograma tarda ~1 s y el click de Playwright caduca
+def click(pg, sel):  # via JS: without a GPU (CI) each frame takes ~1 s and Playwright's click times out
     pg.evaluate("s => document.querySelector(s).click()", sel)
 
 
 def shot(pg, name):
     path = OUT / f"{name}.png"
     pg.screenshot(path=path, timeout=90000)
-    if ImageStat.Stat(Image.open(path).convert("L")).stddev[0] < 8:  # todo de un color: no se ha pintado nada
-        errs.append(f"{name}: pantalla vacía")
+    if ImageStat.Stat(Image.open(path).convert("L")).stddev[0] < 8:  # all one colour: nothing was drawn
+        errs.append(f"{name}: blank screen")
 
 
 def main():
@@ -64,33 +64,33 @@ def main():
             except OSError:
                 time.sleep(.1)
         with sync_playwright() as p:
-            # Mac: GPU por Metal (≈ 16 ms/fotograma). Sin GPU (CI Linux): SwiftShader por CPU (≈ 1 s/fotograma)
+            # Mac: GPU via Metal (≈ 16 ms/frame). No GPU (CI Linux): SwiftShader on CPU (≈ 1 s/frame)
             if sys.platform == "darwin":
                 b = p.chromium.launch(channel="chromium", args=["--use-angle=metal", "--ignore-gpu-blocklist"])
             else:
                 b = p.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
-            pg = b.new_page(viewport={"width": 960, "height": 600} if sys.platform == "darwin" else {"width": 640, "height": 400})  # CPU: menos píxeles
+            pg = b.new_page(viewport={"width": 960, "height": 600} if sys.platform == "darwin" else {"width": 640, "height": 400})  # CPU: fewer pixels
             pg.on("pageerror", lambda e: errs.append(f"JS: {e}"))
             pg.on("console", lambda m: errs.extend(
-                [f"consola: {m.text}"] if m.type == "error" and "Failed to load resource" not in m.text else []))  # red: "response"
+                [f"console: {m.text}"] if m.type == "error" and "Failed to load resource" not in m.text else []))  # network: "response"
             pg.on("response", lambda r: errs.extend(
                 [f"HTTP {r.status} {r.url[len(base):]}"] if r.url.startswith(base) and r.status >= 400 else []))
 
-            pg.goto(base)  # partida nueva: sin base, abre logística sobre el globo
+            pg.goto(base)  # new game: no base, opens logistics over the globe
             pg.wait_for_function("window.PE", timeout=20000)
             pg.wait_for_timeout(2500)
-            shot(pg, "1-nueva")
+            shot(pg, "1-new")
 
             pg.evaluate(f"localStorage.setItem('pe-save', JSON.stringify({json.dumps(SAVE)}))")
             pg.reload()
             pg.wait_for_function("window.PE", timeout=20000)
-            pg.evaluate("PE.G.view = 'globe'; PE.renderAll()")  # globo y acercar hasta que bajen teselas
+            pg.evaluate("PE.G.view = 'globe'; PE.renderAll()")  # globe, zoom in until tiles load
             pg.mouse.move(300, 200)
             for _ in range(25):
                 pg.mouse.wheel(0, -400)
                 pg.wait_for_timeout(120)
             pg.wait_for_timeout(2500)
-            shot(pg, "2-globo")
+            shot(pg, "2-globe")
 
             pg.evaluate("PE.G.view = 'track'; PE.startRace(); PE.renderAll()")
             pg.wait_for_timeout(1500)
@@ -106,11 +106,11 @@ def main():
                 pg.wait_for_timeout(300)
             shot(pg, "4-tv")
             if pg.evaluate("PE.G.phase") != "race":
-                errs.append("startRace no ha arrancado la carrera")
+                errs.append("startRace did not start the race")
             b.close()
     finally:
         srv.terminate()
-    print("\n".join(errs) or f"OK: sin errores (capturas en {OUT})")
+    print("\n".join(errs) or f"OK: no errors (screenshots in {OUT})")
     sys.exit(1 if errs else 0)
 
 

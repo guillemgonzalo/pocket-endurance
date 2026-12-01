@@ -1,10 +1,10 @@
-"""Descarga y prepara los datos reales del mundo.
+"""Downloads and prepares the real world data.
 
-    uv run pe-data fetch               relieve + OSM + OurAirports + Blue Marble (solo lo que falta) y genera web/
-    uv run pe-data fetch --force       vuelve a bajarlo todo
-    uv run pe-data terrain             regenera web/terrain.js desde data/raw/
-    uv run pe-data fetch --landcover   además ESA WorldCover 2021 (archivo grande)
-    uv run pe-data airports            regenera web/airports.js desde data/raw/airports.csv
+    uv run pe-data fetch               elevation + OSM + OurAirports + Blue Marble (only what is missing) and builds web/
+    uv run pe-data fetch --force       downloads everything again
+    uv run pe-data terrain             rebuilds web/terrain.js from data/raw/
+    uv run pe-data fetch --landcover   also ESA WorldCover 2021 (big file)
+    uv run pe-data airports            rebuilds web/airports.js from data/raw/airports.csv
 """
 import argparse
 import csv
@@ -22,7 +22,7 @@ from . import RAW, WEB
 
 UA = {"User-Agent": "pocket-endurance/0.1 (prototipo)"}
 
-SEBRING_BBOX = (-81.38, 27.43, -81.31, 27.49)  # oeste, sur, este, norte
+SEBRING_BBOX = (-81.38, 27.43, -81.31, 27.49)  # west, south, east, north
 
 
 def _tile(lon, lat, z):
@@ -30,27 +30,27 @@ def _tile(lon, lat, z):
     return int((lon + 180) / 360 * n), int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)
 
 
-# Teselas de relieve (zoom 14) que cubren todo el bbox: la escena entera, no solo el circuito
+# Elevation tiles (zoom 14) covering the whole bbox: the entire scene, not just the circuit
 _x0, _y0 = _tile(SEBRING_BBOX[0], SEBRING_BBOX[3], 14)
 _x1, _y1 = _tile(SEBRING_BBOX[2], SEBRING_BBOX[1], 14)
 TERRAIN_TILES = [(14, x, y) for x in range(_x0, _x1 + 1) for y in range(_y0, _y1 + 1)]
 TERRAIN_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
-OSM_URLS = [  # Overpass se satura a menudo: servidor principal y espejo
+OSM_URLS = [  # Overpass is often overloaded: main server and mirror
     "https://overpass-api.de/api/map?bbox={0},{1},{2},{3}",
     "https://overpass.kumi.systems/api/map?bbox={0},{1},{2},{3}",
 ]
 AIRPORTS_URL = "https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/airports.csv"
 WORLDCOVER_URL = ("https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/"
                   "ESA_WorldCover_10m_2021_v200_N27W084_Map.tif")
-KEY_AIRPORTS = ("KMCO", "KSEF")  # llegada aérea (Orlando) y circuito
+KEY_AIRPORTS = ("KMCO", "KSEF")  # air arrival (Orlando) and circuit
 CITIES_URL = ("https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/"
-              "ne_10m_populated_places.geojson")  # trae NAME_ES
-OSRM = "https://router.project-osrm.org/table/v1/driving/"  # servidor de demostración: máx. 1 petición/s
-_BM_HI = "world.topo.bathy.200412.3x21600x10800.jpg"  # ≈ 1,9 km/píxel: teselas de detalle al acercar
+              "ne_10m_populated_places.geojson")  # city names
+OSRM = "https://router.project-osrm.org/table/v1/driving/"  # demo server: max. 1 request/s
+_BM_HI = "world.topo.bathy.200412.3x21600x10800.jpg"  # ≈ 1.9 km/pixel: detail tiles when zooming in
 NE = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/"
 BORDER_FILES = ("ne_50m_coastline.geojson", "ne_50m_admin_0_boundary_lines_land.geojson")
-DETAIL = (16, 8, 1350)  # teselas de detalle: columnas × filas de 22,5°, píxeles por lado
-_BM = "world.topo.bathy.200412.3x5400x2700.jpg"  # NASA Blue Marble Next Generation, diciembre, con relieve y batimetría
+DETAIL = (16, 8, 1350)  # detail tiles: columns × rows of 22.5°, pixels per side
+_BM = "world.topo.bathy.200412.3x5400x2700.jpg"  # NASA Blue Marble Next Generation, December, with topography and bathymetry
 EARTH_URLS = [
     "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-topography-bathymetry/december/" + _BM,
     "https://eoimages.gsfc.nasa.gov/images/imagerecords/73000/73909/" + _BM,
@@ -58,11 +58,11 @@ EARTH_URLS = [
 
 
 def download(urls, dest, force=False, check=None):
-    """Descarga probando cada URL hasta 3 veces. Escribe en .part y renombra: nunca deja ficheros a medias.
-    Devuelve True si el fichero queda en disco."""
+    """Downloads trying each URL up to 3 times. Writes to .part and renames: never leaves half files.
+    Returns True if the file ends up on disk."""
     rel = dest.relative_to(RAW.parent.parent)
     if dest.exists() and not force:
-        print(f"  {rel}  (ya estaba)")
+        print(f"  {rel}  (already there)")
         return True
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
@@ -73,15 +73,15 @@ def download(urls, dest, force=False, check=None):
                 with urllib.request.urlopen(req, timeout=300) as r, open(part, "wb") as f:
                     shutil.copyfileobj(r, f)
                 if check and not check(part):
-                    raise ValueError("respuesta incompleta o con error")
+                    raise ValueError("incomplete or error response")
                 part.replace(dest)
                 print(f"  {rel}  ({dest.stat().st_size / 1024:.0f} KB)")
                 return True
-            except (OSError, ValueError) as e:  # red, HTTP 429/504 de Overpass, respuesta truncada...
-                print(f"  {rel}: {url.split('/')[2]} falló ({e}), intento {attempt + 1}/3")
+            except (OSError, ValueError) as e:  # network, Overpass HTTP 429/504, truncated response...
+                print(f"  {rel}: {url.split('/')[2]} failed ({e}), attempt {attempt + 1}/3")
                 time.sleep(5 * (attempt + 1))
     part.unlink(missing_ok=True)
-    print(f"  {rel}: NO DESCARGADO")
+    print(f"  {rel}: NOT DOWNLOADED")
     return False
 
 
@@ -93,37 +93,37 @@ def _osm_ok(p):
 
 def fetch(landcover=False, force=False):
     ok = True
-    print(f"Relieve: AWS Terrain Tiles ({len(TERRAIN_TILES)} teselas)")
+    print(f"Elevation: AWS Terrain Tiles ({len(TERRAIN_TILES)} tiles)")
     for z, x, y in TERRAIN_TILES:
         ok &= download(TERRAIN_URL.format(z=z, x=x, y=y), RAW / "terrain" / f"{z}_{x}_{y}.png", force)
-    print("Carreteras, pistas, edificios y agua: OpenStreetMap")
+    print("Roads, runways, buildings and water: OpenStreetMap")
     osm = download([u.format(*SEBRING_BBOX) for u in OSM_URLS], RAW / "osm" / "sebring.osm", force, _osm_ok)
-    print("Aeropuertos: OurAirports")
+    print("Airports: OurAirports")
     ok &= download(AIRPORTS_URL, RAW / "airports.csv", force) and osm
     if landcover:
-        print("Cobertura del suelo: ESA WorldCover 2021 (puede tardar)")
+        print("Land cover: ESA WorldCover 2021 (may take a while)")
         ok &= download(WORLDCOVER_URL, RAW / "landcover" / WORLDCOVER_URL.rsplit("/", 1)[1], force)
-    print("Imagen de la Tierra: NASA Blue Marble")
+    print("Earth imagery: NASA Blue Marble")
     ok &= download(EARTH_URLS, RAW / "earth" / "bluemarble.jpg", force)
     ok &= download([u.replace(_BM, _BM_HI) for u in EARTH_URLS], RAW / "earth" / "bluemarble_21600.jpg", force)
-    print("Costas y fronteras: Natural Earth 1:50m")
+    print("Coastlines and borders: Natural Earth 1:50m")
     for name in BORDER_FILES:
         ok &= download(NE + name, RAW / name, force)
-    print("Ciudades: Natural Earth")
+    print("Cities: Natural Earth")
     ok &= download(CITIES_URL, RAW / "places.geojson", force)
     if not ok:
-        raise SystemExit("Faltan descargas. Vuelve a lanzar `uv run pe-data fetch`: solo baja lo que falta.")
-    print("Generando web/:")
+        raise SystemExit("Downloads missing. Run `uv run pe-data fetch` again: it only fetches what is missing.")
+    print("Building web/:")
     build_terrain()
     build_airports()
     build_earth()
     build_cities()
-    print("Listo.")
+    print("Done.")
 
 
 def build_airports():
-    """web/airports.js: ap = [lat, lon, código OACI, nivel]. El nivel decide desde qué zoom se ve en el mapa:
-    0 = grande, 1 = mediano con vuelos regulares, 2 = otros medianos y pequeños con vuelos regulares."""
+    """web/airports.js: ap = [lat, lon, ICAO code, tier]. The tier decides from which zoom it shows on the map:
+    0 = large, 1 = medium with scheduled flights, 2 = other medium and small ones with scheduled flights."""
     ap, key = [], {}
     with open(RAW / "airports.csv", encoding="utf-8") as f:
         for r in csv.DictReader(f):
@@ -139,14 +139,14 @@ def build_airports():
                            0 if tier is None else tier])
             if r["ident"] in KEY_AIRPORTS:
                 key[r["ident"]] = {"lat": lat, "lon": lon, "name": r["name"], "iata": r["iata_code"]}
-    ap.sort(key=lambda a: a[3])  # los importantes primero: ganan el sitio de las etiquetas
+    ap.sort(key=lambda a: a[3])  # important ones first: they win the label spots
     out = WEB / "airports.js"
     out.write_text("window.AIRPORTS=" + json.dumps({"ap": ap, "key": key}, separators=(",", ":")) + ";")
-    print(f"{len(ap)} aeropuertos ({sum(a[3] == 0 for a in ap)} grandes) -> {out}")
+    print(f"{len(ap)} airports ({sum(a[3] == 0 for a in ap)} large) -> {out}")
 
 
 def globe_gain(img, r=.25):
-    """Ganancia por canal que lleva el color medio de img al de la tesela de la Blue Marble alrededor de Sebring (±r°)."""
+    """Per-channel gain that takes the mean colour of img to that of the Blue Marble tile around Sebring (±r°)."""
     from PIL import Image, ImageStat
 
     px = DETAIL[2]
@@ -158,14 +158,14 @@ def globe_gain(img, r=.25):
 
 
 def build_earth():
-    """web/earth.jpg: Blue Marble reducida a 4096×2048 (el juego la pinta con píxeles nítidos)."""
+    """web/earth.jpg: Blue Marble scaled down to 4096×2048 (the game draws it with sharp pixels)."""
     from PIL import Image
 
     out = WEB / "earth.jpg"
     Image.open(RAW / "earth" / "bluemarble.jpg").convert("RGB").resize((4096, 2048), Image.Resampling.LANCZOS).save(
         out, quality=86)
-    print(f"Tierra -> {out} ({out.stat().st_size / 1024:.0f} KB)")
-    # teselas de detalle web/earth/<fila>_<columna>.jpg, el juego carga solo las que ve al acercar
+    print(f"Earth -> {out} ({out.stat().st_size / 1024:.0f} KB)")
+    # detail tiles web/earth/<row>_<column>.jpg, the game loads only the ones it sees when zooming in
     Image.MAX_IMAGE_PIXELS = None
     hi = Image.open(RAW / "earth" / "bluemarble_21600.jpg").convert("RGB")
     cols, rows, px = DETAIL
@@ -176,8 +176,8 @@ def build_earth():
             hi.crop((c * tw, r * th, (c + 1) * tw, (r + 1) * th)).resize((px, px), Image.Resampling.LANCZOS).save(
                 WEB / "earth" / f"{r}_{c}.jpg", quality=82)
     size = sum(f.stat().st_size for f in (WEB / "earth").glob("*.jpg"))
-    print(f"Teselas de detalle -> web/earth/ ({cols * rows}, {size / 2**20:.0f} MB)")
-    # costas y fronteras como líneas (el juego las dibuja nítidas a cualquier zoom)
+    print(f"Detail tiles -> web/earth/ ({cols * rows}, {size / 2**20:.0f} MB)")
+    # coastlines and borders as lines (the game draws them sharp at any zoom)
     lines = []
     for name in BORDER_FILES:
         for f in json.loads((RAW / name).read_text(encoding="utf-8"))["features"]:
@@ -186,10 +186,10 @@ def build_earth():
                 lines.append([[round(x, 2), round(y, 2)] for x, y in ln])
     out = WEB / "world.js"
     out.write_text("window.WORLD=" + json.dumps({"borders": lines}, separators=(",", ":")) + ";")
-    print(f"Costas y fronteras -> {out} ({out.stat().st_size / 1024:.0f} KB)")
+    print(f"Coastlines and borders -> {out} ({out.stat().st_size / 1024:.0f} KB)")
 
 
-# ---------- ciudades para la base del equipo ----------
+# ---------- cities for the team base ----------
 def _gc_km(a, b):
     la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
     x = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
@@ -197,42 +197,42 @@ def _gc_km(a, b):
 
 
 def _osrm_km(srcs, dsts):
-    """Matriz de km por carretera (OSRM) de srcs a dsts, puntos (lat, lon). None = no hay ruta (océano)."""
+    """Road km matrix (OSRM) from srcs to dsts, points (lat, lon). None = no route (ocean)."""
     pts = ";".join(f"{lo:.5f},{la:.5f}" for la, lo in srcs + dsts)
     n = len(srcs)
     url = (f"{OSRM}{pts}?sources={';'.join(map(str, range(n)))}"
            f"&destinations={';'.join(map(str, range(n, n + len(dsts))))}&annotations=distance")
     for attempt in range(5):
-        time.sleep(1.1)  # política de uso del servidor de demostración
+        time.sleep(1.1)  # demo server usage policy
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
                 d = json.load(r)
             if d.get("code") == "Ok":
                 m = [[None if x is None else round(x / 1000) for x in row] for row in d["distances"]]
-                # El servidor de demostración a veces coloca puntos en otro sitio cuando el lote mezcla
-                # regiones (da 0 km). Ajuste a más de 5 km = sospechoso: esas filas se repiten de una en una.
+                # The demo server sometimes snaps points elsewhere when the batch mixes
+                # regions (gives 0 km). Snapping over 5 km = suspicious: those rows are retried one by one.
                 bad_s = {i for i, w in enumerate(d["sources"]) if w["distance"] > 5000}
                 bad_d = {j for j, w in enumerate(d["destinations"]) if w["distance"] > 5000}
-                if (bad_s or bad_d) and n + len(dsts) > 2:  # repetir esas filas par a par
+                if (bad_s or bad_d) and n + len(dsts) > 2:  # retry those rows pair by pair
                     return [[_osrm_km([s], [t])[0][0] for t in dsts] if bad_d or i in bad_s else row
                             for i, (s, row) in enumerate(zip(srcs, m, strict=True))]
                 return [[None if i in bad_s or j in bad_d else x for j, x in enumerate(row)]
                         for i, row in enumerate(m)]
             raise ValueError(d.get("code"))
         except (OSError, ValueError) as e:
-            print(f"  OSRM falló ({e}), intento {attempt + 1}/5")
+            print(f"  OSRM failed ({e}), attempt {attempt + 1}/5")
             time.sleep(5 * (attempt + 1))
-    raise SystemExit("OSRM no responde. Vuelve a lanzar `uv run pe-data cities`: sigue donde lo dejó.")
+    raise SystemExit("OSRM is not responding. Run `uv run pe-data cities` again: it resumes where it stopped.")
 
 
 def build_cities():
-    """web/cities.js: c = [nombre, país, lat, lon, km por carretera a Sebring (0 = sin carretera),
-    aeropuerto de salida (OACI), km por carretera hasta él]; mco = km Orlando → Sebring.
-    Las rutas salen de OSRM (OpenStreetMap) y se guardan en data/raw/routes.json para no repetirlas."""
+    """web/cities.js: c = [name, country, lat, lon, road km to Sebring (0 = no road),
+    departure airport (ICAO), road km to it]; mco = km Orlando → Sebring.
+    Routes come from OSRM (OpenStreetMap) and are cached in data/raw/routes.json so they are not repeated."""
     feats = json.loads((RAW / "places.geojson").read_text(encoding="utf-8"))["features"]
-    # nombre en español, país como ISO (el juego lo traduce con Intl.DisplayNames), nombre inglés para buscar
-    cities = sorted({((p["NAME_ES"] or p["NAME"]).strip(), p["ISO_A2"] if p["ISO_A2"].isalpha() else p["ADM0NAME"],
-                      round(p["LATITUDE"], 3), round(p["LONGITUDE"], 3), p["POP_MAX"], p["NAME"])
+    # country as ISO (the game names it with Intl.DisplayNames)
+    cities = sorted({(p["NAME"].strip(), p["ISO_A2"] if p["ISO_A2"].isalpha() else p["ADM0NAME"],
+                      round(p["LATITUDE"], 3), round(p["LONGITUDE"], 3), p["POP_MAX"])
                      for p in (f["properties"] for f in feats)}, key=lambda c: -c[4])
     big = []
     with open(RAW / "airports.csv", encoding="utf-8") as f:
@@ -245,48 +245,48 @@ def build_cities():
     seb, mco = (27.455, -81.348), (28.429, -81.309)
     if "mco" not in cache:
         cache["mco"] = _osrm_km([mco], [seb])[0][0]
-    # 1) carretera hasta Sebring: solo América (el resto no tiene ruta por tierra)
+    # 1) road to Sebring: only the Americas (the rest has no overland route)
     todo = sorted((c for c in cities if c[3] < -30 and f"seb {c[2]},{c[3]}" not in cache), key=lambda c: c[3])
     for i in range(0, len(todo), 90):
         part = todo[i:i + 90]
-        print(f"  carretera a Sebring {i + len(part)}/{len(todo)}")
+        print(f"  road to Sebring {i + len(part)}/{len(todo)}")
         for c, row in zip(part, _osrm_km([c[2:4] for c in part], [seb]), strict=True):
             cache[f"seb {c[2]},{c[3]}"] = row[0]
         save()
-    # 2) aeropuerto grande más cercano: línea recta ×1,3 (rodeo típico de carretera; tramo corto, OSRM no compensa)
+    # 2) nearest large airport: straight line ×1.3 (typical road detour; short leg, OSRM not worth it)
     ap = {}
     for c in cities:
         a = min(big, key=lambda a, c=c: _gc_km(c[2:4], a))
         ap[c] = (round(_gc_km(c[2:4], a) * 1.3), a[2])
     out = WEB / "cities.js"
     rows = [[c[0], c[1], c[2], c[3], cache.get(f"seb {c[2]},{c[3]}") or 0,
-             ap[c][1], ap[c][0]] + ([c[5]] if c[5] != c[0] else []) for c in cities]
+             ap[c][1], ap[c][0]] for c in cities]
     out.write_text("window.CITIES=" + json.dumps({"c": rows, "mco": cache["mco"]}, ensure_ascii=False,
                                                  separators=(",", ":")) + ";", encoding="utf-8")
-    print(f"{len(rows)} ciudades ({sum(bool(r[4]) for r in rows)} con carretera a Sebring) -> {out} "
+    print(f"{len(rows)} cities ({sum(bool(r[4]) for r in rows)} with a road to Sebring) -> {out} "
           f"({out.stat().st_size / 1024:.0f} KB)")
 
 
-# ---------- terreno real alrededor del circuito ----------
-CIRCUIT_REL = "7003292"  # relación OSM type=circuit "Sebring International Raceway"
+# ---------- real terrain around the circuit ----------
+CIRCUIT_REL = "7003292"  # OSM relation type=circuit "Sebring International Raceway"
 LAT0, LON0 = 27.455, -81.35
-MX, MY = 111320 * math.cos(math.radians(LAT0)), 110574  # metros por grado (equirectangular local)
-HALF, GRID = 1000, 161  # la malla cubre la escena [-HALF, HALF]² con GRID×GRID vértices
+MX, MY = 111320 * math.cos(math.radians(LAT0)), 110574  # metres per degree (local equirectangular)
+HALF, GRID = 1000, 161  # the mesh covers the scene [-HALF, HALF]² with GRID×GRID vertices
 ORTHO = ("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/export"
-         "?bbox={},{},{},{}&bboxSR=4326&imageSR=4326&size={},{}&format=jpg&f=image")  # USGS/USDA NAIP, dominio público
-GRASS = [(84, 140, 50), (98, 150, 56), (118, 156, 64), (142, 160, 82)]  # césped, de verde vivo a seco
+         "?bbox={},{},{},{}&bboxSR=4326&imageSR=4326&size={},{}&format=jpg&f=image")  # USGS/USDA NAIP, public domain
+GRASS = [(84, 140, 50), (98, 150, 56), (118, 156, 64), (142, 160, 82)]  # grass, from bright green to dry
 FOREST, SAND, WATER = (46, 92, 38), (196, 180, 128), (52, 98, 124)
 ASPHALT, RUNWAY, CONCRETE, DIRT = (72, 75, 80), (56, 58, 62), (150, 150, 144), (160, 138, 96)
 ROAD_W = {"primary": 11, "secondary": 9, "tertiary": 8, "tertiary_link": 6, "unclassified": 6, "residential": 6,
-          "service": 4, "raceway": 12, "track": 3}  # ancho en metros si OSM no lo dice
+          "service": 4, "raceway": 12, "track": 3}  # width in metres if OSM doesn't say
 BUILD_COLS = ["#ddd8cc", "#cfd2d6", "#bdb5a6", "#e6e2da", "#a84a3c"]
-EXT, TILE, LEVELS = 3072, 512, 5  # suelo por teselas: [-EXT, EXT]², pirámide de 5 niveles de 512 px (hoja ≈ 0,75 unidades/px)
+EXT, TILE, LEVELS = 3072, 512, 5  # tiled ground: [-EXT, EXT]², 5-level pyramid of 512 px (leaf ≈ 0.75 units/px)
 
 
 def track_svg_points(n=400):
-    """Puntos equiespaciados del path TRACK de web/index.html (solo M, L, Q, Z absolutos)."""
+    """Evenly spaced points of the TRACK path in web/index.html (absolute M, L, Q, Z only)."""
     m = re.search(r"const TRACK = '([^']+)'", (WEB / "index.html").read_text())
-    assert m, "no está const TRACK en web/index.html"
+    assert m, "const TRACK not found in web/index.html"
     d = m.group(1)
     tok = re.findall(r"[MLQZ]|-?[\d.]+", d)
     pts, i, cur = [], 0, 0j
@@ -304,12 +304,12 @@ def track_svg_points(n=400):
         elif c == "Z":
             i += 1
         else:
-            raise ValueError(f"comando SVG no soportado: {c}")
-    return [p - complex(425, 345) for p in resample(pts, n)]  # mismas coordenadas que PTS en el juego
+            raise ValueError(f"unsupported SVG command: {c}")
+    return [p - complex(425, 345) for p in resample(pts, n)]  # same coordinates as PTS in the game
 
 
 def resample(pts, n):
-    """n puntos equiespaciados a lo largo de un anillo cerrado."""
+    """n evenly spaced points along a closed ring."""
     ring = pts + [pts[0]]
     seg = [abs(b - a) for a, b in itertools.pairwise(ring)]
     total, out, k, acc = sum(seg), [], 0, 0.0
@@ -324,7 +324,7 @@ def resample(pts, n):
 
 
 def fit_similarity(a, b):
-    """Busca c, t, espejo tales que b ≈ c·a + t (complejos: giro + escala), probando inicio y sentido."""
+    """Finds c, t, mirror such that b ≈ c·a + t (complex: rotation + scale), trying start and direction."""
     n, best = len(a), (math.inf, 0j, 0j, False)
     for mirror in (False, True):
         aa = [p.conjugate() for p in a] if mirror else a
@@ -348,13 +348,13 @@ def build_terrain():
 
     root = ET.parse(RAW / "osm" / "sebring.osm").getroot()
     nodes = {nd.get("id"): complex((float(nd.get("lon", 0)) - LON0) * MX, -(float(nd.get("lat", 0)) - LAT0) * MY)
-             for nd in root.iter("node")}  # metros: x = este, imag = sur (igual que la escena)
+             for nd in root.iter("node")}  # metres: x = east, imag = south (same as the scene)
     ways = {w.get("id"): w for w in root.iter("way")}
 
     def way_pts(w):
         return [nodes[nd.get("ref")] for nd in w.findall("nd") if nd.get("ref") in nodes]
 
-    # 1) circuito real encadenando las vías de la relación
+    # 1) real circuit chaining the relation's ways
     rel = next(r for r in root.iter("relation") if r.get("id") == CIRCUIT_REL)
     loop = []
     for m in rel.findall("member"):
@@ -365,7 +365,7 @@ def build_terrain():
     a = track_svg_points()
     c, t, mirror, rms = fit_similarity(a, resample(loop, len(a)))
     scale = abs(c)
-    print(f"Circuito OSM {sum(abs(q - p) for p, q in itertools.pairwise(loop)):.0f} m · "
+    print(f"OSM circuit {sum(abs(q - p) for p, q in itertools.pairwise(loop)):.0f} m · "
           f"escala {scale:.3f} m/unidad · giro {math.degrees(math.atan2(c.imag, c.real)):.1f}° · "
           f"espejo {mirror} · error medio {rms:.0f} m")
 
@@ -376,7 +376,7 @@ def build_terrain():
     def to_metres(s):
         return c * (s.conjugate() if mirror else s) + t
 
-    # 2) relieve Terrarium: mosaico de las teselas descargadas
+    # 2) Terrarium elevation: mosaic of the downloaded tiles
     z = TERRAIN_TILES[0][0]
     xs, ys = sorted({x for _, x, _ in TERRAIN_TILES}), sorted({y for _, _, y in TERRAIN_TILES})
     mosaic = Image.new("RGB", (256 * len(xs), 256 * len(ys)))
@@ -389,11 +389,11 @@ def build_terrain():
         lon, lat = LON0 + m.real / MX, LAT0 - m.imag / MY
         fx = ((lon + 180) / 360 * 2 ** z - xs[0]) * 256
         fy = ((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * 2 ** z - ys[0]) * 256
-        fx, fy = min(max(fx, 0), W - 1.001), min(max(fy, 0), H - 1.001)  # fuera del mosaico: borde
+        fx, fy = min(max(fx, 0), W - 1.001), min(max(fy, 0), H - 1.001)  # outside the mosaic: edge
         x0, y0, u, v = int(fx), int(fy), fx % 1, fy % 1
 
         def h(x, y):
-            r, g, b = px[x, y]  # ty: ignore[not-iterable, not-subscriptable]  (PIL tipa el píxel como int|float|tuple)
+            r, g, b = px[x, y]  # ty: ignore[not-iterable, not-subscriptable]  (PIL types the pixel as int|float|tuple)
             return r * 256 + g + b / 256 - 32768
 
         return ((h(x0, y0) * (1 - u) + h(x0 + 1, y0) * u) * (1 - v)
@@ -407,10 +407,10 @@ def build_terrain():
             s = complex(-HALF + 2 * HALF * i / (GRID - 1), -HALF + 2 * HALF * j / (GRID - 1))
             d = min(abs(s - p) for p in track_dense)
             edge = min(HALF - abs(s.real), HALF - abs(s.imag))
-            k = min(max((d - 30) / 60, 0), 1) * min(edge / 150, 1)  # plano junto a la pista y en el borde
+            k = min(max((d - 30) / 60, 0), 1) * min(edge / 150, 1)  # flat next to the track and at the edge
             hs.append(round((elev(to_metres(s)) - base) * k, 1))
 
-    # 3) trazado real en coordenadas de la escena, con la salida y el sentido del TRACK del juego
+    # 3) real layout in scene coordinates, with the start and direction of the game's TRACK
     ls = resample([to_scene(p) for p in loop], 3600)
     k0 = min(range(len(ls)), key=lambda k: abs(ls[k] - a[0]))
     ls = ls[k0:] + ls[:k0]
@@ -423,23 +423,23 @@ def build_terrain():
     def flat(pts):
         return [round(v, 1) for p in pts for v in (p.real, p.imag)]
 
-    # 4) foto aérea (USGS NAIP) deformada a la escena. No se enseña: solo dice dónde hay bosque, hierba seca o arena
+    # 4) aerial photo (USGS NAIP) warped to the scene. Never shown: it only says where there is forest, dry grass or sand
     def ortho(name, half, px_out, m_per_px):
         corners = [to_metres(complex(x, y)) for x in (-half, half) for y in (-half, half)]
         lo0, lo1 = (LON0 + min(c.real for c in corners) / MX, LON0 + max(c.real for c in corners) / MX)
         la0, la1 = (LAT0 - max(c.imag for c in corners) / MY, LAT0 - min(c.imag for c in corners) / MY)
         w, h = round((lo1 - lo0) * MX / m_per_px), round((la1 - la0) * MY / m_per_px)
-        n = math.ceil(max(w, h) / 2048)  # el servidor no da más de ~2048 px por petición: n×n teselas
+        n = math.ceil(max(w, h) / 2048)  # the server gives at most ~2048 px per request: n×n tiles
         tw, th = math.ceil(w / n), math.ceil(h / n)
         img = Image.new("RGB", (tw * n, th * n))
-        ref = RAW / "ortho" / f"{name}_ref.jpg"  # foto entera a menos resolución: cada tesela se iguala a ella (el servidor
-        if n > 1 and not download(ORTHO.format(lo0, la0, lo1, la1, w // n, h // n), ref):  # estira el color en cada petición)
-            raise SystemExit("Sin foto aérea: vuelve a lanzarlo")
+        ref = RAW / "ortho" / f"{name}_ref.jpg"  # whole photo at lower resolution: each tile is matched to it (the server
+        if n > 1 and not download(ORTHO.format(lo0, la0, lo1, la1, w // n, h // n), ref):  # stretches the colour on each request)
+            raise SystemExit("No aerial photo: run it again")
         for i, j in itertools.product(range(n), range(n)):
             src = RAW / "ortho" / f"{name}_{m_per_px:.2f}_{i}_{j}.jpg"
             box = (lo0 + (lo1 - lo0) * i / n, la1 - (la1 - la0) * (j + 1) / n, lo0 + (lo1 - lo0) * (i + 1) / n, la1 - (la1 - la0) * j / n)
             if not download(ORTHO.format(*box, tw, th), src):
-                raise SystemExit("Sin foto aérea: vuelve a lanzarlo")
+                raise SystemExit("No aerial photo: run it again")
             t = Image.open(src).convert("RGB").resize((tw, th))
             if n > 1:
                 r = Image.open(ref).convert("RGB")
@@ -450,25 +450,25 @@ def build_terrain():
             img.paste(t, (i * tw, j * th))
         iw, ih = img.size
 
-        def f(u, v):  # píxel de salida -> píxel de la foto
+        def f(u, v):  # output pixel -> photo pixel
             m = to_metres(complex(-half + 2 * half * u / px_out, -half + 2 * half * v / px_out))
             lon, lat = LON0 + m.real / MX, LAT0 - m.imag / MY
             return (lon - lo0) / (lo1 - lo0) * iw, (la1 - lat) / (la1 - la0) * ih
 
-        o, x1, y1 = f(0, 0), f(1, 0), f(0, 1)  # es afín: basta con tres puntos
+        o, x1, y1 = f(0, 0), f(1, 0), f(0, 1)  # it is affine: three points are enough
         out = img.transform((px_out, px_out), Image.Transform.AFFINE, (x1[0] - o[0], y1[0] - o[0], o[0], x1[1] - o[1], y1[1] - o[1], o[1]),
                             Image.Resampling.BILINEAR)
         return out
 
-    def is_wood(r, g, b):  # copas de árbol en la foto: verde oscuro
+    def is_wood(r, g, b):  # tree crowns in the photo: dark green
         return g >= r and g > b + 6 and r + g + b < 260
 
-    # 5) suelo pintado con paleta propia (estética Pocket Pilots), nada de foto: clases + OSM
-    def natural(ph, px, gain=(1, 1, 1)):  # hierba, arena y bosque pintados con la paleta, clases sacadas de la foto
+    # 5) ground painted with our own palette (Pocket Pilots look), no photo: classes + OSM
+    def natural(ph, px, gain=(1, 1, 1)):  # grass, sand and forest painted with the palette, classes taken from the photo
         def tint(c, g=gain):
             return tuple(min(255, round(v * k)) for v, k in zip(c, g, strict=True))
 
-        m = px // 4  # las clases se sacan a 1/4 y se suavizan al subir: manchas blandas, bordes pixelados
+        m = px // 4  # classes are taken at 1/4 and smoothed when upscaled: soft patches, pixelated edges
         small = ph.resize((m, m), Image.Resampling.BOX)
         dry, wood, sand = (Image.new("L", (m, m)) for _ in range(3))
         px_d, px_w, px_s = [], [], []
@@ -482,7 +482,7 @@ def build_terrain():
         def up(im):
             return im.resize((px, px), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(px / m * .9))
 
-        lvl = up(dry).point(lambda v: min(3, v // 64))  # 4 tonos de césped, de verde vivo a hierba seca
+        lvl = up(dry).point(lambda v: min(3, v // 64))  # 4 grass tones, from bright green to dry grass
         pal = [c for rgb in map(tint, GRASS) for c in rgb] + [0] * (768 - 3 * len(GRASS))
         lvl = lvl.convert("P")
         lvl.putpalette(pal)
@@ -491,11 +491,11 @@ def build_terrain():
         return Image.composite(Image.new("RGB", (px, px), tint(FOREST)), img, up(wood).point(lambda v: 255 * (v > 100)))
 
     def paint(half, px, ph, gain):
-        # colores reales: hierba y bosque se tiñen con la ganancia que los iguala a la Blue Marble de alrededor (el globo);
-        # la arena solo se oscurece, para que no se vuelva rosa
+        # real colours: grass and forest are tinted with the gain that matches them to the surrounding Blue Marble (the globe);
+        # sand is only darkened, so it doesn't turn pink
         img = natural(ph, px, gain)
-        k = px / (2 * half)  # píxeles por unidad de escena
-        km = k / scale  # píxeles por metro
+        k = px / (2 * half)  # pixels per scene unit
+        km = k / scale  # pixels per metre
         dr = ImageDraw.Draw(img)
 
         def P(pts):
@@ -519,7 +519,7 @@ def build_terrain():
                 rw = tg["aeroway"] == "runway"
                 lines.append((3 if rw else 2, RUNWAY if rw else ASPHALT, wm or (45 if rw else 18), pts, rw))
             elif tg.get("highway") == "raceway" and all(min(abs(to_scene(q) - r) for r in real[::4]) < 9 for q in pts):
-                continue  # el trazado principal ya lo dibuja el juego en 3D
+                continue  # the main track is already drawn by the game in 3D
             elif tg.get("highway") in ROAD_W:
                 hw = tg["highway"]
                 lines.append((2, DIRT if hw == "track" else ASPHALT, wm or ROAD_W[hw], pts, False))
@@ -527,12 +527,12 @@ def build_terrain():
             dr.polygon(P(pts), fill=col)
         for _, col, wd, pts, _ in sorted(lines, key=lambda t: t[0]):
             dr.line(P(pts), fill=col, width=max(1, round(wd * km)), joint="curve")
-        fine = Image.effect_noise((px, px), 5)  # grano fino + manchas grandes, como el césped cortado
+        fine = Image.effect_noise((px, px), 5)  # fine grain + big patches, like mown grass
         big = Image.effect_noise((px // 48,) * 2, 10).resize((px, px), Image.Resampling.BICUBIC)
         n = ImageChops.add(fine, big, 1, -128)
         img = ImageChops.add(img, Image.merge("RGB", (n, n, n)), 1, -128)
         dr = ImageDraw.Draw(img)
-        for *_, pts, rw in lines:  # eje discontinuo blanco de las pistas de aterrizaje
+        for *_, pts, rw in lines:  # dashed white runway centreline
             if not rw:
                 continue
             q, left, on = P(pts), 0.0, True
@@ -550,12 +550,12 @@ def build_terrain():
                         left, on = 0.0, not on
         return img
 
-    # un solo suelo pintado a resolución de hoja, cortado en pirámide: web/ground/<nivel>_<columna>_<fila>.jpg
-    # (nivel 0 = todo en una tesela; el juego carga solo las que tiene cerca la cámara, más detalle cuanto más cerca)
+    # a single ground painted at leaf resolution, cut into a pyramid: web/ground/<level>_<column>_<row>.jpg
+    # (level 0 = everything in one tile; the game loads only those near the camera, more detail the closer)
     full = TILE * 2 ** (LEVELS - 1)
     ph = ortho("sebring_all", EXT, full, scale * 2 * EXT / full)
     gain = globe_gain(natural(ph, 1024))
-    print("Tono del suelo igualado a la Blue Marble: ganancia R/G/B " + " / ".join(f"{g:.2f}" for g in gain))
+    print("Ground tone matched to the Blue Marble: R/G/B gain " + " / ".join(f"{g:.2f}" for g in gain))
     big = paint(EXT, full, ph, gain)
     shutil.rmtree(WEB / "ground", ignore_errors=True)
     (WEB / "ground").mkdir()
@@ -563,11 +563,11 @@ def build_terrain():
         n = 2 ** lv
         im = big if n * TILE == full else big.resize((n * TILE,) * 2, Image.Resampling.BOX)
         if n * TILE == 2048:
-            im.save(WEB / "ground" / "top.jpg", quality=85)  # para el parche del globo
+            im.save(WEB / "ground" / "top.jpg", quality=85)  # for the globe patch
         for i, j in itertools.product(range(n), range(n)):
             im.crop((i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)).save(WEB / "ground" / f"{lv}_{i}_{j}.jpg", quality=85, subsampling=0)
 
-    # 6) edificios OSM extruidos, colores de una paleta corta (hangares gris claro)
+    # 6) extruded OSM buildings, colours from a short palette (light grey hangars)
     def inside(pts):
         return any(abs(s.real) < EXT and abs(s.imag) < EXT for s in map(to_scene, pts))
 
@@ -589,7 +589,7 @@ def build_terrain():
         col = "#c4c9d0" if tg.get("aeroway") == "hangar" else BUILD_COLS[int(w.get("id", 0)) % len(BUILD_COLS)]
         buildings.append([round(hm / scale, 1), col, flat(map(to_scene, pts))])
 
-    # 7) árboles donde la foto es verde oscuro (copas), en una rejilla de 8 unidades en todo el suelo
+    # 7) trees where the photo is dark green (crowns), on an 8-unit grid over the whole ground
     step, trees, m = 8, [], 2 * EXT // 8
     small = ph.resize((m, m), Image.Resampling.BOX).load()
     for j in range(m):
@@ -602,19 +602,19 @@ def build_terrain():
     def geo(s):
         m = to_metres(s)
         return LAT0 - m.imag / MY, LON0 + m.real / MX
-    g0, gx, gz = geo(0), geo(1), geo(1j)  # escena -> lat/lon (afín): origen y grados por unidad en x y en z
+    g0, gx, gz = geo(0), geo(1), geo(1j)  # scene -> lat/lon (affine): origin and degrees per unit in x and z
     data = {"scale": round(scale, 4), "half": HALF, "far": EXT, "tile": [LEVELS, TILE], "grid": GRID, "h": hs, "loop": flat(real),
             "tint": [round(g, 3) for g in gain], "geo": [round(v, 9) for v in (*g0, gx[0] - g0[0], gx[1] - g0[1], gz[0] - g0[0], gz[1] - g0[1])],
             "pit": flat(map(to_scene, way_pts(pit))), "buildings": buildings, "trees": trees}
     out.write_text("window.TERRAIN=" + json.dumps(data, separators=(",", ":")) + ";")
-    print(f"{len(buildings)} edificios, {len(trees) // 2} árboles, relieve "
+    print(f"{len(buildings)} buildings, {len(trees) // 2} trees, elevation "
           f"{min(hs):+.1f}/{max(hs):+.1f} m -> {out} ({out.stat().st_size / 1024:.0f} KB)")
 
 
 def build_landcover(z0=10, z1=13):
-    """ESA WorldCover -> web/landcover/<z>/<x>/<y>.png: teselas Web Mercator de 256 px con la CLASE en gris
-    (10 árbol, 20 matorral, 30 hierba, 40 cultivo, 50 urbano, 60 desnudo, 70 nieve, 80 agua, 90 humedal, 95 manglar,
-    100 musgo, 0 sin dato). El juego las colorea con su paleta; fuera de ellas sigue la Blue Marble."""
+    """ESA WorldCover -> web/landcover/<z>/<x>/<y>.png: 256 px Web Mercator tiles with the CLASS as grey
+    (10 tree, 20 shrub, 30 grass, 40 crop, 50 built-up, 60 bare, 70 snow, 80 water, 90 wetland, 95 mangrove,
+    100 moss, 0 no data). The game colours them with its palette; outside them the Blue Marble remains."""
     import numpy as np
     import rasterio
     from PIL import Image
@@ -636,7 +636,7 @@ def build_landcover(z0=10, z1=13):
                 (x0, y0), (x1, y1) = _tile(w, n, z), _tile(e - 1e-9, s + 1e-9, z)
                 for x, y in itertools.product(range(x0, x1 + 1), range(y0, y1 + 1)):
                     lo0, lo1, la1, la0 = x / 2 ** z * 360 - 180, (x + 1) / 2 ** z * 360 - 180, lat_y(y, z), lat_y(y + 1, z)
-                    win = from_bounds(lo0, la0, lo1, la1, ds.transform)  # lat/lon lineal; las filas se pasan a Mercator abajo
+                    win = from_bounds(lo0, la0, lo1, la1, ds.transform)  # linear lat/lon; rows are converted to Mercator below
                     a = ds.read(1, window=win, out_shape=(512, 256), boundless=True, fill_value=0, resampling=Resampling.mode)
                     rows = [min(511, int((la1 - lat_y(y + (v + .5) / 256, z)) / (la1 - la0) * 512)) for v in range(256)]
                     a = a[rows]
@@ -648,19 +648,19 @@ def build_landcover(z0=10, z1=13):
                     n_files += 1
                     size += p.stat().st_size
     (out / "index.json").write_text(json.dumps({"z": [z0, z1], "bounds": bounds}))
-    print(f"{n_files} teselas de cobertura del suelo z{z0}-{z1} -> {out} ({size / 2 ** 20:.1f} MB)")
+    print(f"{n_files} land cover tiles z{z0}-{z1} -> {out} ({size / 2 ** 20:.1f} MB)")
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Datos reales del mundo de Pocket Endurance")
+    ap = argparse.ArgumentParser(description="Real world data for Pocket Endurance")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    f = sub.add_parser("fetch", help="descarga relieve, OpenStreetMap y aeropuertos")
-    f.add_argument("--landcover", action="store_true", help="incluye ESA WorldCover (grande)")
-    f.add_argument("--force", action="store_true", help="vuelve a bajar también lo que ya está")
-    sub.add_parser("airports", help="regenera web/airports.js")
-    sub.add_parser("terrain", help="genera web/terrain.js (relieve + OSM alrededor del circuito)")
-    sub.add_parser("cities", help="genera web/cities.js (ciudades + rutas por carretera con OSRM)")
-    sub.add_parser("landcover", help="genera web/landcover/ (clases de ESA WorldCover por teselas)")
+    f = sub.add_parser("fetch", help="downloads elevation, OpenStreetMap and airports")
+    f.add_argument("--landcover", action="store_true", help="includes ESA WorldCover (big)")
+    f.add_argument("--force", action="store_true", help="also re-downloads what is already there")
+    sub.add_parser("airports", help="rebuilds web/airports.js")
+    sub.add_parser("terrain", help="builds web/terrain.js (elevation + OSM around the circuit)")
+    sub.add_parser("cities", help="builds web/cities.js (cities + road routes with OSRM)")
+    sub.add_parser("landcover", help="builds web/landcover/ (ESA WorldCover classes as tiles)")
     a = ap.parse_args()
     if a.cmd == "fetch":
         fetch(a.landcover, a.force)

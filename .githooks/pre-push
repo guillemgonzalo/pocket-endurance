@@ -1,5 +1,5 @@
 #!/bin/sh
-# Antes de subir: el juego arranca y no pete (≈ 1 min sin GPU) y el simulador corre.
+# Before pushing: the game starts without crashing and the simulator runs.
 set -e
 uv run pe-sim --runs 5 > /dev/null
 uv run --group dev python tests/smoke.py

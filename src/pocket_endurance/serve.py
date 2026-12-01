@@ -1,4 +1,4 @@
-"""Sirve el juego (carpeta web/) en local y abre el navegador."""
+"""Serves the game (web/ folder) locally and opens the browser."""
 import argparse
 import functools
 import http.server
@@ -8,20 +8,20 @@ from . import WEB
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Arranca Pocket Endurance en local")
+    ap = argparse.ArgumentParser(description="Run Pocket Endurance locally")
     ap.add_argument("--port", type=int, default=8000)
-    ap.add_argument("--no-open", action="store_true", help="no abrir el navegador")
+    ap.add_argument("--no-open", action="store_true", help="do not open the browser")
     a = ap.parse_args()
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(WEB))
     with http.server.ThreadingHTTPServer(("127.0.0.1", a.port), handler) as httpd:
         url = f"http://localhost:{a.port}"
-        print(f"Pocket Endurance en {url}  (Ctrl+C para parar)")
+        print(f"Pocket Endurance at {url}  (Ctrl+C to stop)")
         if not a.no_open:
             webbrowser.open(url)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
-            print("\nServidor parado.")
+            print("\nServer stopped.")
 
 
 if __name__ == "__main__":

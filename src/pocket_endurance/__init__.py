@@ -1,4 +1,4 @@
-"""Pocket Endurance: herramientas del proyecto (servidor local, simulador y datos del mundo)."""
+"""Pocket Endurance: project tools (local server, simulator and world data)."""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
