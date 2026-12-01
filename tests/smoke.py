@@ -91,6 +91,10 @@ def main():
                 pg.wait_for_timeout(120)
             pg.wait_for_timeout(2500)
             shot(pg, "2-globe")
+            click(pg, "[data-ib=menu]")
+            pg.wait_for_timeout(300)
+            shot(pg, "2-menu")
+            click(pg, "[data-m=\"\"]")
 
             pg.evaluate("PE.G.view = 'track'; PE.startRace(); PE.renderAll()")
             pg.wait_for_timeout(1500)

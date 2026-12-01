@@ -97,7 +97,17 @@ button:focus-visible,.jr:focus-visible{outline:2px solid var(--amber);outline-of
 #prompt{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);width:min(480px,calc(100% - 20px));padding:12px;z-index:5;display:grid;gap:8px}
 #prompt .jr{grid-template-columns:78px minmax(0,1fr)}
 .tim{height:4px;background:#2c333d}.tim i{display:block;height:100%;background:var(--amber)}
-#menu{position:fixed;top:76px;left:10px;width:min(320px,calc(100% - 20px));padding:12px;z-index:4;display:grid;gap:8px}
+#menu{position:fixed;inset:0;z-index:6;display:grid;place-items:center;background:rgba(4,6,10,.55)}
+.mm{width:min(440px,calc(100% - 20px));max-height:calc(100% - 20px);overflow:auto;padding:14px;display:grid;gap:10px}
+.mm .top{display:flex;align-items:center;gap:8px}.mm .top b{flex:1;font-size:18px}
+.mm .x{width:40px;height:40px;display:grid;place-items:center;background:none;border:1px solid var(--line);border-radius:3px;cursor:pointer}
+.mst{font-size:12px;color:var(--mute);padding:6px 8px;background:#0b0f15;border:1px solid var(--line);border-radius:3px}
+.mg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.mt{position:relative;aspect-ratio:1;display:grid;place-items:center;align-content:center;gap:6px;background:var(--row);border:1px solid var(--line);border-radius:3px;cursor:pointer;font-size:11px;letter-spacing:.04em}
+.mt svg{width:26px;height:26px}.mt:hover{background:#252d38}.mt[disabled]{opacity:.35;cursor:not-allowed}
+.mt i{position:absolute;top:4px;right:4px;font-style:normal;font-size:10px;padding:1px 4px;background:var(--amber);color:#16130b;border-radius:2px}
+.mdanger{min-height:44px;background:none;border:1px solid var(--red);color:var(--red);border-radius:3px;cursor:pointer}
+.mfoot{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}.mfoot button{background:none;border:0;color:var(--mute);cursor:pointer;text-decoration:underline}
 .mb{background:var(--row);border:1px solid var(--line);border-radius:3px;padding:10px;text-align:left;cursor:pointer;min-height:44px}
 .gtag{position:fixed;z-index:0;transform:translate(-50%,-130%);font-size:12px;padding:3px 7px;border:1px solid var(--green);color:var(--green);background:rgba(5,10,8,.75);white-space:nowrap;pointer-events:none}
 .gtag.a{border-color:var(--amber);color:#16130b;background:var(--amber)}
@@ -154,7 +164,7 @@ button:focus-visible,.jr:focus-visible{outline:2px solid var(--amber);outline-of
   <div class="ibs" id="ibs"></div>
   <div id="tlBody"></div>
 </div>
-<div class="pn" id="menu" hidden></div>
+<div id="menu" hidden></div>
 <aside id="side"></aside>
 <div class="pn" id="hud" hidden></div>
 <div class="pn" id="prompt" hidden role="dialog" aria-modal="false" aria-labelledby="pTitle"></div>
@@ -230,6 +240,14 @@ const ICON = {
   play:'<svg viewBox="0 0 20 20" fill="currentColor"><path d="M6 4l10 6-10 6z"/></svg>',
   list:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5"/></svg>',
   layers:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 2l8 4-8 4-8-4z"/><path d="M2 10l8 4 8-4M2 14l8 4 8-4"/></svg>',
+  flag:'<svg viewBox="0 0 20 20" fill="currentColor"><path d="M4 2h1.6v16H4z"/><path d="M6 3h11v9H6z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3h3v3H6zM12 3h3v3h-3zM9 6h3v3H9zM15 6h2v3h-2zM6 9h3v3H6zM12 9h3v3h-3z"/></svg>',
+  wheel:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="2"/><path d="M2.5 9h5.5M12 9h5.5M10 12v6"/></svg>',
+  box:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 6l8-4 8 4v8l-8 4-8-4z M2 6l8 4 8-4M10 10v8"/></svg>',
+  wrench:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M13 2.5a4 4 0 0 0-3.6 5.6L2.8 14.7a1.6 1.6 0 0 0 2.3 2.3l6.6-6.6A4 4 0 0 0 17.5 7l-2.4 2.4-2.4-.6-.6-2.4L14.5 4z"/></svg>',
+  gear:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="2.8"/><path d="M10 1.5v3M10 15.5v3M1.5 10h3M15.5 10h3M4 4l2.1 2.1M13.9 13.9L16 16M4 16l2.1-2.1M13.9 6.1L16 4"/></svg>',
+  info:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 6v.5"/></svg>',
+  close:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5l10 10M15 5L5 15"/></svg>',
+  back:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4l-6 6 6 6"/></svg>',
   map:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 5l5-2 6 2 5-2v12l-5 2-6-2-5 2z M7 3v12M13 5v12"/></svg>'
 };
 
@@ -286,25 +304,59 @@ function renderIcons() {
     if (k === 'world') { if (G.phase !== 'trip' && G.phase !== 'race') G.view = G.view === 'globe' ? 'track' : 'globe'; }
     renderAll();
   });
+  renderMenu();
+}
+const CREDITS = 'Earth imagery: NASA Earth Observatory, Blue Marble (public domain) · Countries and coastlines: Natural Earth (public domain), via world-atlas · Airports: OurAirports (public domain) · Cities: Natural Earth (public domain) · Road routes: OSRM on © OpenStreetMap contributors · Sebring layout: drawn from the circuit map · Elevation: 3DEP, GMTED2010 and SRTM, courtesy of the U.S. Geological Survey; Terrain Tiles accessed from registry.opendata.aws/terrain-tiles · Forest, dry grass and sand classified from USDA NAIP orthoimagery (USGS The National Map, public domain) · Track, pit lane, airport runways, roads, water and buildings: © OpenStreetMap contributors (ODbL) · Land cover: ESA WorldCover 2021 (CC BY 4.0) · Pending: weather (NOAA AWC)';
+function menuStatus() {
+  if (G.phase === 'race' && R) return `Racing at Sebring · P${standings(R.me.cls).indexOf(R.me) + 1} in ${esc(R.me.cls)} · hour ${(R.t / 3600).toFixed(1)} of 12`;
+  if (G.phase === 'trip' && G.trip) return `Car on its way to Sebring · ${Math.round(G.trip.p * 100)} % · ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))} left`;
+  if (G.phase === 'arrived') return 'Car at Sebring · ready to race';
+  if (G.phase === 'results') return 'Race finished · results in the side panel';
+  return save.base ? `In the paddock · base ${esc(save.base.n)} (${esc(save.base.code)})` : 'New team · choose your base in Logistics';
+}
+function renderMenu() { // centred modal in the Pocket Pilots style: status, 4×2 grid, restart (tap twice), build
   const m = $('menu');
   m.hidden = !G.menu;
-  if (G.menu === 'menu') {
-    m.innerHTML = `<div class="jt">Menu</div>
-      <button class="mb" id="mUnlock">${G.unlock ? '☑' : '☐'} Unlock all classes <span class="js">(test mode)</span></button>
-      <button class="mb" id="mDev">${G.dev ? '☑' : '☐'} Time ×60 <span class="js">(testing only; the game runs in real time)</span></button>
-      <button class="mb" id="mReset">Restart game <span class="js">· 150,000 cr, no points</span></button>
-      <p class="js" style="margin:0">Prototype. Teams, drivers and brands are fictional. Everything runs in real time and keeps going with the page closed.</p>
-      <div class="grp" style="color:var(--amber)">WHERE THE WORLD COMES FROM</div>
-      <p class="js" style="margin:0">Earth imagery: NASA Earth Observatory, Blue Marble (public domain) · Countries and coastlines: Natural Earth (public domain), via world-atlas · Airports: OurAirports (public domain) · Cities: Natural Earth (public domain) · Road routes: OSRM on © OpenStreetMap contributors · Sebring layout: drawn from the circuit map · Elevation: 3DEP, GMTED2010 and SRTM, courtesy of the U.S. Geological Survey; Terrain Tiles accessed from registry.opendata.aws/terrain-tiles · Forest, dry grass and sand classified from USDA NAIP orthoimagery (USGS The National Map, public domain) · Track, pit lane, airport runways, roads, water and buildings: © OpenStreetMap contributors (ODbL) · Land cover: ESA WorldCover 2021 (CC BY 4.0) · Pending: weather (NOAA AWC)</p>`;
-    $('mUnlock').onclick = () => { G.unlock = !G.unlock; if (!G.unlock && CLASSES[G.cls].lic > licLevel()) G.cls = 'GTD'; renderAll(); };
-    $('mDev').onclick = () => { const was = MULT(); G.dev = !G.dev; if (R && !R.done) R.startMs = Date.now() - R.t * 1000 / MULT(); if (G.trip) { const el = (Date.now() - G.trip.startMs) * was; G.trip.startMs = Date.now() - el / MULT(); } persistState(); renderAll(); };
-    $('mReset').onclick = () => { save = {money:150000, points:0, base:save.base}; persist(); G.menu = ''; queue.length = 0; $('prompt').hidden = true; toPaddock(); };
-  } else if (G.menu === 'team') {
+  if (!G.menu) return;
+  const top = (t, back) => `<div class="top">${back ? `<button class="x" data-m="menu" aria-label="Back">${ICON.back}</button>` : ''}<b id="mT">${t}</b><button class="x" data-m="" aria-label="Close">${ICON.close}</button></div>`;
+  let h;
+  if (G.menu === 'team') {
     const lv = licLevel(), next = LIC[lv + 1];
-    m.innerHTML = `<div class="hd"><span class="code">${save.base ? esc(save.base.code) : '—'}</span><span class="nm">Your team</span><span class="money">${fmt(save.money)}</span></div>
+    h = top('Team', true) + `<div class="hd"><span class="code">${save.base ? esc(save.base.code) : '—'}</span><span class="nm">Your team</span><span class="money">${fmt(save.money)}</span></div>
       <div class="rl"><span>Licence</span><b>${LIC[lv].name}</b></div><div class="rl"><span>Points</span><b>${save.points}</b></div>
       ${next ? `<div class="prog"><i style="width:${Math.min(100, save.points / next.pts * 100)}%"></i></div><div class="js">${next.pts - save.points} points to the ${next.name} licence</div>` : '<div class="js">Top licence: you can race in GTP.</div>'}`;
+  } else if (G.menu === 'options') {
+    h = top('Options', true) + `<button class="mb" id="mUnlock">${G.unlock ? '☑' : '☐'} Unlock all classes <span class="js">(test mode)</span></button>
+      <button class="mb" id="mDev">${G.dev ? '☑' : '☐'} Time ×60 <span class="js">(testing only; the game runs in real time)</span></button>`;
+  } else if (G.menu === 'credits') {
+    h = top('Credits', true) + `<p class="js" style="margin:0">Prototype. Teams, drivers and brands are fictional. Everything runs in real time and keeps going with the page closed.</p>
+      <div class="grp" style="color:var(--amber)">WHERE THE WORLD COMES FROM</div><p class="js" style="margin:0">${CREDITS}</p>`;
+  } else {
+    const side = G.phase === 'race' || G.phase === 'results', trip = G.phase === 'trip' && G.trip ? Math.round(G.trip.p * 100) + '%' : '';
+    const tile = (k, ic, n, dis, badge) => `<button class="mt" data-mt="${k}" ${dis ? 'disabled' : ''}>${badge ? `<i>${badge}</i>` : ''}${ICON[ic]}<span>${n}</span></button>`;
+    h = top('Menu') + `<div class="mst">${menuStatus()}</div><div class="mg">` +
+      tile('team', 'team', 'TEAM') + tile('classes', 'flag', 'CLASSES', side) + tile('drivers', 'wheel', 'DRIVERS', side) + tile('logistics', 'box', 'LOGISTICS', side, save.base ? '' : '!') +
+      tile('setup', 'wrench', 'SETUP', side) + tile('world', 'world', 'WORLD', G.phase === 'race', trip) + tile('options', 'gear', 'OPTIONS') + tile('credits', 'info', 'CREDITS') +
+      `</div><button class="cta" data-m="" style="min-height:48px">BACK TO THE GAME</button>
+      <button class="mdanger" id="mReset">${G.armReset ? 'Tap again to restart · 150,000 cr, no points' : 'Restart game… tap twice'}</button>
+      <div class="mfoot"><span>Build ${esc(window.BUILD || '—')}</span><button data-m="">Close menu</button></div>`;
   }
+  m.innerHTML = `<div class="pn mm" role="dialog" aria-modal="true" aria-labelledby="mT">${h}</div>`;
+  m.onclick = e => { if (e.target === m) { G.menu = ''; G.armReset = 0; renderAll(); } };
+  m.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { G.menu = b.dataset.m; G.armReset = 0; renderAll(); });
+  m.querySelectorAll('[data-mt]').forEach(b => b.onclick = () => {
+    const k = b.dataset.mt;
+    if (k === 'team' || k === 'options' || k === 'credits') G.menu = k;
+    else if (k === 'world') { G.menu = ''; if (G.phase !== 'trip') G.view = 'globe'; }
+    else { G.menu = ''; G.tab = k; if (G.phase === 'paddock') G.view = k === 'logistics' ? 'globe' : 'track'; }
+    renderAll();
+  });
+  if ($('mUnlock')) $('mUnlock').onclick = () => { G.unlock = !G.unlock; if (!G.unlock && CLASSES[G.cls].lic > licLevel()) G.cls = 'GTD'; renderAll(); };
+  if ($('mDev')) $('mDev').onclick = () => { const was = MULT(); G.dev = !G.dev; if (R && !R.done) R.startMs = Date.now() - R.t * 1000 / MULT(); if (G.trip) { const el = (Date.now() - G.trip.startMs) * was; G.trip.startMs = Date.now() - el / MULT(); } persistState(); renderAll(); };
+  if ($('mReset')) $('mReset').onclick = () => {
+    if (!G.armReset) { G.armReset = Date.now(); setTimeout(() => { if (G.armReset && Date.now() - G.armReset >= 3000) { G.armReset = 0; renderMenu(); } }, 3000); return renderMenu(); }
+    G.armReset = 0; save = {money:150000, points:0, base:save.base}; persist(); G.menu = ''; queue.length = 0; $('prompt').hidden = true; toPaddock();
+  };
 }
 
 /* ================= interface: side panel ================= */
@@ -647,7 +699,7 @@ function tickPrompt() {
   if (lt) { const sec = Math.max(0, Math.ceil(f * T / 1000)); lt.textContent = `If you don't choose within ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}, the team takes the safe option.`; }
   if (f <= 0) answer(queue[0].q.b ? 'b' : 'a');
 }
-addEventListener('keydown', e => { if (!queue.length) return; if (e.key === '1') answer('a'); if (e.key === '2' && queue[0].q.b) answer('b'); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && G.menu) { G.menu = ''; G.armReset = 0; return renderAll(); } if (!queue.length) return; if (e.key === '1') answer('a'); if (e.key === '2' && queue[0].q.b) answer('b'); });
 
 /* ================= 3D: circuit ================= */
 const TRACK = 'M335 497L545 500Q610 498 628 465Q640 440 636 400L632 285Q630 215 618 205Q600 198 585 195Q560 175 530 172Q505 175 490 200Q450 290 380 320Q330 335 250 336L90 338Q62 340 58 325Q56 305 70 290L90 245Q110 205 140 192Q200 165 250 148Q270 135 345 65Q380 30 400 18Q412 15 425 35Q445 60 470 62Q500 75 540 70Q580 55 610 42L680 40Q692 45 690 70L688 280Q688 310 700 330L790 450Q805 475 790 500L770 600Q760 630 730 632L210 632Q140 632 112 600Q95 575 108 530Q120 505 170 500Z';
@@ -1302,7 +1354,7 @@ window.PE = {G, VC, TVS, startRace, renderAll}; // for tests (tests/smoke.py) an
   };
   const check = async () => {
     const cur = await now();
-    if (!base) { base = cur; return; }
+    if (!base) { base = cur; window.BUILD = cur.v; return; }
     if (cur.key === base.key || cur.key === skip) return;
     const fresh = cur.list.slice(0, Math.max(0, cur.list.findIndex(u => u.v === base.v)));
     const items = fresh.length ? fresh.flatMap(u => u.changes) : ['Internal game changes'];
