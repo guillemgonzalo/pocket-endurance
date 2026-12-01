@@ -637,9 +637,13 @@ function globalEvents(prev) {
   if (prev < LAST && R.t >= LAST && !R.me.dnf) ask({title: 'Final hour', text: 'One hour to go. Attack or secure the position?', a: {t: 'Attack', d: 'More pace, more risk of errors'}, b: {t: 'Secure', d: 'Normal pace'}}, ch => { R.me.attack = ch === 'a'; });
 }
 function step(dt) {
-  if (R.t < 0) { // grid and formation lap: no racing, no fuel, no events
+  if (R.t < 0) { // grid and formation lap: no racing or events, but the formation lap burns fuel and tyres
     if (R.t < -FORM && R.t + dt >= -FORM) addLog('Formation lap behind the safety car.');
-    R.t = Math.min(0, R.t + dt); if (R.t === 0) addLog('Rolling start: green flag, the 12 Hours of Sebring are underway!');
+    const k = Math.max(0, Math.min(0, R.t + dt) - Math.max(-FORM, R.t)) / FORM; // share of the formation lap in this step
+    for (const c of R.cars) c.tyre += k * .5; // slow lap: half a racing lap of tyre wear
+    R.t = Math.min(0, R.t + dt);
+    if (R.t === 0) for (const c of R.cars) c.fuel++; // and one lap of fuel (whole laps: the fuel prompts compare exact lap counts)
+    if (R.t === 0) addLog('Rolling start: green flag, the 12 Hours of Sebring are underway!');
     return;
   }
   const prev = R.t; R.t = Math.min(RACE, R.t + dt);
