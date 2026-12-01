@@ -30,6 +30,8 @@ jobs:
     name: Game starts without crashing (Chromium)
     # On the team Mac (self-hosted runner labelled gpu): Chromium renders with Metal, ≈ 20 s instead of ≈ 4 min on CPU.
     # If the Mac is off, the job waits in the queue until it is back.
+    # Public repo: never run code from forks on the Mac (pull requests from forks skip this job).
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, gpu]
     timeout-minutes: 10
     steps:
