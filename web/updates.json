@@ -1,4 +1,12 @@
 [
+  {"v": "2026-12-01.5", "changes": [
+    "New career flow in seven steps: team, base, class, drivers, entry, kit and transport.",
+    "A new game asks for your team name and your team principal.",
+    "Sebring only shows up once you choose the race.",
+    "Pick your base by tapping a city on the map.",
+    "Hire a trucking company, or by air a truck, an airline and another truck.",
+    "Your car stays at your base until it reaches Sebring."
+  ]},
   {"v": "2026-12-01.4", "changes": ["Fixed a black screen when loading a race saved before the English version."]},
   {
     "v": "2026-12-01.3",

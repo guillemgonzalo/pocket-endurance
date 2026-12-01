@@ -20,7 +20,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "test-results")
 SAVE = {"money": 150000, "points": 0,
-        "base": {"n": "Charlotte", "cc": "US", "lat": 35.2, "lon": -80.8, "road": 900, "ap": "KCLT", "apKm": 20, "code": "KCLT"}}
+        "base": {"n": "Charlotte", "cc": "US", "lat": 35.2, "lon": -80.8, "road": 900, "ap": "KCLT", "apKm": 20, "code": "KCLT"}, "team": "Smoke Racing", "boss": "Test Driver"}
 errs = []
 
 
@@ -76,10 +76,12 @@ def main():
             pg.on("response", lambda r: errs.extend(
                 [f"HTTP {r.status} {r.url[len(base):]}"] if r.url.startswith(base) and r.status >= 400 else []))
 
-            pg.goto(base)  # new game: no base, opens logistics over the globe
+            pg.goto(base)  # new game: step 1, name the team over the globe
             pg.wait_for_function("window.PE", timeout=20000)
             pg.wait_for_timeout(2500)
             shot(pg, "1-new")
+            if pg.evaluate("PE.G.step") != "team" or not pg.locator(".ctag").count():
+                errs.append("a new game does not start by naming the team over the map of cities")
 
             pg.evaluate(f"localStorage.setItem('pe-save', JSON.stringify({json.dumps(SAVE)}))")
             pg.reload()
