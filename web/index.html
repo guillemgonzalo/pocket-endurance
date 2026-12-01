@@ -40,6 +40,8 @@ button:focus-visible,.jr:focus-visible{outline:2px solid var(--amber);outline-of
 .tabs{display:flex;gap:4px;flex-wrap:wrap}
 .tabs button{background:none;border:1px solid transparent;border-radius:3px;padding:6px 10px;font-size:15px;cursor:pointer;color:var(--mute)}
 .tabs button.on{background:#29313c;border-color:#3a4452;color:var(--ink)}
+.tabs.steps button{padding:6px 7px;font-size:13px}
+.tabs button:disabled{opacity:.35;cursor:default}
 .tabs small{font-size:11px;margin-left:3px}
 .bar2{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:var(--mute)}
 .list{flex:1;overflow-y:auto;display:grid;align-content:start;gap:6px;padding-right:2px}
@@ -112,6 +114,10 @@ button:focus-visible,.jr:focus-visible{outline:2px solid var(--amber);outline-of
 .gtag{position:fixed;z-index:0;transform:translate(-50%,-130%);font-size:12px;padding:3px 7px;border:1px solid var(--green);color:var(--green);background:rgba(5,10,8,.75);white-space:nowrap;pointer-events:none}
 .gtag.a{border-color:var(--amber);color:#16130b;background:var(--amber)}
 .gtag.w{border-color:#cfd6df;color:#e6e8eb}
+.ctag{position:fixed;z-index:0;transform:translate(-50%,-50%);font-family:inherit;font-size:11px;padding:2px 6px;border:1px solid #3a4452;color:#e6e8eb;background:rgba(5,10,8,.78);white-space:nowrap;cursor:pointer}
+.ctag::before{content:'';display:inline-block;width:5px;height:5px;background:var(--green);margin-right:5px;vertical-align:middle}
+.ctag:hover{border-color:var(--green)}
+.ctag.on{border-color:var(--amber);color:#16130b;background:var(--amber)}
 #mapui{position:fixed;left:10px;bottom:10px;z-index:3;display:grid;gap:8px;justify-items:start;max-width:calc(100% - 20px)}
 #mapui[hidden],#plan[hidden],#vmenu[hidden]{display:none}
 #vmenu{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:3;display:flex;gap:4px;padding:4px}
@@ -205,25 +211,32 @@ const AP = AIRPORTS.key, SEB = {lat: AP.KSEF.lat, lon: AP.KSEF.lon}, MCO = {code
 const APC = new Map(AIRPORTS.ap.map(a => [a[2], {lat: a[0], lon: a[1]}]));
 const KM = (a, b) => { const r = Math.PI / 180, dl = (b.lat - a.lat) * r, dn = (b.lon - a.lon) * r, x = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2; return 12742 * Math.asin(Math.sqrt(x)); };
 const km0 = n => Math.round(n).toLocaleString('en-US') + ' km';
-const VEH = {
-  a330f: {kind:'air', tg:'AIR', n:'Airbus A330-200F', note:'twin-engine freighter · 870 km/h', kmh:870, range:8500, cost:40000, risk:.05, delay:2},
-  a300f: {kind:'air', tg:'AIR', n:'Airbus A300-600F', note:'veteran freighter · 830 km/h', kmh:830, range:4800, cost:30000, risk:.08, delay:3},
-  volvo: {kind:'road', tg:'ROAD', n:'Volvo FH16', note:'1 driver · mandatory rest stops', kmh:80, drivers:1, cost:8000, risk:.10, delay:2},
-  actros:{kind:'road', tg:'ROAD', n:'Mercedes-Benz Actros', note:'2 drivers · no long stops', kmh:80, drivers:2, cost:12000, risk:.10, delay:2}
+/* Transport companies (fictional): each leg of the trip is hired from one company. */
+const TRUCKS = {
+  ridge: {n:'Ridgeline Haulage', v:'Volvo FH16', note:'1 driver · mandatory rest stops', drivers:1, perKm:2.5, min:1500, risk:.10, delay:2},
+  north: {n:'Northstar Freight', v:'Mercedes-Benz Actros', note:'2 drivers · no long stops', drivers:2, perKm:3.5, min:2500, risk:.06, delay:2}
+};
+const AIRLINES = {
+  skyvault: {n:'Skyvault Cargo', v:'Airbus A330-200F', note:'twin-engine freighter · 870 km/h', kmh:870, range:8500, cost:40000, risk:.05, delay:2},
+  meridian: {n:'Meridian Air Freight', v:'Airbus A300-600F', note:'veteran freighter · 830 km/h', kmh:830, range:4800, cost:30000, risk:.08, delay:3}
 };
 const restH = (km, drivers) => drivers > 1 ? 0 : Math.floor(km / 80 / 11) * 10; // 1 driver: 10 h rest every 11 h at the wheel
-/* Transport from the base. Road: real km (OSRM) if there is an overland route to Sebring.
-   Air: truck to the large airport + flight to Orlando + 4 h of customs + truck Orlando → Sebring. */
-function transports(b) {
-  if (!b) return [];
-  const ap = APC.get(b.ap), fly = ap ? KM(ap, MCO) : 0, out = [];
-  for (const [id, v] of Object.entries(VEH)) {
-    if (v.kind === 'road' && b.road) { const rest = restH(b.road, v.drivers); out.push(Object.assign({id}, v, {h: b.road / v.kmh + rest, km: b.road, detail: `${km0(b.road)} by road${rest ? ' · ' + rest + ' h of rest' : ''}`})); }
-    if (v.kind === 'air' && fly > 300) { const stops = Math.floor(fly / v.range); out.push(Object.assign({id}, v, {h: b.apKm / 80 + fly / v.kmh + stops * 1.5 + 4 + CITIES.mco / 80, km: fly, detail: `${km0(b.apKm)} by truck to ${b.ap} · ${km0(fly)} flight to ${MCO.code}${stops ? ' · fuel stop' : ''} · ${km0(CITIES.mco)} to Sebring`})); }
-  }
-  for (const t of out) t.h = Math.round(t.h * 10) / 10;
-  return out;
+/* Road: one truck company for the whole trip (real OSRM km), if there is an overland route to Sebring.
+   Air: three companies: truck to the large airport + flight to Orlando (+ 4 h of customs) + truck Orlando → Sebring. */
+const truckLeg = (id, km) => { const v = TRUCKS[id], rest = restH(km, v.drivers); return {kind:'road', v, km, rest, h: km / 80 + rest, cost: Math.round(Math.max(v.min, km * v.perKm) / 100) * 100}; };
+const airLeg = (id, km) => { const v = AIRLINES[id], stops = Math.floor(km / v.range); return {kind:'air', v, km, stops, h: km / v.kmh + stops * 1.5 + 4, cost: v.cost}; };
+const flyKm = b => { const ap = b && APC.get(b.ap); return ap ? KM(ap, MCO) : 0; };
+const modes = b => b ? [b.road ? 'road' : '', flyKm(b) > 300 ? 'air' : ''].filter(Boolean) : [];
+const legsOf = (b, mode) => mode === 'road' ? [[`${b.n} → Sebring`, 'road', b.road]] // [label, kind, km] of each leg to hire
+  : [[`${b.n} → ${b.ap}`, 'road', b.apKm], [`${b.ap} → ${MCO.code} · 4 h of customs`, 'air', flyKm(b)], [`${MCO.code} → Sebring`, 'road', CITIES.mco]];
+function plan() { // the hired transport, or null while a leg is missing
+  const b = save.base; if (!b || !modes(b).includes(G.mode)) return null;
+  const legs = legsOf(b, G.mode).map(([, kind, km], i) => { const id = G.co[i], set = kind === 'road' ? TRUCKS : AIRLINES; return set[id] ? (kind === 'road' ? truckLeg : airLeg)(id, km) : null; });
+  if (legs.includes(null)) return null;
+  return {kind: G.mode, tg: G.mode === 'air' ? 'AIR' : 'ROAD', n: legs[G.mode === 'air' ? 1 : 0].v.n, legs, h: Math.round(legs.reduce((a, l) => a + l.h, 0) * 10) / 10,
+    cost: legs.reduce((a, l) => a + l.cost, 0), risk: 1 - legs.reduce((a, l) => a * (1 - l.v.risk), 1), delay: Math.max(...legs.map(l => l.v.delay))};
 }
+const STEPS = [['team', 'Team'], ['base', 'Base'], ['class', 'Class'], ['drivers', 'Drivers'], ['entry', 'Entry'], ['kit', 'Kit'], ['transport', 'Transport']];
 const KITS = [{id:'S', n:'Small kit', cost:5000, rep:1}, {id:'M', n:'Medium kit', cost:10000, rep:2}, {id:'L', n:'Large kit', cost:18000, rep:4}];
 const TEAMS = ['Arrow','Coral','Delta','Everglade','Falcon','Gulfstream','Harbor','Ibis','Jetty','Key West','Lakeside','Mangrove','Night Owl','Orange Grove','Palmetto','Quay','Redline','Sawgrass','Tidewater','Ultra','Velo','Wildcat','Yucca','Zephyr'];
 const $ = id => document.getElementById(id);
@@ -247,21 +260,21 @@ const ICON = {
   gear:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="2.8"/><path d="M10 1.5v3M10 15.5v3M1.5 10h3M15.5 10h3M4 4l2.1 2.1M13.9 13.9L16 16M4 16l2.1-2.1M13.9 6.1L16 4"/></svg>',
   info:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 6v.5"/></svg>',
   close:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5l10 10M15 5L5 15"/></svg>',
+  car:'<g fill="currentColor"><path d="M1.5 9l3-4h8.5l4 4h1.5v5h-17z"/></g><circle cx="5.5" cy="14" r="2" fill="#131a14"/><circle cx="14.5" cy="14" r="2" fill="#131a14"/>',
   back:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4l-6 6 6 6"/></svg>',
   map:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 5l5-2 6 2 5-2v12l-5 2-6-2-5 2z M7 3v12M13 5v12"/></svg>'
 };
 
 /* ================= save and state ================= */
-let save = {money:150000, points:0, base:null}; // base: chosen city {n, cc, lat, lon, road, ap, apKm, code}
+let save = {money:150000, points:0, base:null, team:'', boss:''}; // team name, team principal; base: chosen city {n, cc, lat, lon, road, ap, apKm, code}
 try {
   const s = JSON.parse(localStorage.getItem('pe-save') || 'null');
-  if (s && typeof s.money === 'number' && s.base && typeof s.base === 'object') save = Object.assign(save, s);
+  if (s && typeof s.money === 'number' && (s.base ? typeof s.base === 'object' : s.team)) save = Object.assign(save, s);
   else { localStorage.removeItem('pe-save'); localStorage.removeItem('pe-state'); } // old save (fixed BCN/CLT bases): start from scratch
 } catch (e) {}
-let TRANS = transports(save.base);
 const persist = () => { try { localStorage.setItem('pe-save', JSON.stringify(save)); } catch (e) {} };
 const licLevel = () => save.points >= 800 ? 2 : save.points >= 300 ? 1 : 0;
-const G = {dev:false, phase:'paddock', tab:'classes', cls:'GTD', picks:[2, 4, 6], livery:0, trans:null, kit:'M', preset:'Balanced', unlock:false, view:'track', cam:'chase', trip:null, arrival:0, late:false, extra:0, menu:'', showBoard:false, showMini:innerWidth > 760};
+const G = {dev:false, phase:'paddock', step: !save.team ? 'team' : save.base ? 'class' : 'base', entered:false, mode:'', co:[], cls:'GTD', picks:[2, 4, 6], livery:0, trans:null, kit:'M', preset:'Balanced', unlock:false, view:'track', cam:'chase', trip:null, arrival:0, late:false, extra:0, menu:'', showBoard:false, showMini:innerWidth > 760};
 let R = null;
 const MULT = () => G.dev ? 60 : 1;
 const TZ = new Intl.DateTimeFormat('en-US', {timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short'});
@@ -276,7 +289,7 @@ const hm = sec => sec >= 48 * 3600 ? `${Math.floor(sec / 86400)} d ${Math.floor(
 let CATCHUP = false;
 function persistState() {
   try {
-    localStorage.setItem('pe-state', JSON.stringify({G: {dev: G.dev, phase: G.phase, cls: G.cls, picks: G.picks, livery: G.livery, trans: G.trans && G.trans.id, kit: G.kit, preset: G.preset, trip: G.trip, arrival: G.arrival, extra: G.extra},
+    localStorage.setItem('pe-state', JSON.stringify({G: {dev: G.dev, phase: G.phase, cls: G.cls, picks: G.picks, livery: G.livery, step: G.step, entered: G.entered, mode: G.mode, co: G.co, kit: G.kit, preset: G.preset, trip: G.trip, arrival: G.arrival, extra: G.extra},
       R: R ? Object.assign({}, R, {me: undefined}) : null}));
   } catch (e) {}
 }
@@ -292,16 +305,18 @@ function lineupError(cls, rs) {
 }
 const driverCost = () => G.picks.reduce((s, i) => s + RAT[DRIVERS[i].r].cost, 0);
 const kitObj = () => KITS.find(k => k.id === G.kit);
-const totalCost = () => CLASSES[G.cls].fee + driverCost() + (G.trans ? G.trans.cost : 0) + kitObj().cost;
+const entryCost = () => CLASSES[G.cls].fee + driverCost(); // paid when entering the race
+const shipCost = () => kitObj().cost + (G.trans ? G.trans.cost : 0); // paid when shipping
+const canStep = k => { const b = !!save.base, ok = b && !lineupError(G.cls, G.picks.map(i => DRIVERS[i].r)); return {team: !G.entered, base: !!save.team && !G.entered, class: b && !G.entered, drivers: b && !G.entered, entry: ok, kit: G.entered, transport: G.entered}[k]; };
 
 /* ================= interface: top-left buttons ================= */
 function renderIcons() {
   const btn = (id, ic, label, on) => `<button class="ib ${on ? 'on' : ''}" data-ib="${id}" aria-label="${label}">${ICON[ic]}<span>${label}</span></button>`;
-  $('ibs').innerHTML = btn('menu', 'menu', 'MENU', G.menu === 'menu') + btn('team', 'team', 'TEAM', G.menu === 'team') + (G.phase === 'race' ? '' : btn('world', 'world', 'WORLD', G.view === 'globe')); // no going out to the world during a race
+  $('ibs').innerHTML = btn('menu', 'menu', 'MENU', G.menu === 'menu') + btn('team', 'team', 'TEAM', G.menu === 'team') + (G.phase === 'arrived' || G.phase === 'results' ? btn('world', 'world', 'WORLD', G.view === 'globe') : ''); // the circuit only once the car is there; no world during a race
   document.querySelectorAll('[data-ib]').forEach(b => b.onclick = () => {
     const k = b.dataset.ib;
     if (k === 'menu' || k === 'team') G.menu = G.menu === k ? '' : k;
-    if (k === 'world') { if (G.phase !== 'trip' && G.phase !== 'race') G.view = G.view === 'globe' ? 'track' : 'globe'; }
+    if (k === 'world') G.view = G.view === 'globe' ? 'track' : 'globe';
     renderAll();
   });
   renderMenu();
@@ -312,7 +327,7 @@ function menuStatus() {
   if (G.phase === 'trip' && G.trip) return `Car on its way to Sebring · ${Math.round(G.trip.p * 100)} % · ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))} left`;
   if (G.phase === 'arrived') return 'Car at Sebring · ready to race';
   if (G.phase === 'results') return 'Race finished · results in the side panel';
-  return save.base ? `In the paddock · base ${esc(save.base.n)} (${esc(save.base.code)})` : 'New team · choose your base in Logistics';
+  return save.base ? `At your base in ${esc(save.base.n)} · step ${STEPS.findIndex(x => x[0] === G.step) + 1} of ${STEPS.length}: ${STEPS.find(x => x[0] === G.step)[1]}` : save.team ? 'New team · pick your base on the map' : 'New game · found your team';
 }
 function renderMenu() { // centred modal in the Pocket Pilots style: status, 4×2 grid, restart (tap twice), build
   const m = $('menu');
@@ -322,8 +337,8 @@ function renderMenu() { // centred modal in the Pocket Pilots style: status, 4×
   let h;
   if (G.menu === 'team') {
     const lv = licLevel(), next = LIC[lv + 1];
-    h = top('Team', true) + `<div class="hd"><span class="code">${save.base ? esc(save.base.code) : '—'}</span><span class="nm">Your team</span><span class="money">${fmt(save.money)}</span></div>
-      <div class="rl"><span>Licence</span><b>${LIC[lv].name}</b></div><div class="rl"><span>Points</span><b>${save.points}</b></div>
+    h = top('Team', true) + `<div class="hd"><span class="code">${save.base ? esc(save.base.code) : '—'}</span><span class="nm">${esc(save.team || 'Your team')}</span><span class="money">${fmt(save.money)}</span></div>
+      ${save.boss ? `<div class="rl"><span>Team principal</span><b>${esc(save.boss)}</b></div>` : ''}<div class="rl"><span>Licence</span><b>${LIC[lv].name}</b></div><div class="rl"><span>Points</span><b>${save.points}</b></div>
       ${next ? `<div class="prog"><i style="width:${Math.min(100, save.points / next.pts * 100)}%"></i></div><div class="js">${next.pts - save.points} points to the ${next.name} licence</div>` : '<div class="js">Top licence: you can race in GTP.</div>'}`;
   } else if (G.menu === 'options') {
     h = top('Options', true) + `<button class="mb" id="mUnlock">${G.unlock ? '☑' : '☐'} Unlock all classes <span class="js">(test mode)</span></button>
@@ -332,11 +347,11 @@ function renderMenu() { // centred modal in the Pocket Pilots style: status, 4×
     h = top('Credits', true) + `<p class="js" style="margin:0">Prototype. Teams, drivers and brands are fictional. Everything runs in real time and keeps going with the page closed.</p>
       <div class="grp" style="color:var(--amber)">WHERE THE WORLD COMES FROM</div><p class="js" style="margin:0">${CREDITS}</p>`;
   } else {
-    const side = G.phase === 'race' || G.phase === 'results', trip = G.phase === 'trip' && G.trip ? Math.round(G.trip.p * 100) + '%' : '';
+    const pad = G.phase !== 'paddock', trip = G.phase === 'trip' && G.trip ? Math.round(G.trip.p * 100) + '%' : '';
     const tile = (k, ic, n, dis, badge) => `<button class="mt" data-mt="${k}" ${dis ? 'disabled' : ''}>${badge ? `<i>${badge}</i>` : ''}${ICON[ic]}<span>${n}</span></button>`;
     h = top('Menu') + `<div class="mst">${menuStatus()}</div><div class="mg">` +
-      tile('team', 'team', 'TEAM') + tile('classes', 'flag', 'CLASSES', side) + tile('drivers', 'wheel', 'DRIVERS', side) + tile('logistics', 'box', 'LOGISTICS', side, save.base ? '' : '!') +
-      tile('setup', 'wrench', 'SETUP', side) + tile('world', 'world', 'WORLD', G.phase === 'race', trip) + tile('options', 'gear', 'OPTIONS') + tile('credits', 'info', 'CREDITS') +
+      tile('team', 'team', 'TEAM') + tile('classes', 'flag', 'CLASSES', pad || !canStep('class')) + tile('drivers', 'wheel', 'DRIVERS', pad || !canStep('drivers')) + tile('logistics', 'box', 'LOGISTICS', pad, save.base ? '' : '!') +
+      tile('setup', 'wrench', 'SETUP', G.phase !== 'arrived') + tile('world', 'world', 'WORLD', G.phase === 'race', trip) + tile('options', 'gear', 'OPTIONS') + tile('credits', 'info', 'CREDITS') +
       `</div><button class="cta" data-m="" style="min-height:48px">BACK TO THE GAME</button>
       <button class="mdanger" id="mReset">${G.armReset ? 'Tap again to restart · 150,000 cr, no points' : 'Restart game… tap twice'}</button>
       <div class="mfoot"><span>Build ${esc(window.BUILD || '—')}</span><button data-m="">Close menu</button></div>`;
@@ -347,15 +362,15 @@ function renderMenu() { // centred modal in the Pocket Pilots style: status, 4×
   m.querySelectorAll('[data-mt]').forEach(b => b.onclick = () => {
     const k = b.dataset.mt;
     if (k === 'team' || k === 'options' || k === 'credits') G.menu = k;
-    else if (k === 'world') { G.menu = ''; if (G.phase !== 'trip') G.view = 'globe'; }
-    else { G.menu = ''; G.tab = k; if (G.phase === 'paddock') G.view = k === 'logistics' ? 'globe' : 'track'; }
+    else if (k === 'world') { G.menu = ''; G.view = 'globe'; }
+    else { G.menu = ''; if (k !== 'setup') G.step = k === 'classes' ? 'class' : k === 'drivers' ? 'drivers' : G.entered ? 'transport' : 'base'; }
     renderAll();
   });
   if ($('mUnlock')) $('mUnlock').onclick = () => { G.unlock = !G.unlock; if (!G.unlock && CLASSES[G.cls].lic > licLevel()) G.cls = 'GTD'; renderAll(); };
   if ($('mDev')) $('mDev').onclick = () => { const was = MULT(); G.dev = !G.dev; if (R && !R.done) R.startMs = Date.now() - R.t * 1000 / MULT(); if (G.trip) { const el = (Date.now() - G.trip.startMs) * was; G.trip.startMs = Date.now() - el / MULT(); } persistState(); renderAll(); };
   if ($('mReset')) $('mReset').onclick = () => {
     if (!G.armReset) { G.armReset = Date.now(); setTimeout(() => { if (G.armReset && Date.now() - G.armReset >= 3000) { G.armReset = 0; renderMenu(); } }, 3000); return renderMenu(); }
-    G.armReset = 0; save = {money:150000, points:0, base:save.base}; persist(); G.menu = ''; queue.length = 0; $('prompt').hidden = true; toPaddock();
+    G.armReset = 0; save = {money:150000, points:0, base:null, team:'', boss:''}; persist(); buildRoute(); G.menu = ''; queue.length = 0; $('prompt').hidden = true; toPaddock();
   };
 }
 
@@ -375,43 +390,61 @@ function renderSide() {
   if (G.phase === 'race') { side.hidden = !G.showBoard; if (G.showBoard) renderBoard(); return; }
   side.hidden = false;
   if (G.phase === 'results') return renderResults();
-  const lv = G.unlock ? 2 : licLevel(), base = save.base, locked = G.phase !== 'paddock';
-  const tabs = [['classes', 'Classes', 4], ['drivers', 'Drivers', 8], ['logistics', 'Logistics', ''], ['setup', 'Setup', '']];
-  let list = '';
-  if (G.tab === 'classes') {
-    list = Object.entries(CLASSES).map(([k, c]) => rowHTML({tag:c.tag, tg:c.short, t:k, em:c.lic ? 'LIC. ' + LIC[c.lic].name.toUpperCase() : '', s:c.desc, p:fmt(c.fee), ps:'prizes ×' + c.mult, sel:G.cls === k, dis:c.lic > lv || locked, data:`data-c="${k}"`, ch:[[c.lic > lv ? 'r' : 'g', c.lic > lv ? 'Requires ' + LIC[c.lic].name + ' licence' : RULES[k]]]})).join('');
-  } else if (G.tab === 'drivers') {
-    const err = lineupError(G.cls, G.picks.map(i => DRIVERS[i].r));
-    list = `<div class="bar2"><span>${esc(G.cls)}: ${RULES[G.cls]}</span><span class="${err ? '' : 'gr'}">${G.picks.length}/3</span></div>` +
-      DRIVERS.map((d, i) => { const r = RAT[d.r]; return rowHTML({tag:r.tag, tg:r.s, t:d.n, s:`${d.r} · ${d.from}`, p:r.cost < 0 ? '+' + fmt(-r.cost) : fmt(r.cost), ps:r.cost < 0 ? 'sponsorship' : 'per race', sel:G.picks.includes(i), dis:locked, data:`data-d="${i}"`}); }).join('');
-  } else if (G.tab === 'logistics') {
-    list = !base || G.pickBase ? basePicker() : `<div class="grp">Transport from ${esc(base.n)} (${esc(base.cc)}) · the trip takes real hours</div>` +
-      TRANS.map(t => rowHTML({tag:'t-amber', tg:t.tg, t:t.n, em:t.note, s:`${t.detail} · ${Math.round(t.risk * 100)} % delay risk +${t.delay} h`, p:fmt(t.cost), ps:hm(t.h * 3600), sel:G.trans && G.trans.id === t.id, dis:locked, data:`data-t="${t.id}"`, ch:t.h < 12 ? [['g', 'Arrives today']] : t.h < 48 ? [['a', 'Over half a day']] : [['r', `About ${Math.round(t.h / 24)} days`]]})).join('') +
-      `<div class="grp">Spares to repair damage during the race</div>` +
-      KITS.map(k => rowHTML({tag:'t-grey', tg:'KIT ' + k.id, t:k.n, s:`${k.rep} repair${k.rep > 1 ? 's' : ''} during the race`, p:fmt(k.cost), sel:G.kit === k.id, dis:locked, data:`data-k="${k.id}"`})).join('');
-    if (G.phase === 'trip' || G.phase === 'arrived') list = tripRows() + list;
+  const lv = G.unlock ? 2 : licLevel(), base = save.base;
+  let list = '', tabs = '';
+  if (G.phase === 'paddock') {
+    tabs = `<div class="tabs steps">${STEPS.map(([k, n], i) => `<button data-step="${k}" class="${G.step === k ? 'on' : ''}" ${canStep(k) ? '' : 'disabled'}>${i + 1} ${n}</button>`).join('')}</div>`;
+    if (G.step === 'team') list = `<div class="grp">Team principal · first name and surname</div><input id="tBoss" class="bq" maxlength="40" autocomplete="off" placeholder="e.g. Alex Morgan" value="${esc(save.boss)}">
+      <div class="grp">Team name</div><input id="tName" class="bq" maxlength="30" autocomplete="off" placeholder="e.g. Morgan Motorsport" value="${esc(save.team)}">`;
+    else if (G.step === 'base') list = basePicker();
+    else if (G.step === 'class') {
+      list = Object.entries(CLASSES).map(([k, c]) => rowHTML({tag:c.tag, tg:c.short, t:k, em:c.lic ? 'LIC. ' + LIC[c.lic].name.toUpperCase() : '', s:c.desc, p:fmt(c.fee), ps:'prizes ×' + c.mult, sel:G.cls === k, dis:c.lic > lv, data:`data-c="${k}"`, ch:[[c.lic > lv ? 'r' : 'g', c.lic > lv ? 'Requires ' + LIC[c.lic].name + ' licence' : RULES[k]]]})).join('');
+    } else if (G.step === 'drivers') {
+      const err = lineupError(G.cls, G.picks.map(i => DRIVERS[i].r));
+      list = `<div class="bar2"><span>${esc(G.cls)}: ${RULES[G.cls]}</span><span class="${err ? '' : 'gr'}">${G.picks.length}/3</span></div>` +
+        DRIVERS.map((d, i) => { const r = RAT[d.r]; return rowHTML({tag:r.tag, tg:r.s, t:d.n, s:`${d.r} · ${d.from}`, p:r.cost < 0 ? '+' + fmt(-r.cost) : fmt(r.cost), ps:r.cost < 0 ? 'sponsorship' : 'per race', sel:G.picks.includes(i), data:`data-d="${i}"`}); }).join('');
+    } else if (G.step === 'entry') {
+      const k = CLASSES[G.cls];
+      list = `<div class="grp">Race calendar · enter a race</div>` + rowHTML({static:true, sel:true, tag:'t-amber', tg:'IMSA', t:'12 Hours of Sebring', em:'Sebring, Florida', s:`${esc(G.cls)} · ${k.cars} cars · 12 h in real time · prizes ×${k.mult}`, p:fmt(k.fee), ps:'entry fee', ch:[G.entered ? ['g', 'Entered'] : ['a', 'Not entered yet']]}) +
+        `<div class="grp">Your drivers · paid with the entry</div>` + G.picks.map(i => { const d = DRIVERS[i], r = RAT[d.r]; return rowHTML({static:true, tag:r.tag, tg:r.s, t:d.n, s:d.r, p:r.cost < 0 ? '+' + fmt(-r.cost) : fmt(r.cost)}); }).join('');
+    } else if (G.step === 'kit') {
+      list = `<div class="grp">What you take to Sebring · spares to repair damage during the race</div>` +
+        KITS.map(k => rowHTML({tag:'t-grey', tg:'KIT ' + k.id, t:k.n, s:`${k.rep} repair${k.rep > 1 ? 's' : ''} during the race`, p:fmt(k.cost), sel:G.kit === k.id, data:`data-k="${k.id}"`})).join('');
+    } else {
+      const ms = modes(base); if (!ms.includes(G.mode) && ms.length === 1) { G.mode = ms[0]; G.co = []; }
+      list = `<div class="grp">Route from ${esc(base.n)} to Sebring · the trip takes real hours</div>` +
+        ms.map(m => rowHTML({tag:m === 'air' ? 't-blue' : 't-green', tg:m === 'air' ? 'AIR' : 'ROAD', t:m === 'air' ? 'By air' : 'By road', s:m === 'air' ? `truck to ${esc(base.ap)} · flight to ${MCO.code} · truck to Sebring · 3 companies` : `${km0(base.road)} by truck · 1 company`, sel:G.mode === m, data:`data-mode="${m}"`})).join('') +
+        (ms.includes(G.mode) ? legsOf(base, G.mode).map(([label, kind, km], i) => `<div class="grp">Leg ${i + 1} · ${esc(label)} · ${km0(km)}</div>` +
+          Object.keys(kind === 'road' ? TRUCKS : AIRLINES).map(id => { const l = (kind === 'road' ? truckLeg : airLeg)(id, km);
+            return rowHTML({tag:'t-amber', tg:kind === 'road' ? 'TRUCK' : 'PLANE', t:l.v.n, em:l.v.v, s:`${l.v.note}${l.rest ? ' · ' + l.rest + ' h of rest' : ''}${l.stops ? ' · fuel stop' : ''} · ${Math.round(l.v.risk * 100)} % delay risk +${l.v.delay} h`, p:fmt(l.cost), ps:hm(l.h * 3600), sel:G.co[i] === id, data:`data-co="${i}:${id}"`}); }).join('')).join('') : '');
+    }
   } else {
-    list = `<div class="grp">Setup preset · can be changed before going out</div>` +
+    list = tripRows() + (G.phase === 'arrived' ? `<div class="grp">Setup preset · can be changed before going out</div>` +
       Object.entries(PRESETS).map(([k, p]) => rowHTML({tag:p.tag, tg:p.s, t:k, s:p.txt, sel:G.preset === k, data:`data-p="${k}"`, ch:p.ch})).join('') +
       `<div class="grp">Livery · same performance thanks to BoP</div>` +
-      LIVERIES.map((l, i) => rowHTML({tag:'t-grey', tg:'GT3', t:l.n, s:`<span style="display:inline-block;width:10px;height:10px;background:${l.c};margin-right:6px"></span>car colour`, sel:G.livery === i, dis:locked, data:`data-l="${i}"`})).join('');
+      LIVERIES.map((l, i) => rowHTML({tag:'t-grey', tg:'GT3', t:l.n, s:`<span style="display:inline-block;width:10px;height:10px;background:${l.c};margin-right:6px"></span>car colour`, sel:G.livery === i, data:`data-l="${i}"`})).join('')
+      : `<div class="grp">Hired transport</div>` + G.trans.legs.map((l, i) => rowHTML({static:true, tag:l.kind === 'air' ? 't-blue' : 't-green', tg:l.kind === 'air' ? 'PLANE' : 'TRUCK', t:l.v.n, em:l.v.v, s:`Leg ${i + 1} · ${km0(l.km)}`, p:fmt(l.cost), ps:hm(l.h * 3600)})).join(''));
   }
   const cta = ctaState();
-  side.innerHTML = header('SEB', 'Sebring', fmt(save.money), `12 h · 6.02 km · 17 turns · now ${sebClock(Date.now())}`) +
-    `<div class="tabs">${tabs.map(([k, n, c]) => `<button data-tab="${k}" class="${G.tab === k ? 'on' : ''}">${n}${c ? `<small>(${c})</small>` : ''}</button>`).join('')}</div>
-    <div class="list">${list}</div>
-    <div class="ft"><button class="cta" id="cta" ${cta.dis ? 'disabled' : ''}>${cta.t}<small>${cta.s}</small></button>
-    <button class="sq" id="sqBase" ${locked ? 'disabled' : ''} aria-label="Change base">BASE<br><b>${base ? esc(base.code) : '—'}</b></button></div>`;
-  side.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { G.tab = b.dataset.tab; if (G.tab === 'logistics' && G.phase === 'paddock') G.view = 'globe'; if (G.tab !== 'logistics' && G.phase === 'paddock') G.view = 'track'; renderAll(); });
+  side.innerHTML = (raceOn() ? header('SEB', 'Sebring', fmt(save.money), `12 h · 6.02 km · 17 turns · now ${sebClock(Date.now())}`)
+    : header(base ? esc(base.code) : '—', esc(save.team || 'New team'), fmt(save.money), base ? `Base in ${esc(base.n)}, ${esc(base.cc)}` : 'No base yet')) + tabs +
+    `<div class="list">${list}</div>
+    <div class="ft"><button class="cta" id="cta" ${cta.dis ? 'disabled' : ''}>${cta.t}<small>${cta.s}</small></button></div>`;
+  const pick = () => { G.trans = plan(); renderAll(); };
+  side.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { G.step = b.dataset.step; renderAll(); });
   side.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { G.cls = b.dataset.c; renderAll(); });
   side.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { const i = +b.dataset.d, k = G.picks.indexOf(i); if (k >= 0) G.picks.splice(k, 1); else if (G.picks.length < 3) G.picks.push(i); renderAll(); });
-  side.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { G.trans = TRANS.find(t => t.id === b.dataset.t); renderAll(); });
+  side.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { if (G.mode !== b.dataset.mode) { G.mode = b.dataset.mode; G.co = []; } pick(); });
+  side.querySelectorAll('[data-co]').forEach(b => b.onclick = () => { const [i, id] = b.dataset.co.split(':'); G.co[+i] = id; pick(); });
   side.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { G.kit = b.dataset.k; renderAll(); });
   side.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { G.preset = b.dataset.p; renderAll(); });
   side.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { G.livery = +b.dataset.l; paintPlayer(); renderAll(); });
   $('cta').onclick = cta.go;
-  $('sqBase').onclick = () => { G.pickBase = !G.pickBase || !base; G.tab = 'logistics'; G.view = 'globe'; renderAll(); };
   if ($('bq')) bindPicker();
+  side.querySelectorAll('#tBoss, #tName').forEach(el => el.oninput = () => { // keep the focus: refresh only the button
+    save.boss = $('tBoss').value.trim(); save.team = $('tName').value.trim(); persist();
+    const c = ctaState(), b = $('cta'); b.disabled = !!c.dis; b.innerHTML = `${c.t}<small>${c.s}</small>`; b.onclick = c.go;
+  });
 }
 /* pick the base: any city in the world (Natural Earth), most populated first */
 const fold = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -419,7 +452,7 @@ let CITY_IDX = null;
 const REG = new Intl.DisplayNames(['en'], {type: 'region'});
 CITIES.c.forEach(c => { if (/^[A-Z]{2}$/.test(c[1])) try { c[1] = REG.of(c[1]); } catch (e) {} });
 function basePicker() {
-  return `<div class="grp">Pick your base city · any city in the world</div>
+  return `<div class="grp">Pick your base city · any city in the world, here or on the map</div>
     <input id="bq" class="bq" type="search" placeholder="Search city or country" autocomplete="off" aria-label="Search city" value="${esc(G.q || '')}"><div id="bres"></div>`;
 }
 function bindPicker() {
@@ -428,25 +461,30 @@ function bindPicker() {
     G.q = q.value; const f = fold(q.value.trim()), hits = [];
     CITY_IDX = CITY_IDX || CITIES.c.map(c => fold(c[0] + ' ' + c[1]));
     for (let i = 0; i < CITIES.c.length && hits.length < 30; i++) if (!f || CITY_IDX[i].includes(f)) hits.push(i);
-    res.innerHTML = hits.length ? hits.map(i => { const c = CITIES.c[i]; return rowHTML({tag: c[4] ? 't-green' : 't-blue', tg: c[4] ? 'ROAD' : 'AIR', t: esc(c[0]), em: esc(c[1]), s: c[4] ? `${km0(c[4])} by road to Sebring` : `flies out from ${c[5]} · ${km0(c[6])} by truck`, sel: save.base && save.base.n === c[0] && save.base.lat === c[2], data: `data-city="${i}"`}); }).join('') : '<div class="js">No city with that name</div>';
+    res.innerHTML = hits.length ? hits.map(i => { const c = CITIES.c[i]; return rowHTML({tag: 't-grey', tg: esc(c[5]), t: esc(c[0]), em: esc(c[1]), s: `nearest large airport ${esc(c[5])} · ${km0(c[6])} by truck`, sel: save.base && save.base.n === c[0] && save.base.lat === c[2], data: `data-city="${i}"`}); }).join('') : '<div class="js">No city with that name</div>';
     res.querySelectorAll('[data-city]').forEach(b => b.onclick = () => setBase(CITIES.c[+b.dataset.city]));
   };
   q.oninput = show; show();
 }
-function setBase(c) {
+function setBase(c, recenter = true) { // tapped on the map: the camera stays put
   save.base = {n: c[0], cc: c[1], lat: c[2], lon: c[3], road: c[4], ap: c[5], apKm: c[6], code: c[5]};
-  TRANS = transports(save.base); G.trans = null; G.pickBase = false; G.q = ''; persist(); buildRoute(); renderAll();
+  G.trans = null; G.mode = ''; G.co = []; G.q = ''; persist(); buildRoute(recenter); renderAll();
 }
 function ctaState() {
   if (G.phase === 'trip') return {t:'Skip trip', s:`arrive at Sebring now · ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))} left`, go:jumpTrip};
   if (G.phase === 'arrived') return {t:'Go on track', s:`${G.preset} · 12 h in real time`, go:startRace};
-  const err = lineupError(G.cls, G.picks.map(i => DRIVERS[i].r));
-  if (err) return {t:err, s:'Drivers tab', dis:true};
-  if (!save.base) return {t:'Pick your base', s:'Logistics tab', dis:true};
-  if (!G.trans) return {t:'Pick transport', s:'Logistics tab', dis:true};
-  const c = totalCost();
-  if (c > save.money) return {t:'Not enough money', s:fmt(c) + ' needed', dis:true};
-  return {t:'Enter and ship', s:`${fmt(c)} · ${hm(G.trans.h * 3600)} to Sebring`, go:sendCargo};
+  const i = STEPS.findIndex(x => x[0] === G.step), next = STEPS[i + 1], go = {t:'Continue', s:next ? `next: ${next[1]}` : '', go: () => { G.step = next[0]; renderAll(); }};
+  if (G.step === 'team') return !/\S+\s+\S/.test(save.boss) ? {t:'Name the team principal', s:'first name and surname', dis:true} : !save.team ? {t:'Name your team', s:'Team', dis:true} : go;
+  if (G.step === 'base') return save.base ? go : {t:'Pick your base', s:'search it or tap a city on the map', dis:true};
+  if (G.step === 'drivers') { const err = lineupError(G.cls, G.picks.map(i => DRIVERS[i].r)); if (err) return {t:err, s:'Drivers', dis:true}; }
+  if (G.step === 'entry' && !G.entered) return entryCost() > save.money ? {t:'Not enough money', s:fmt(entryCost()) + ' needed', dis:true} : {t:'Enter the race', s:`${fmt(entryCost())} · entry fee and drivers`, go:enterRace};
+  if (G.step === 'transport') {
+    if (!G.trans) return {t:G.mode ? 'Hire every leg' : 'Pick road or air', s:'Transport', dis:true};
+    return shipCost() > save.money ? {t:'Not enough money', s:fmt(shipCost()) + ' needed', dis:true} : {t:'Ship to Sebring', s:`${fmt(shipCost())} · kit and transport · ${hm(G.trans.h * 3600)}`, go:sendCargo};
+  }
+  return go;
+}
+function enterRace() { save.money -= entryCost(); G.entered = true; G.step = 'kit'; persist(); persistState(); renderAll();
 }
 function tripRows() {
   if (G.phase === 'arrived') return rowHTML({static:true, tag:'t-green', tg:'OK', t:'Gear at Sebring', s:`${hm(G.arrival * 3600)} trip${G.extra ? ' · detour ' + fmt(G.extra) : ''}`, ch:[['g', 'Scrutineering passed']]});
@@ -457,12 +495,11 @@ function tripRows() {
 function renderTL() {
   let h = '';
   if (G.phase === 'paddock') {
-    const err = lineupError(G.cls, G.picks.map(i => DRIVERS[i].r));
-    const [a, b] = err ? ['FIRST', 'Pick a class and three drivers'] : !save.base ? ['NEXT', 'Pick your base city in Logistics'] : !G.trans ? ['NEXT', 'Pick transport and spares in Logistics'] : ['READY', 'Press Enter and ship'];
-    h = `<div class="pn hint"><b>${a}</b>${b}<span>12 h in real time, paid when you cross the line</span></div>`;
+    const HINT = {team:'Name your team and its team principal', base:'Pick your base city: search it or tap it on the map', class:'Pick the class you will race in', drivers:'Hire three drivers', entry:'Enter the 12 Hours of Sebring', kit:'Choose what you take to the circuit', transport:'Hire the transport to Sebring'};
+    h = `<div class="pn hint"><b>STEP ${STEPS.findIndex(x => x[0] === G.step) + 1}/${STEPS.length}</b>${HINT[G.step]}<span>${raceOn() ? 'The car stays at your base until it reaches Sebring' : 'Then choose the race you will go to'}</span></div>`;
   } else if (G.phase === 'trip') {
     const t = G.trip;
-    h = `<div class="pn" id="race"><div class="rl"><b>${esc(save.base.code)} → SEB · ${esc(G.trans.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">Coche · equipo · ${esc(kitObj().n.toLowerCase())}</span><span class="mu">arrives ${sebClock(t.startMs + t.hours * 3600000 / MULT())}</span></div></div>`;
+    h = `<div class="pn" id="race"><div class="rl"><b>${esc(save.base.code)} → SEB · ${esc(G.trans.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">Car · gear · ${esc(kitObj().n.toLowerCase())}</span><span class="mu">arrives ${sebClock(t.startMs + t.hours * 3600000 / MULT())}</span></div></div>`;
   } else if (G.phase === 'arrived') {
     h = `<div class="pn hint"><b>READY</b>All the gear is at Sebring<span>Check the setup and press Go on track</span></div>`;
   }
@@ -513,9 +550,9 @@ function renderBoard() {
 
 /* ================= logistics ================= */
 function sendCargo() {
-  save.money -= totalCost(); G.extra = 0; persist();
+  save.money -= shipCost(); G.extra = 0; persist();
   const hours = G.trans.h + (Math.random() < G.trans.risk ? G.trans.delay : 0);
-  G.phase = 'trip'; G.tab = 'logistics'; G.view = 'globe';
+  G.phase = 'trip'; G.view = 'globe';
   G.trip = {p: 0, hours, startMs: Date.now(), event: Math.random() < .55, asked: false, road: G.trans.kind === 'road'};
   persistState(); renderAll();
 }
@@ -531,7 +568,7 @@ function tickTrip(dt) {
       ch => { if (ch === 'a') { if (Math.random() < .5) t.hours += 4; } else { save.money -= 8000; G.extra = 8000; persist(); } persistState(); if (!CATCHUP) renderAll(); });
     return;
   }
-  if (t.p >= 1 && !(t.event && !t.asked)) { G.arrival = t.hours; G.phase = 'arrived'; persistState(); G.tab = 'setup'; setTimeout(() => { if (G.phase === 'arrived') { G.view = 'track'; renderAll(); } }, 1200); renderAll(); }
+  if (t.p >= 1 && !(t.event && !t.asked)) { G.arrival = t.hours; G.phase = 'arrived'; persistState(); setTimeout(() => { if (G.phase === 'arrived') { G.view = 'track'; renderAll(); } }, 1200); renderAll(); }
 }
 
 /* ================= simulation ================= */
@@ -547,7 +584,7 @@ function makeCars() {
   const cars = []; let num = 1, team = 0, slot = 0;
   for (const [cls, c] of Object.entries(CLASSES)) for (let i = 0; i < c.cars; i++) {
     const me = cls === G.cls && i === 0;
-    cars.push({num: num++, cls, me, name: me ? 'Your team' : TEAMS[team++ % TEAMS.length] + ' Racing',
+    cars.push({num: num++, cls, me, name: me ? save.team || 'Your team' : TEAMS[team++ % TEAMS.length] + ' Racing',
       lineup: me ? G.picks.map(j => DRIVERS[j]) : aiLineup(cls).map(r => ({n: '', r})),
       preset: me ? G.preset : Object.keys(PRESETS)[Math.floor(Math.random() * 3)], q: me ? 0 : gauss() * .004,
       laps: 0, dist: -(slot++) * .0045 - .002, fuel: 0, tyre: 0, wets: false, holdWets: -1, damage: false, dnf: false,
@@ -684,7 +721,7 @@ function renderResults() {
     <div class="ft"><button class="cta" id="cta">Back to the paddock<small>money ${fmt(save.money)}</small></button></div>`;
   $('cta').onclick = toPaddock;
 }
-function toPaddock() { R = null; G.phase = 'paddock'; G.extra = 0; G.tab = 'classes'; G.trans = null; G.trip = null; G.view = 'track'; G.cam = 'chase'; G.showBoard = false; $('hud').hidden = true; buildCars(); persistState(); renderAll(); }
+function toPaddock() { R = null; G.phase = 'paddock'; G.extra = 0; G.entered = false; G.step = !save.team ? 'team' : save.base ? 'entry' : 'base'; G.trans = null; G.mode = ''; G.co = []; G.trip = null; G.view = 'globe'; G.cam = 'chase'; G.showBoard = false; $('hud').hidden = true; buildCars(); persistState(); renderAll(); }
 
 /* ================= alerts ================= */
 const queue = []; let pT0 = 0;
@@ -1117,7 +1154,7 @@ function roadGeom(b) { // real road route (OSRM, a single request per base; stor
 }
 function buildRoute(recenter = true) {
   if (routeLine) gGroup.remove(routeLine, routeDone);
-  const b = save.base || SEB, v1 = ll(b.lat, b.lon).normalize(), v2 = ll(SEB.lat, SEB.lon).normalize(), road = !!(save.base && G.trans && G.trans.kind === 'road');
+  const b = save.base || SEB, v1 = ll(b.lat, b.lon).normalize(), v2 = ll(SEB.lat, SEB.lon).normalize(), road = roadMode();
   routeKey = (road ? 'r' : 'a') + (road && b.geom ? 'g' : ''); routePts = [];
   if (road) roadGeom(b);
   if (road && b.geom) routePts = b.geom.concat([[SEB.lat, SEB.lon]]).map(([la, lo]) => P(la, lo, .0006)); // on the ground, along the road
@@ -1134,6 +1171,11 @@ function buildRoute(recenter = true) {
   if (MAP.view === 'globe') gGroup.quaternion.setFromUnitVectors(mid, new THREE.Vector3(0, .2, 1).normalize());
   else { mapView.panX = mlon * FS; mapView.panY = mlat * FS; }
 }
+const roadMode = () => !!(save.base && (G.trans ? G.trans.kind : G.mode) === 'road');
+const raceOn = () => G.phase !== 'paddock' || G.entered || G.step === 'entry'; // Sebring shows up once you choose the race
+const picking = () => G.phase === 'paddock' && (G.step === 'base' || G.step === 'team'); // picking the base: the map shows cities, no airports
+const legNow = () => { const T = G.trans; if (!T) return ''; let h = cargoP() * T.h; for (const l of T.legs) { if (h < l.h) return l.kind; h -= l.h; } return T.legs[T.legs.length - 1].kind; };
+let cityPos = null, cityView = '';
 const cargoP = () => G.phase === 'trip' && G.trip ? G.trip.p : G.phase === 'arrived' ? 1 : 0;
 function saveMap() { localStorage.setItem('pe-map', JSON.stringify(MAP)); }
 /* drag to rotate (globe) or pan (flat); wheel or pinch to zoom */
@@ -1152,6 +1194,7 @@ function orientGlobe(la, lo, b) { // la, lo at the centre of the screen, with he
 }
 function toWorld() { const [la, lo] = sceneLL(VC.ax, VC.az); orientGlobe(la, lo, Math.atan2(-Math.cos(VC.ayaw), Math.sin(VC.ayaw))); mapView.zoom = zMax(); G.view = 'globe'; renderAll(); }
 function toAerial() { // true if the globe centre falls on the Sebring ground
+  if (G.phase === 'paddock' || G.phase === 'trip') return false; // the circuit opens once the car is there
   const [la, lo] = centerLatLon(), [x, z] = llScene(la, lo); if (Math.max(Math.abs(x), Math.abs(z)) > TERRAIN.far * .7) return false;
   const Ns = northAt(ll(la, lo).normalize()).applyQuaternion(gGroup.quaternion), b = Math.atan2(-Ns.x, Ns.y);
   Object.assign(VC, {ax: x, az: z, ah: AMAX, ayaw: Math.atan2(Math.cos(b), -Math.sin(b)), snap: true}); G.view = 'track'; G.cam = 'aerial'; renderAll(); return true;
@@ -1186,7 +1229,7 @@ addEventListener('pointermove', e => {
   if (MAP.view === 'globe') { gGroup.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), dx * .006 * k); gGroup.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), dy * .006 * k); }
   else { const s = (gcam.position.z * 2 * Math.tan(gcam.fov * Math.PI / 360)) / innerHeight; mapView.panX -= dx * s; mapView.panY = Math.max(-90 * FS, Math.min(90 * FS, mapView.panY + dy * s)); }
 });
-$('gl').addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * .0015)); }, {passive: false});
+[$('gl'), $('tags')].forEach(el => el.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * .0015)); }, {passive: false})); // also over the city tags
 function centerLatLon() {
   if (MAP.view === 'flat') return [mapView.panY / FS, mapView.panX / FS];
   const v = new THREE.Vector3(0, 0, 1).applyQuaternion(gGroup.quaternion.clone().invert());
@@ -1219,7 +1262,18 @@ function globeTags() {
     return x < -20 || y < -20 || x > innerWidth + 20 || y > innerHeight + 20 ? null : [x, y];
   };
   const place = (v, cls, text) => { const s = screen(v); if (s) out.push(`<div class="gtag ${cls}" style="left:${s[0]}px;top:${s[1]}px">${text}</div>`); };
-  if (MAP.names && MAP.ap !== 'none') { // non-overlapping ICAO labels: large airports first
+  if (picking()) { // tap a city to make it your base: the biggest first, without overlapping
+    if (cityView !== MAP.view) { cityPos = CITIES.c.map(c => P(c[2], c[3])); cityView = MAP.view; } // on the ground: no drift when the camera tilts
+    const used = new Set(), lim = mapView.zoom < 2.2 ? 300 : mapView.zoom < 4 ? 2000 : CITIES.c.length, mine = b ? CITIES.c.findIndex(c => c[2] === b.lat && c[3] === b.lon) : -1; let n = 0;
+    for (let j = -1; j < lim && n < 120; j++) { // your base first, with room below it for your car
+      const i = j < 0 ? mine : j; if (i < 0 || (j >= 0 && i === mine)) continue;
+      const s = screen(cityPos[i]); if (!s) continue;
+      const k = Math.round(s[0] / 90) + ',' + Math.round(s[1] / 24); if (used.has(k)) continue; used.add(k); n++;
+      if (i === mine) for (let dx = -1; dx <= 1; dx++) used.add(Math.round(s[0] / 90) + dx + ',' + Math.round((s[1] + 24) / 24));
+      const c = CITIES.c[i];
+      out.push(`<button class="ctag${b && b.lat === c[2] && b.lon === c[3] ? ' on' : ''}" data-ci="${i}" style="left:${s[0]}px;top:${s[1]}px">${esc(c[0])}</button>`);
+    }
+  } else if (MAP.names && MAP.ap !== 'none') { // non-overlapping ICAO labels: large airports first
     const used = new Set(), cw = 52, ch = 18; let n = 0;
     for (let i = 0; i < APS.length && n < 180; i++) {
       const t = APS[i][3]; if (mapView.zoom < TIER_ZOOM[t] || (MAP.ap === 'big' && t)) continue;
@@ -1230,13 +1284,15 @@ function globeTags() {
       out.push(`<div class="alab${t ? ' s' : ''}" style="left:${s[0]}px;top:${s[1]}px">${APS[i][2]}</div>`);
     }
   }
-  if (b) place(P(b.lat, b.lon), 'w', 'BASE ' + esc(b.n.toUpperCase()));
-  place(P(SEB.lat, SEB.lon), '', 'SEBRING 12H');
-  const n = routePts.length - 1, i = Math.round(cargoP() * n), here = (G.phase !== 'paddock' || G.trans) && screen(routePts[i]);
+  if (b && !picking()) place(P(b.lat, b.lon), 'w', 'BASE ' + esc(b.n.toUpperCase()));
+  if (raceOn()) place(P(SEB.lat, SEB.lon), '', 'SEBRING 12H');
+  const n = routePts.length - 1, i = Math.round(cargoP() * n), here = G.phase === 'paddock' ? b && screen(P(b.lat, b.lon)) : screen(routePts[i]); // at the base: on the ground, like its city tag
   if (here) { // fixed-size flat marker: plane or truck pointing to the next point
     const ahead = screen(routePts[Math.min(n, i + Math.max(1, n >> 5))]) || screen(routePts[Math.max(0, i - 1)]), dir = i < n && ahead ? ahead : null;
     const ang = dir ? Math.atan2(dir[1] - here[1], dir[0] - here[0]) * 180 / Math.PI : 0;
-    out.push(`<div class="gmark" style="left:${here[0]}px;top:${here[1]}px"><svg viewBox="0 0 20 20" style="transform:${G.trans && G.trans.kind === 'air' ? `rotate(${ang}deg)">${ICON.plane}` : `rotate(${ang}deg)">${ICON.truck}`}</svg></div>`);
+    const y = here[1] + (G.phase === 'paddock' ? 24 : 0); // at the base: below the city name, not over it
+    out.push(`<div class="gmark" style="left:${here[0]}px;top:${y}px"><svg viewBox="0 0 20 20" style="transform:${legNow() === 'air' ? `rotate(${ang}deg)">${ICON.plane}` : legNow() ? `rotate(${ang}deg)">${ICON.truck}` : `none">${ICON.car}`}</svg></div>`);
+    if (G.phase === 'paddock') out.push(`<div class="alab gml" style="left:${here[0]}px;top:${y}px">YOUR CAR</div>`);
     if (G.phase === 'trip' && G.trip) out.push(`<div class="alab gml" style="left:${here[0]}px;top:${here[1]}px">CARGO ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))}</div>`);
   }
   if (G.phase !== 'trip' && G.trans && MAP.route) place(routePts[n >> 1], 'a', `${G.trans.tg} ${fmt(G.trans.cost)}`);
@@ -1255,11 +1311,11 @@ function frameGlobe(dt) {
   }
   if (flat) gcam.near = 1; gcam.updateProjectionMatrix(); viewOffset(gcam);
   if (!flat && !drag && G.phase !== 'trip' && mapView.zoom < 1.3) gGroup.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), dt * .03);
-  tierPts.forEach((p, t) => { p.visible = MAP.ap !== 'none' && mapView.zoom >= TIER_ZOOM[t] && !(MAP.ap === 'big' && t); });
-  borderMesh.visible = MAP.borders; routeLine.visible = MAP.route; if (flat) updateDetail();
+  tierPts.forEach((p, t) => { p.visible = !picking() && MAP.ap !== 'none' && mapView.zoom >= TIER_ZOOM[t] && !(MAP.ap === 'big' && t); });
+  borderMesh.visible = MAP.borders; routeLine.visible = MAP.route && raceOn(); if (flat) updateDetail();
   apDot.size = Math.min(5, 2.5 + mapView.zoom * .3);
-  if (routeKey !== (save.base && G.trans && G.trans.kind === 'road' ? 'r' + (save.base.geom ? 'g' : '') : 'a')) buildRoute(false);
-  routeDone.visible = MAP.route; routeLine.material.scale = Math.pow(mapView.zoom, 1.15); // dashes keep the same screen size at any zoom
+  if (routeKey !== (roadMode() ? 'r' + (save.base.geom ? 'g' : '') : 'a')) buildRoute(false);
+  routeDone.visible = MAP.route && raceOn(); routeLine.material.scale = Math.pow(mapView.zoom, 1.15); // dashes keep the same screen size at any zoom
   routeDone.geometry.setDrawRange(0, Math.round(cargoP() * (routePts.length - 1)) + 1);
   gGroup.updateMatrixWorld(); if (!flat) PLANET.update(gcam); renderer.setClearColor(0x03050a); $('rain').style.opacity = 0;
   renderer.render(globe, gcam); globeTags();
@@ -1298,7 +1354,7 @@ function frame(now) {
     $('tags').innerHTML = '';
     lighting(R ? raceMs(R.t) : Date.now(), R ? raining(R.t) : false);
     let me = null;
-    carObjs.forEach(({g, c}, i) => { const w = carWorld(c, i); g.position.set(w.x, 0, w.z); g.rotation.y = -w.h; if (c.me) me = w; });
+    carObjs.forEach(({g, c}, i) => { g.visible = !c.me || (G.phase !== 'paddock' && G.phase !== 'trip'); const w = carWorld(c, i); g.position.set(w.x, 0, w.z); g.rotation.y = -w.h; if (c.me) me = w; });
     const carS = G.cam === 'aerial' ? Math.max(CAR_S, VC.ah / 2500) : CAR_S; carObjs.forEach(({g}) => g.scale.setScalar(carS));
     if (G.cam === 'aerial' || !me) { // orbit around the circuit centre: left = rotate, right = pan, wheel = distance
       const a = VC.ayaw, tB = clampN((VC.ah - 1200) / (AMAX - 1200), 0, 1), p = VC.apitch + (1.5 - VC.apitch) * tB * tB * (3 - 2 * tB), d = VC.ah, want = tmpV.set(VC.ax + Math.cos(a) * Math.cos(p) * d, Math.sin(p) * d, VC.az + Math.sin(a) * Math.cos(p) * d);
@@ -1315,7 +1371,7 @@ function frame(now) {
     if (G.cam === 'map') { if (now - planT > 120) { planT = now; $('plan').innerHTML = miniSVG(R ? R.cars : preview, true); } }
     else { cam.fov = G.cam === 'tv' ? VC.fov : 55; viewOffset(cam); fitSun(); GROUND.update(cam.position); renderer.render(track, cam); }
   }
-  if (now - uiT > 300) { uiT = now; if (G.phase === 'race' && R && !R.done) { renderRaceUI(); } else if (G.phase === 'trip') { renderTL(); if (G.tab === 'logistics') renderSide(); } }
+  if (now - uiT > 300) { uiT = now; if (G.phase === 'race' && R && !R.done) { renderRaceUI(); } else if (G.phase === 'trip') { renderTL(); renderSide(); } }
   requestAnimationFrame(frame);
 }
 function renderVM() { // view menu at the bottom centre of the 3D area
@@ -1340,8 +1396,11 @@ function restore() {
   let st = null; try { st = JSON.parse(localStorage.getItem('pe-state') || 'null'); } catch (e) {}
   if (!st || !st.G) return;
   const g = st.G;
-  Object.assign(G, {dev: !!g.dev, cls: g.cls || 'GTD', picks: g.picks || [2, 4, 6], livery: g.livery || 0, kit: g.kit || 'M', preset: PRESETS[g.preset] ? g.preset : 'Balanced', arrival: g.arrival || 0, extra: g.extra || 0});
-  G.trans = g.trans ? TRANS.find(t => t.id === g.trans) || null : null;
+  Object.assign(G, {dev: !!g.dev, cls: g.cls || 'GTD', picks: g.picks || [2, 4, 6], livery: g.livery || 0, kit: g.kit || 'M', preset: PRESETS[g.preset] ? g.preset : 'Balanced', arrival: g.arrival || 0, extra: g.extra || 0,
+    step: STEPS.some(x => x[0] === g.step) ? g.step : !save.team ? 'team' : save.base ? 'class' : 'base', entered: !!g.entered, mode: g.mode || '', co: g.co || []});
+  const OLDT = {volvo: ['road', ['ridge']], actros: ['road', ['north']], a330f: ['air', ['ridge', 'skyvault', 'ridge']], a300f: ['air', ['ridge', 'meridian', 'ridge']]}; // saves from before the transport companies
+  if (g.trans && OLDT[g.trans]) [G.mode, G.co] = OLDT[g.trans];
+  G.trans = plan();
   const OLD = {Velocidad: 'Speed', Equilibrado: 'Balanced', Resistencia: 'Endurance'}; // presets of saves from before the English translation
   if (st.R) for (const c of st.R.cars) c.preset = PRESETS[c.preset] ? c.preset : OLD[c.preset] || 'Balanced';
   if (g.phase === 'race' && st.R) {
@@ -1350,14 +1409,15 @@ function restore() {
     if (R.done) { G.phase = 'results'; G.cam = 'aerial'; }
   } else if (g.phase === 'results' && st.R) { R = st.R; R.me = R.cars.find(c => c.me); G.phase = 'results'; G.cam = 'aerial'; }
   else if ((g.phase === 'trip' || g.phase === 'arrived') && g.trip && G.trans) {
-    G.trip = g.trip; G.phase = g.phase; G.tab = g.phase === 'trip' ? 'logistics' : 'setup'; G.view = g.phase === 'trip' ? 'globe' : 'track';
+    G.trip = g.trip; G.phase = g.phase; G.view = g.phase === 'trip' ? 'globe' : 'track';
     if (G.phase === 'trip') { CATCHUP = true; tickTrip(0); tickTrip(0); CATCHUP = false; }
   }
 }
+$('tags').addEventListener('pointerdown', e => { const t = e.target.closest('[data-ci]'); if (t) setBase(CITIES.c[+t.dataset.ci], false); });
 addEventListener('pagehide', persistState);
 document.addEventListener('visibilitychange', () => { if (document.hidden) persistState(); });
-resize(); buildMap(); restore(); if (!save.base) { G.tab = 'logistics'; G.view = 'globe'; } buildCars(); renderAll(); requestAnimationFrame(frame);
-window.PE = {G, VC, TVS, startRace, renderAll, get R() { return R; }}; // for tests (tests/smoke.py) and the console
+resize(); buildMap(); restore(); if (G.phase === 'paddock' || G.phase === 'trip') G.view = 'globe'; buildCars(); renderAll(); requestAnimationFrame(frame);
+window.PE = {G, VC, TVS, startRace, renderAll, setBase, get R() { return R; }}; // for tests (tests/smoke.py) and the console
 }
 </script>
 <script>
