@@ -70,3 +70,7 @@ Branches: `main` is always playable. Each change goes on its own branch (`feat/â
 ## Design document
 
 https://claude.ai/artifact/VQZybCuxfnF9W9MoDqqH94
+
+## License
+
+Code under the [MIT License](LICENSE). The world data keeps its own licences and attributions: see `docs/DATA_SOURCES.md`.
