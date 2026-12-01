@@ -2,6 +2,8 @@
 
 Arcade manager of an endurance racing team, in real time, in the style of Pocket Pilots. Prototype: the 12 Hours of Sebring with the four IMSA classes.
 
+**Play the alpha:** https://guillemgonzalo.github.io/pocket-endurance (published from each GitHub release by `.github/workflows/pages.yml`).
+
 ## Getting started
 
 You need [uv](https://docs.astral.sh/uv/) (`brew install uv`).
