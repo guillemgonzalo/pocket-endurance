@@ -1,5 +1,12 @@
 [
   {
+    "v": "2026-12-01.3",
+    "changes": [
+      "Cars wait in their garages in the pit lane before the race and go back there after the chequered flag. Retired cars are parked there too.",
+      "Race start like the real thing: 30 s on the grid, a formation lap behind the safety car in two rows, then a rolling start with the green flag."
+    ]
+  },
+  {
     "v": "2026-12-01.2",
     "changes": [
       "New menu: a centred panel with your status, shortcuts to Team, Classes, Drivers, Logistics, Setup, World, Options and Credits, and the build number.",
