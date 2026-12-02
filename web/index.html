@@ -18,7 +18,8 @@
 html,body{height:100%;margin:0}
 body{background:#05070b;color:var(--ink);font:14px/1.4 "JetBrains Mono",ui-monospace,Menlo,monospace;overflow:hidden}
 button{font:inherit;color:inherit}
-#gl{position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated;display:block}
+#gl,#route{position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated;display:block}
+#route{pointer-events:none}
 .pn{background:var(--panel);border:1px solid var(--line);border-radius:3px}
 #tl{position:fixed;top:10px;left:10px;display:grid;gap:8px;max-width:min(430px,calc(100% - 20px));z-index:3}
 .ibs{display:flex;gap:6px;flex-wrap:wrap}
@@ -174,6 +175,7 @@ button:focus-visible,.jr:focus-visible{outline:2px solid var(--amber);outline-of
 <aside id="side"></aside>
 <div class="pn" id="hud" hidden></div>
 <div class="pn" id="prompt" hidden role="dialog" aria-modal="false" aria-labelledby="pTitle"></div>
+<canvas id="route" aria-hidden="true"></canvas>
 <div id="tags"></div>
 <div id="mapui" hidden></div>
 <div id="plan" hidden></div>
@@ -1028,7 +1030,7 @@ const glowMat = new THREE.ShaderMaterial({side: THREE.BackSide, transparent: tru
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
   globe.add(new THREE.Points(sg, new THREE.PointsMaterial({color: 0xffffff, size: 2, sizeAttenuation: false}))); }
 const APS = AIRPORTS.ap, apDot = new THREE.PointsMaterial({color: 0xffffff, size: 3, sizeAttenuation: false});
-let apPos = [], tierPts = [], routeLine = null, routePts = [];
+let apPos = [], tierPts = [], routePts = [];
 function buildMap() { // (re)builds the content for the view: globe or flat
   gGroup.clear(); gGroup.quaternion.identity();
   const flat = MAP.view === 'flat', W = 360 * FS, H = 180 * FS;
@@ -1039,7 +1041,7 @@ function buildMap() { // (re)builds the content for the view: globe or flat
   tierPts = [0, 1, 2].map(t => { const g = new THREE.BufferGeometry().setFromPoints(apPos.filter((_, i) => APS[i][3] === t)); const p = new THREE.Points(g, apDot); gGroup.add(p); return p; });
   buildRoute();
 }
-let routeDone = null, routeKey = '', geomBusy = false;
+let routeKey = '', geomBusy = false;
 function roadGeom(b) { // real road route (OSRM, a single request per base; stored in the save)
   if (b.geom || geomBusy) return; geomBusy = true;
   fetch(`https://router.project-osrm.org/route/v1/driving/${b.lon},${b.lat};${SEB.lon},${SEB.lat}?overview=full&geometries=geojson`)
@@ -1047,19 +1049,14 @@ function roadGeom(b) { // real road route (OSRM, a single request per base; stor
     .catch(() => {}).finally(() => { geomBusy = false; routeKey = ''; });
 }
 function buildRoute(recenter = true) {
-  if (routeLine) gGroup.remove(routeLine, routeDone);
   const b = save.base || SEB, v1 = ll(b.lat, b.lon).normalize(), v2 = ll(SEB.lat, SEB.lon).normalize(), road = roadMode();
   routeKey = (road ? 'r' : 'a') + (road && b.geom ? 'g' : ''); routePts = [];
   if (road) roadGeom(b);
   if (road && b.geom) routePts = b.geom.concat([[SEB.lat, SEB.lon]]).map(([la, lo]) => P(la, lo, .0006)); // on the ground, along the road
   else for (let i = 0; i <= 64; i++) { // great-circle arc (plane, or road while the route arrives)
     const v = v1.clone().lerp(v2, i / 64).normalize(), lat = 90 - Math.acos(v.y) * 180 / Math.PI, lon = ((Math.atan2(v.z, -v.x) * 180 / Math.PI + 360) % 360) - 180;
-    routePts.push(P(lat, lon, (road ? 0 : .12 * Math.sin(Math.PI * i / 64) * Math.min(1, KM(b, SEB) / 7000)) + .0015));
+    routePts.push(P(lat, lon, .0015)); // flat on the ground, like the borders: no drift with the straight-down camera
   }
-  const g = new THREE.BufferGeometry().setFromPoints(routePts);
-  routeLine = new THREE.Line(g, new THREE.LineDashedMaterial({color: 0xf6b83c, dashSize: 1.2, gapSize: .8})); routeLine.computeLineDistances();
-  routeDone = new THREE.Line(g.clone(), new THREE.LineBasicMaterial({color: 0xffffff})); routeDone.renderOrder = 1; // part already travelled
-  gGroup.add(routeLine, routeDone);
   if (!recenter) return;
   const mid = v1.clone().add(v2).normalize(), mlat = 90 - Math.acos(mid.y) * 180 / Math.PI, mlon = ((Math.atan2(mid.z, -mid.x) * 180 / Math.PI + 360) % 360) - 180;
   if (MAP.view === 'globe') gGroup.quaternion.setFromUnitVectors(mid, new THREE.Vector3(0, .2, 1).normalize());
@@ -1185,13 +1182,25 @@ function frameGlobe(dt) {
   if (flat) gcam.near = 1; gcam.updateProjectionMatrix(); viewOffset(gcam);
   if (!flat && !drag && G.phase !== 'trip' && mapView.zoom < 1.3) gGroup.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), dt * .03);
   tierPts.forEach((p, t) => { p.visible = !picking() && MAP.ap !== 'none' && mapView.zoom >= TIER_ZOOM[t] && !(MAP.ap === 'big' && t); });
-  routeLine.visible = MAP.route && raceOn(); updateDetail();
+  updateDetail();
   apDot.size = Math.min(5, 2.5 + mapView.zoom * .3);
   if (routeKey !== (roadMode() ? 'r' + (save.base.geom ? 'g' : '') : 'a')) buildRoute(false);
-  routeDone.visible = MAP.route && raceOn(); routeLine.material.scale = Math.pow(mapView.zoom, 1.15); // dashes keep the same screen size at any zoom
-  routeDone.geometry.setDrawRange(0, Math.round(cargoP() * (routePts.length - 1)) + 1);
   gGroup.updateMatrixWorld(); renderer.setClearColor(0x03050a); $('rain').style.opacity = 0;
-  renderer.render(globe, gcam); globeTags();
+  renderer.render(globe, gcam); globeTags(); drawRoute();
+}
+function drawRoute() { // on the low-res overlay: fat pixels like the borders, dashes the same size at any zoom
+  const c = $('route'), x = c.getContext('2d'), w = renderer.domElement.width, h = renderer.domElement.height;
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } else x.clearRect(0, 0, w, h);
+  if (G.view !== 'globe' || !MAP.route || !raceOn()) return;
+  const v = new THREE.Vector3(), cp = gcam.position, flat = MAP.view === 'flat', k = Math.round(cargoP() * (routePts.length - 1));
+  const pts = routePts.map(p => { v.copy(p).applyMatrix4(gGroup.matrixWorld); if (!flat && v.dot(cp.clone().sub(v)) < 0) return null; v.project(gcam); return [(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]; }); // null: behind the globe
+  const run = (a, b, col, dash) => {
+    x.beginPath(); x.setLineDash(dash); x.strokeStyle = col;
+    for (let i = a; i <= b; i++) if (pts[i]) i > a && pts[i - 1] ? x.lineTo(...pts[i]) : x.moveTo(...pts[i]);
+    x.stroke();
+  };
+  x.lineWidth = 2; x.lineJoin = 'round';
+  run(k, pts.length - 1, '#f6b83c', [4, 3]); run(0, k, '#ffffff', []); // still to go: amber dashed; travelled: white
 }
 
 /* ================= loop ================= */
@@ -1224,7 +1233,7 @@ function frame(now) {
   if (G.view === 'globe') {
     frameGlobe(dt);
   } else {
-    $('tags').innerHTML = '';
+    $('tags').innerHTML = ''; drawRoute();
     lighting(R ? raceMs(R.t) : Date.now(), R ? raining(R.t) : false);
     let me = null;
     carObjs.forEach(({g, c}, i) => { g.visible = !c.me || (G.phase !== 'paddock' && G.phase !== 'trip'); const w = carWorld(c, i); g.position.set(w.x, 0, w.z); g.rotation.y = -w.h; if (c.me) me = w; });
