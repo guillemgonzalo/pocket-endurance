@@ -1059,7 +1059,7 @@ function buildRoute(recenter = true) {
   }
   if (!recenter) return;
   const mid = v1.clone().add(v2).normalize(), mlat = 90 - Math.acos(mid.y) * 180 / Math.PI, mlon = ((Math.atan2(mid.z, -mid.x) * 180 / Math.PI + 360) % 360) - 180;
-  if (MAP.view === 'globe') gGroup.quaternion.setFromUnitVectors(mid, new THREE.Vector3(0, .2, 1).normalize());
+  if (MAP.view === 'globe') faceGlobe(mlat - 11, mlon); // route a bit above the middle
   else { mapView.panX = mlon * FS; mapView.panY = mlat * FS; }
 }
 const roadMode = () => !!(save.base && (G.trans ? G.trans.kind : G.mode) === 'road');
@@ -1101,10 +1101,14 @@ addEventListener('pointermove', e => {
     else { VC.yaw -= dx * .008; VC.pitch = clampN(VC.pitch + dy * .006, .05, 1.45); }
     return;
   }
-  if (MAP.view === 'globe') { gGroup.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), dx * .006 * k); gGroup.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), dy * .006 * k); }
+  if (MAP.view === 'globe') { gGroup.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), dx * .006 * k); gGroup.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), dy * .006 * k); faceGlobe(...centerLatLon()); }
   else { const s = (gcam.position.z * 2 * Math.tan(gcam.fov * Math.PI / 360)) / innerHeight; mapView.panX -= dx * s; mapView.panY = Math.max(-90 * FS, Math.min(90 * FS, mapView.panY + dy * s)); }
 });
 [$('gl'), $('tags')].forEach(el => el.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * .0015)); }, {passive: false})); // also over the city tags
+function faceGlobe(lat, lon) { // (lat, lon) in the middle with north always up: dragging in circles never tilts the axis
+  const q = new THREE.Quaternion().setFromUnitVectors(ll(0, lon).normalize(), new THREE.Vector3(0, 0, 1));
+  gGroup.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), clampN(lat, -80, 80) * Math.PI / 180).multiply(q);
+}
 function centerLatLon() {
   if (MAP.view === 'flat') return [mapView.panY / FS, mapView.panX / FS];
   const v = new THREE.Vector3(0, 0, 1).applyQuaternion(gGroup.quaternion.clone().invert());
