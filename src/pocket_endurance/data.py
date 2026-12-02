@@ -3,7 +3,6 @@
     uv run pe-data fetch               elevation + OSM + OurAirports + Blue Marble (only what is missing) and builds web/
     uv run pe-data fetch --force       downloads everything again
     uv run pe-data terrain             rebuilds web/terrain.js from data/raw/
-    uv run pe-data fetch --landcover   also ESA WorldCover 2021 (big file)
     uv run pe-data airports            rebuilds web/airports.js from data/raw/airports.csv
 """
 import argparse
@@ -13,7 +12,6 @@ import json
 import math
 import re
 import shutil
-import sys
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -40,8 +38,6 @@ OSM_URLS = [  # Overpass is often overloaded: main server and mirror
     "https://overpass.kumi.systems/api/map?bbox={0},{1},{2},{3}",
 ]
 AIRPORTS_URL = "https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/airports.csv"
-WORLDCOVER_URL = ("https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/"
-                  "ESA_WorldCover_10m_2021_v200_N27W084_Map.tif")
 KEY_AIRPORTS = ("KMCO", "KSEF")  # air arrival (Orlando) and circuit
 CITIES_URL = ("https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/"
               "ne_10m_populated_places.geojson")  # city names
@@ -91,7 +87,7 @@ def _osm_ok(p):
         return b"</osm>" in f.read()
 
 
-def fetch(landcover=False, force=False):
+def fetch(force=False):
     ok = True
     print(f"Elevation: AWS Terrain Tiles ({len(TERRAIN_TILES)} tiles)")
     for z, x, y in TERRAIN_TILES:
@@ -100,9 +96,6 @@ def fetch(landcover=False, force=False):
     osm = download([u.format(*SEBRING_BBOX) for u in OSM_URLS], RAW / "osm" / "sebring.osm", force, _osm_ok)
     print("Airports: OurAirports")
     ok &= download(AIRPORTS_URL, RAW / "airports.csv", force) and osm
-    if landcover:
-        print("Land cover: ESA WorldCover 2021 (may take a while)")
-        ok &= download(WORLDCOVER_URL, RAW / "landcover" / WORLDCOVER_URL.rsplit("/", 1)[1], force)
     print("Earth imagery: NASA Blue Marble")
     ok &= download(EARTH_URLS, RAW / "earth" / "bluemarble.jpg", force)
     ok &= download([u.replace(_BM, _BM_HI) for u in EARTH_URLS], RAW / "earth" / "bluemarble_21600.jpg", force)
@@ -562,8 +555,6 @@ def build_terrain():
     for lv in range(LEVELS):
         n = 2 ** lv
         im = big if n * TILE == full else big.resize((n * TILE,) * 2, Image.Resampling.BOX)
-        if n * TILE == 2048:
-            im.save(WEB / "ground" / "top.jpg", quality=85)  # for the globe patch
         for i, j in itertools.product(range(n), range(n)):
             im.crop((i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)).save(WEB / "ground" / f"{lv}_{i}_{j}.jpg", quality=85, subsampling=0)
 
@@ -611,65 +602,21 @@ def build_terrain():
           f"{min(hs):+.1f}/{max(hs):+.1f} m -> {out} ({out.stat().st_size / 1024:.0f} KB)")
 
 
-def build_landcover(z0=10, z1=13):
-    """ESA WorldCover -> web/landcover/<z>/<x>/<y>.png: 256 px Web Mercator tiles with the CLASS as grey
-    (10 tree, 20 shrub, 30 grass, 40 crop, 50 built-up, 60 bare, 70 snow, 80 water, 90 wetland, 95 mangrove,
-    100 moss, 0 no data). The game colours them with its palette; outside them the Blue Marble remains."""
-    import numpy as np
-    import rasterio
-    from PIL import Image
-    from rasterio.enums import Resampling
-    from rasterio.windows import from_bounds
-    src_files = sorted((RAW / "landcover").glob("*_Map.tif"))
-    if not src_files:
-        sys.exit("Falta WorldCover: uv run pe-data fetch --landcover")
-    out = WEB / "landcover"
-    shutil.rmtree(out, ignore_errors=True)
-    lat_y = lambda y, z: math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / 2 ** z))))
-    n_files = size = 0
-    bounds = []
-    for f in src_files:
-        with rasterio.open(f) as ds:
-            w, s, e, n = ds.bounds
-            bounds.append([round(v, 4) for v in (w, s, e, n)])
-            for z in range(z0, z1 + 1):
-                (x0, y0), (x1, y1) = _tile(w, n, z), _tile(e - 1e-9, s + 1e-9, z)
-                for x, y in itertools.product(range(x0, x1 + 1), range(y0, y1 + 1)):
-                    lo0, lo1, la1, la0 = x / 2 ** z * 360 - 180, (x + 1) / 2 ** z * 360 - 180, lat_y(y, z), lat_y(y + 1, z)
-                    win = from_bounds(lo0, la0, lo1, la1, ds.transform)  # linear lat/lon; rows are converted to Mercator below
-                    a = ds.read(1, window=win, out_shape=(512, 256), boundless=True, fill_value=0, resampling=Resampling.mode)
-                    rows = [min(511, int((la1 - lat_y(y + (v + .5) / 256, z)) / (la1 - la0) * 512)) for v in range(256)]
-                    a = a[rows]
-                    if not a.any():
-                        continue
-                    p = out / str(z) / str(x) / f"{y}.png"
-                    p.parent.mkdir(parents=True, exist_ok=True)
-                    Image.fromarray(a.astype(np.uint8), "L").save(p, optimize=True)
-                    n_files += 1
-                    size += p.stat().st_size
-    (out / "index.json").write_text(json.dumps({"z": [z0, z1], "bounds": bounds}))
-    print(f"{n_files} land cover tiles z{z0}-{z1} -> {out} ({size / 2 ** 20:.1f} MB)")
-
-
 def main():
     ap = argparse.ArgumentParser(description="Real world data for Pocket Endurance")
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("fetch", help="downloads elevation, OpenStreetMap and airports")
-    f.add_argument("--landcover", action="store_true", help="includes ESA WorldCover (big)")
     f.add_argument("--force", action="store_true", help="also re-downloads what is already there")
     sub.add_parser("airports", help="rebuilds web/airports.js")
     sub.add_parser("terrain", help="builds web/terrain.js (elevation + OSM around the circuit)")
     sub.add_parser("cities", help="builds web/cities.js (cities + road routes with OSRM)")
-    sub.add_parser("landcover", help="builds web/landcover/ (ESA WorldCover classes as tiles)")
     a = ap.parse_args()
     if a.cmd == "fetch":
-        fetch(a.landcover, a.force)
+        fetch(a.force)
     elif a.cmd == "terrain":
         build_terrain()
     elif a.cmd == "cities":
         build_cities()
-    elif a.cmd == "landcover":
-        build_landcover()
     else:
         build_airports()
 

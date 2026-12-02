@@ -18,7 +18,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - run: uv sync --group dev --extra landcover
+      - run: uv sync --group dev
       - name: ruff
         run: uv run ruff check src tests
       - name: ty

@@ -24,8 +24,6 @@ The game (money, transport, race) is saved in that browser and keeps advancing w
 | `uv run pe-sim --runs 150` | Balance Monte Carlo: positions, podiums and money by preset |
 | `uv run pe-sim --options 150` | Effect of each risky decision on its own |
 | `uv run pe-data fetch` | Downloads elevation (AWS Terrain Tiles), OpenStreetMap and OurAirports |
-| `uv run pe-data fetch --landcover` | Also ESA WorldCover (needs `uv sync --extra landcover`) |
-| `uv run --extra landcover pe-data landcover` | Planet land cover tiles (`web/landcover/`) |
 | `uv run pe-data airports` | Rebuilds `web/airports.js` from the downloaded data |
 | `uv run pe-data cities` | Rebuilds `web/cities.js` (cities + road km via OSRM, resumable cache) |
 
@@ -48,7 +46,6 @@ docs/                     data sources and notes
 ## Dependencies
 
 - `pillow`: reads the elevation tiles (Terrarium PNG).
-- Extra `landcover`: `rasterio` for ESA WorldCover (GeoTIFF).
 - Group `dev`: `playwright` (in-browser game tests), `ruff` and `ty`.
 
 ## Development
