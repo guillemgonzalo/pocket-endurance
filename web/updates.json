@@ -4,7 +4,8 @@
     "Borders are drawn as map squares too; zooming out, squares group together so the map stays pixel art.",
     "Zoom stops once there is no more detail to see, and the camera always looks straight down.",
     "Circuits no longer appear on the globe.",
-    "The route to Sebring is drawn in thick map pixels and flights lie flat on the map."
+    "The route to Sebring is drawn in thick map pixels and flights lie flat on the map.",
+    "Spinning the globe keeps north up, however you drag it."
   ]},
   {"v": "2026-12-01.5", "changes": [
     "New career flow in seven steps: team, base, class, drivers, entry, kit and transport.",
