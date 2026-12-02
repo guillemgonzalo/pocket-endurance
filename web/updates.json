@@ -1,4 +1,10 @@
 [
+  {"v": "2026-12-01.6", "changes": [
+    "The globe is now pixel art: zooming in shows sharp map squares instead of a blurry photo.",
+    "Borders are drawn as map squares too; zooming out, squares group together so the map stays pixel art.",
+    "Zoom stops once there is no more detail to see, and the camera always looks straight down.",
+    "Circuits no longer appear on the globe."
+  ]},
   {"v": "2026-12-01.5", "changes": [
     "New career flow in seven steps: team, base, class, drivers, entry, kit and transport.",
     "A new game asks for your team name and your team principal.",

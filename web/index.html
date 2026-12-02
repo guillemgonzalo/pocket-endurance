@@ -321,7 +321,7 @@ function renderIcons() {
   });
   renderMenu();
 }
-const CREDITS = 'Earth imagery: NASA Earth Observatory, Blue Marble (public domain) · Countries and coastlines: Natural Earth (public domain), via world-atlas · Airports: OurAirports (public domain) · Cities: Natural Earth (public domain) · Road routes: OSRM on © OpenStreetMap contributors · Sebring layout: drawn from the circuit map · Elevation: 3DEP, GMTED2010 and SRTM, courtesy of the U.S. Geological Survey; Terrain Tiles accessed from registry.opendata.aws/terrain-tiles · Forest, dry grass and sand classified from USDA NAIP orthoimagery (USGS The National Map, public domain) · Track, pit lane, airport runways, roads, water and buildings: © OpenStreetMap contributors (ODbL) · Land cover: ESA WorldCover 2021 (CC BY 4.0) · Pending: weather (NOAA AWC)';
+const CREDITS = 'Earth imagery: NASA Earth Observatory, Blue Marble (public domain) · Countries and coastlines: Natural Earth (public domain), via world-atlas · Airports: OurAirports (public domain) · Cities: Natural Earth (public domain) · Road routes: OSRM on © OpenStreetMap contributors · Sebring layout: drawn from the circuit map · Elevation: 3DEP, GMTED2010 and SRTM, courtesy of the U.S. Geological Survey; Terrain Tiles accessed from registry.opendata.aws/terrain-tiles · Forest, dry grass and sand classified from USDA NAIP orthoimagery (USGS The National Map, public domain) · Track, pit lane, airport runways, roads, water and buildings: © OpenStreetMap contributors (ODbL) · Pending: weather (NOAA AWC)';
 function menuStatus() {
   if (G.phase === 'race' && R) return `Racing at Sebring · P${standings(R.me.cls).indexOf(R.me) + 1} in ${esc(R.me.cls)} · hour ${(Math.max(0, R.t) / 3600).toFixed(1)} of 12`;
   if (G.phase === 'trip' && G.trip) return `Car on its way to Sebring · ${Math.round(G.trip.p * 100)} % · ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))} left`;
@@ -957,36 +957,48 @@ function carWorld(c, i) {
 const GR = 100, FS = GR * Math.PI / 180, gGroup = new THREE.Group(); globe.add(gGroup); // FS: units per degree on the flat map
 const MAP = Object.assign({view: 'globe', ap: 'all', borders: true, names: true, route: true}, JSON.parse(localStorage.getItem('pe-map') || '{}'));
 const mapView = {zoom: 1, panX: -40 * FS, panY: 30 * FS, open: false};
-function patchTex(src, size, fade, draw) { // texture for a globe patch with a faded (transparent) edge so the square doesn't show
-  const c = document.createElement('canvas'), tex = new THREE.CanvasTexture(c), img = new Image(); c.width = c.height = size; tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
-  img.onload = () => {
-    const g = c.getContext('2d'), f = size * fade; g.drawImage(img, 0, 0, size, size); if (draw) draw(g);
-    g.globalCompositeOperation = 'destination-out';
-    for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, f, 0, 0, 0, f, size], [size, 0, size - f, 0, size - f, 0, f, size], [0, 0, 0, f, 0, 0, size, f], [0, size, 0, size - f, 0, size - f, size, f]]) {
-      const gr = g.createLinearGradient(x0, y0, x1, y1); gr.addColorStop(0, '#000'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(rx, ry, rw, rh);
-    }
-    tex.needsUpdate = true;
-  };
-  img.src = src; return tex;
-}
-const groundTopTex = patchTex('ground/top.jpg', 2048, .2, g => { // the whole ground seen from above, for the globe: track, buildings and trees from the 3D scene
-    const H = TERRAIN.far, k = 2048 / (2 * H), px = v => (v + H) * k;
-    const path = (a, close) => { g.beginPath(); for (let i = 0; i < a.length; i += 2) g.lineTo(px(a[i]), px(a[i + 1])); if (close) g.closePath(); };
-    g.lineJoin = 'round'; path(TERRAIN.loop, true); g.strokeStyle = '#f2f2f2'; g.lineWidth = 11 * k; g.stroke(); g.strokeStyle = '#3c3f45'; g.lineWidth = 9 * k; g.stroke();
-    for (const [, col, pts] of TERRAIN.buildings) { path(pts, true); g.fillStyle = col; g.fill(); }
-    g.fillStyle = '#' + TREE_C.getHexString(); for (let i = 0; i < TERRAIN.trees.length; i += 2) g.fillRect(px(TERRAIN.trees[i]) - 4 * k, px(TERRAIN.trees[i + 1]) - 4 * k, 8 * k, 8 * k);
-});
-const PATCH_R = GR * 1.00045, TIER_ZOOM = [1, 2.2, 4]; // zoom from which each airport tier shows
+const TIER_ZOOM = [1, 2.2, 4]; // zoom from which each airport tier shows
 const ll = (lat, lon, r = GR) => { const phi = (90 - lat) * Math.PI / 180, th = (lon + 180) * Math.PI / 180; return new THREE.Vector3(-r * Math.sin(phi) * Math.cos(th), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(th)); };
 const P = (lat, lon, alt = 0) => MAP.view === 'globe' ? ll(lat, lon, GR * (1 + alt)) : new THREE.Vector3(lon * FS, lat * FS, alt * GR);
-const earthTex = new THREE.TextureLoader().load('earth.jpg'); earthTex.magFilter = THREE.NearestFilter;
+/* pixel-art map: each Blue Marble cell is a sharp square. Zooming out, cells group 2×2 per level (own mipmap chain, nearest filtering);
+   borders are drawn one cell wide on every level, so they are as chunky as the map. MIP_BIAS: a cell is ≥ 2^MIP_BIAS render pixels */
+const MIP_BIAS = 1, BORDER = '#46f07a', imgLoader = new THREE.ImageLoader();
+function pixTex(img, lon0, lat1, degW, degH) { // img covers lon0 → lon0 + degW, lat1 → lat1 − degH
+  const tex = new THREE.Texture(), lines = MAP.borders ? WORLD.borders : [];
+  let src = img, w = img.width, h = img.height;
+  for (;;) {
+    const clean = document.createElement('canvas'), out = document.createElement('canvas'); clean.width = out.width = w; clean.height = out.height = h;
+    clean.getContext('2d').drawImage(src, 0, 0, w, h); src = clean; // each level from the one above, without borders (≈ 2×2 average)
+    const g = out.getContext('2d'), kx = w / degW, ky = h / degH; g.drawImage(clean, 0, 0); g.fillStyle = BORDER;
+    for (const line of lines) for (let i = 1; i < line.length; i++) {
+      const [ax, ay] = line[i - 1], [bx, by] = line[i]; if (Math.abs(ax - bx) > 180) continue;
+      const x0 = (ax - lon0) * kx, y0 = (lat1 - ay) * ky, x1 = (bx - lon0) * kx, y1 = (lat1 - by) * ky;
+      if (Math.max(x0, x1) < 0 || Math.min(x0, x1) >= w || Math.max(y0, y1) < 0 || Math.min(y0, y1) >= h) continue;
+      const n = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))) || 1; // one cell per step, no antialiasing
+      for (let j = 0; j <= n; j++) g.fillRect(Math.floor(x0 + (x1 - x0) * j / n), Math.floor(y0 + (y1 - y0) * j / n), 1, 1);
+    }
+    tex.mipmaps.push(out); if (w === 1 && h === 1) break; w = Math.max(1, w >> 1); h = Math.max(1, h >> 1);
+  }
+  tex.image = tex.mipmaps[0]; tex.generateMipmaps = false; tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestMipmapNearestFilter; tex.needsUpdate = true;
+  return tex;
+}
+function pixMat(tex) {
+  const m = new THREE.MeshBasicMaterial({map: tex});
+  m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace('texture2D( map, vUv )', `texture2D( map, vUv, ${MIP_BIAS.toFixed(1)} )`)); };
+  return m;
+}
+const earthMat = pixMat(null);
+function paintEarth() { // whole-planet texture (background) and detail tiles, again (borders on/off)
+  imgLoader.load('earth.jpg', img => { if (earthMat.map) earthMat.map.dispose(); earthMat.map = pixTex(img, -180, 90, 360, 180); earthMat.needsUpdate = true; });
+  [...detail.keys()].forEach(dropTile);
+}
 /* detail when zooming in: 22.5° tiles from the 21600 px Blue Marble (web/earth/<row>_<col>.jpg), only the visible ones */
-const DET = 22.5, detail = new Map(), detLoader = new THREE.TextureLoader();
+const DET = 22.5, detail = new Map();
 function tileMesh(r, c, tex) {
   const d = DET * Math.PI / 180;
   const g = MAP.view === 'flat' ? new THREE.PlaneGeometry(DET * FS, DET * FS).translate((-180 + (c + .5) * DET) * FS, (90 - (r + .5) * DET) * FS, .02)
     : new THREE.SphereGeometry(GR * 1.0004, 24, 24, c * d, d, r * d, d); // phi = lon + 180°, theta = 90° − lat, like ll()
-  return new THREE.Mesh(g, new THREE.MeshBasicMaterial({map: tex}));
+  return new THREE.Mesh(g, pixMat(tex));
 }
 function dropTile(k) { const m = detail.get(k); detail.delete(k); if (m) { gGroup.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); } }
 function updateDetail() {
@@ -1003,122 +1015,11 @@ function updateDetail() {
   for (const k of [...detail.keys()]) if (!keep.has(k)) dropTile(k);
   for (const k of keep) if (!detail.has(k)) {
     detail.set(k, null);
-    detLoader.load(`earth/${k}.jpg`, tex => {
-      if (!detail.has(k) || detail.get(k)) return tex.dispose(); // no longer needed
-      tex.anisotropy = 4; // smoothing: up close the Blue Marble pixels are ~2 km
-      const [r, c] = k.split('_').map(Number), m = tileMesh(r, c, tex); detail.set(k, m); gGroup.add(m);
+    imgLoader.load(`earth/${k}.jpg`, img => {
+      if (!detail.has(k) || detail.get(k)) return; // no longer needed
+      const [r, c] = k.split('_').map(Number), m = tileMesh(r, c, pixTex(img, -180 + c * DET, 90 - r * DET, DET, DET)); detail.set(k, m); gGroup.add(m);
     });
   }
-}
-/* tiled planet (Web Mercator z/x/y, like web maps): Blue Marble colour and AWS Terrain Tiles elevation (Terrarium).
-   Tile tree: each point is covered by a single tile; the parent hides only when its four children are ready (no overlaps or holes).
-   Each tile stores its vertices relative to its centre (float32 precision at any zoom) and has a skirt against cracks between levels. */
-const PLANET = (() => {
-  const grp = new THREE.Group(), tiles = new Map(), imgs = new Map(), S = 32, N = S + 3, MAXZ = 16, SPLIT = 2.2, ER = 6371000;
-  const DEM = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium/'; // AWS Terrain Tiles: public, with CORS
-  const latY = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 2 ** z))) * 180 / Math.PI, cl = v => Math.min(S, Math.max(0, v));
-  function img(src) { // cached images (the last 48)
-    let p = imgs.get(src);
-    if (!p) { p = new Promise((ok, ko) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = ko; i.src = src; }); imgs.set(src, p); if (imgs.size > 48) imgs.delete(imgs.keys().next().value); }
-    return p;
-  }
-  // ESA WorldCover (web/landcover/, made by `pe-data landcover`): classes 10 tree … 100 moss; grass and forest tinted like the Sebring ground
-  const avg = (TINT.r + TINT.g + TINT.b) / 3, LC_COL = [], LC = fetch('landcover/index.json').then(r => r.json()).catch(() => null);
-  for (const [c, rgb, tint] of [[10, [46, 92, 38], 1], [20, [96, 110, 60], 1], [30, [98, 150, 56], 1], [40, [150, 150, 80], 1], [50, [150, 146, 138], 0], [60, [196, 180, 128], 0],
-    [70, [240, 244, 248], 0], [80, [52, 98, 124], 0], [90, [70, 110, 80], 1], [95, [40, 80, 50], 1], [100, [140, 150, 110], 1]])
-    LC_COL[c] = tint ? [rgb[0] * TINT.r, rgb[1] * TINT.g, rgb[2] * TINT.b] : rgb.map(v => v * avg);
-  async function landcover(z, x, y) { // returns (u, v) -> class, or null if the tile has no data
-    const ix = await LC; if (!ix || z < ix.z[0]) return null;
-    const n = 2 ** z, lo0 = x / n * 360 - 180, lo1 = (x + 1) / n * 360 - 180, la1 = latY(y, z), la0 = latY(y + 1, z);
-    if (!ix.bounds.some(([w, s, e, nn]) => lo1 > w && lo0 < e && la1 > s && la0 < nn)) return null;
-    const zt = Math.min(z, ix.z[1]), d = 2 ** (z - zt), im = await img(`landcover/${zt}/${Math.floor(x / d)}/${Math.floor(y / d)}.png`).catch(() => null);
-    if (!im) return null;
-    const c = document.createElement('canvas'); c.width = c.height = 256; const cg = c.getContext('2d'); cg.drawImage(im, 0, 0);
-    const px = cg.getImageData(0, 0, 256, 256).data, ox = (x % d) / d * 256, oy = (y % d) / d * 256, sc = 256 / d;
-    return (u, v) => px[4 * (Math.min(255, oy + v * sc | 0) * 256 + Math.min(255, ox + u * sc | 0))];
-  }
-  async function build(t) {
-    const {z, x, y} = t, n = 2 ** z, lo0 = x / n * 360 - 180, lo1 = (x + 1) / n * 360 - 180, la1 = latY(y, z), la0 = latY(y + 1, z);
-    const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); // colour: lat/lon crop of the Blue Marble
-    if (z < 4) { const im = await img('earth.jpg'), k = im.width / 360; g.drawImage(im, (lo0 + 180) * k, (90 - la1) * k, (lo1 - lo0) * k, (la1 - la0) * k, 0, 0, 256, 256); }
-    else {
-      const col = Math.floor((lo0 + 180) / DET + 1e-9); // from z4 each tile falls in a single 22.5° column; it may touch two rows
-      for (let r = Math.floor((90 - la1) / DET); r * DET < 90 - la0; r++) {
-        const im = await img(`earth/${r}_${col}.jpg`), k = im.width / DET, a = Math.max(la0, 90 - (r + 1) * DET), b = Math.min(la1, 90 - r * DET);
-        g.drawImage(im, (lo0 + 180 - col * DET) * k, (90 - b - r * DET) * k, (lo1 - lo0) * k, (b - a) * k, 0, (la1 - b) / (la1 - la0) * 256, 256, (b - a) / (la1 - la0) * 256);
-      }
-    }
-    const lc = await landcover(z, x, y); // ESA WorldCover: per-pixel class painted with the game palette (where there is data)
-    if (lc) {
-      const d = g.getImageData(0, 0, 256, 256), q = d.data;
-      for (let v = 0; v < 256; v++) for (let u = 0; u < 256; u++) {
-        const k = LC_COL[lc(u / 256, v / 256)]; if (!k) continue;
-        const p = 4 * (v * 256 + u), r = Math.sin((x * 256 + u) * 12.9898 + (y * 256 + v) * 78.233) * 43758.5453, gr = .93 + .14 * (r - Math.floor(r)); // grain
-        q[p] = k[0] * gr; q[p + 1] = k[1] * gr; q[p + 2] = k[2] * gr;
-      }
-      g.putImageData(d, 0, 0);
-    }
-    let H = null; // elevation in metres (sea at 0)
-    if (z >= 5) {
-      const zt = Math.min(z, 15), d = 2 ** (z - zt), im = await img(`${DEM}${zt}/${Math.floor(x / d)}/${Math.floor(y / d)}.png`).catch(() => null);
-      if (im) {
-        const e = document.createElement('canvas'); e.width = e.height = 256; const eg = e.getContext('2d'); eg.drawImage(im, 0, 0);
-        const px = eg.getImageData(0, 0, 256, 256).data, ox = (x % d) / d * 256, oy = (y % d) / d * 256, sc = 256 / d;
-        H = (u, v) => { const p = 4 * (Math.min(255, oy + v * sc | 0) * 256 + Math.min(255, ox + u * sc | 0)); return Math.max(0, px[p] * 256 + px[p + 1] + px[p + 2] / 256 - 32768); };
-      }
-    }
-    const pos = [], uv = [], idx = [], skirt = t.sz * .05;
-    for (let jj = 0; jj < N; jj++) for (let ii = 0; ii < N; ii++) {
-      const a = cl(ii - 1) / S, b = cl(jj - 1) / S, lat = latY(y + b, z), rim = ii % (N - 1) === 0 || jj % (N - 1) === 0;
-      const p = ll(lat, lo0 + a * (lo1 - lo0), GR * (1 + (H ? H(a, b) : 0) / ER) - (rim ? skirt : 0)).sub(t.c);
-      pos.push(p.x, p.y, p.z); uv.push(a, (lat - la0) / (la1 - la0));
-      if (ii < N - 1 && jj < N - 1) { const q = jj * N + ii; idx.push(q, q + N, q + 1, q + 1, q + N, q + N + 1); }
-    }
-    let geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx);
-    if (H) { // slope shading with a fixed north-west light, on flat faces (low poly); flat land stays like the Blue Marble
-      geo = geo.toNonIndexed(); geo.computeVertexNormals();
-      const up = t.c.clone().normalize(), N = northAt(up), L = N.clone().sub(N.clone().cross(up)).normalize().multiplyScalar(.8).add(up).normalize(), l0 = up.dot(L), nr = geo.attributes.normal, col = [];
-      for (let i = 0; i < nr.count; i++) { const s = Math.min(1.2, Math.max(.6, 1 + .7 * (nr.getX(i) * L.x + nr.getY(i) * L.y + nr.getZ(i) * L.z - l0))); col.push(s, s, s); }
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    }
-    const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4;
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({map: tex, vertexColors: !!H})); m.position.copy(t.c); return m;
-  }
-  function tile(z, x, y) {
-    const k = z + '/' + x + '/' + y; let t = tiles.get(k);
-    if (!t) { const n = 2 ** z, la = latY(y + .5, z); t = {k, z, x, y, mesh: null, busy: false, used: 0, c: ll(la, (x + .5) / n * 360 - 180), sz: GR * 2 * Math.PI / n * Math.cos(la * Math.PI / 180)}; tiles.set(k, t); }
-    return t;
-  }
-  function want(t) {
-    if (t.mesh || t.busy) return; t.busy = true;
-    build(t).then(m => { if (!tiles.has(t.k)) return; t.mesh = m; m.visible = false; grp.add(m); }, () => {}); // if it fails the parent stays
-  }
-  let tick = 0; const camL = new THREE.Vector3(), inv = new THREE.Matrix4();
-  function sel(t) { // more detail if the camera is closer than SPLIT × the tile side
-    want(t); t.used = tick;
-    if (t.z < MAXZ && t.c.distanceTo(camL) < t.sz * SPLIT) {
-      const ch = [0, 1, 2, 3].map(q => tile(t.z + 1, 2 * t.x + (q & 1), 2 * t.y + (q >> 1)));
-      for (const c of ch) { want(c); c.used = tick; }
-      if (ch.every(c => c.mesh)) return ch.forEach(sel);
-    }
-    if (t.mesh) t.mesh.visible = true;
-  }
-  return {grp, update(cam) {
-    tick++; camL.copy(cam.position).applyMatrix4(inv.copy(gGroup.matrixWorld).invert());
-    for (const t of tiles.values()) if (t.mesh) t.mesh.visible = false;
-    sel(tile(0, 0, 0));
-    if (tick % 120 === 0) for (const t of [...tiles.values()]) if (t.z > 2 && tick - t.used > 300) { // frees the ones unused for ~5 s
-      tiles.delete(t.k); if (t.mesh) { grp.remove(t.mesh); t.mesh.geometry.dispose(); t.mesh.material.map.dispose(); t.mesh.material.dispose(); }
-    }
-  }};
-})();
-function borderLines() { // Natural Earth 1:50m coastlines and borders as lines: sharp at any zoom
-  const v = [];
-  for (const line of WORLD.borders) for (let i = 1; i < line.length; i++) {
-    const a = line[i - 1], b = line[i]; if (Math.abs(a[0] - b[0]) > 180) continue;
-    v.push(P(a[1], a[0], .0005), P(b[1], b[0], .0005));
-  }
-  return new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(v), new THREE.LineBasicMaterial({color: 0x46f07a}));
 }
 const glowMat = new THREE.ShaderMaterial({side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   vertexShader: 'varying vec3 vN; void main(){ vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -1127,22 +1028,15 @@ const glowMat = new THREE.ShaderMaterial({side: THREE.BackSide, transparent: tru
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
   globe.add(new THREE.Points(sg, new THREE.PointsMaterial({color: 0xffffff, size: 2, sizeAttenuation: false}))); }
 const APS = AIRPORTS.ap, apDot = new THREE.PointsMaterial({color: 0xffffff, size: 3, sizeAttenuation: false});
-let apPos = [], tierPts = [], borderMesh = null, routeLine = null, routePts = [];
+let apPos = [], tierPts = [], routeLine = null, routePts = [];
 function buildMap() { // (re)builds the content for the view: globe or flat
   gGroup.clear(); gGroup.quaternion.identity();
   const flat = MAP.view === 'flat', W = 360 * FS, H = 180 * FS;
-  gGroup.add(new THREE.Mesh(flat ? new THREE.PlaneGeometry(W, H) : new THREE.SphereGeometry(GR * .998, 96, 64), new THREE.MeshBasicMaterial({map: earthTex}))); // on the globe: background (poles and tiles not loaded yet)
-  if (!flat) gGroup.add(PLANET.grp);
+  gGroup.add(new THREE.Mesh(flat ? new THREE.PlaneGeometry(W, H) : new THREE.SphereGeometry(GR * .998, 96, 64), earthMat)); // on the globe: background (poles and tiles not loaded yet)
   [...detail.keys()].forEach(dropTile);
-  borderMesh = borderLines(); gGroup.add(borderMesh);
   if (!flat) gGroup.add(new THREE.Mesh(new THREE.SphereGeometry(GR * 1.2, 64, 48), glowMat));
   apPos = APS.map(([la, lo]) => P(la, lo, .0006));
   tierPts = [0, 1, 2].map(t => { const g = new THREE.BufferGeometry().setFromPoints(apPos.filter((_, i) => APS[i][3] === t)); const p = new THREE.Points(g, apDot); gGroup.add(p); return p; });
-  if (!flat) for (const [tex, h, r] of [[groundTopTex, TERRAIN.far, PATCH_R]]) {
-    const pos = [[-h, -h], [h, -h], [-h, h], [h, h]].flatMap(([x, z]) => ll(...sceneLL(x, z), r).toArray()), g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 0, 0, 1, 0], 2)); g.setIndex([0, 2, 1, 1, 2, 3]);
-    gGroup.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({map: tex, side: THREE.DoubleSide, transparent: true, depthWrite: false})));
-  }
   buildRoute();
 }
 let routeDone = null, routeKey = '', geomBusy = false;
@@ -1180,30 +1074,14 @@ const cargoP = () => G.phase === 'trip' && G.trip ? G.trip.p : G.phase === 'arri
 function saveMap() { localStorage.setItem('pe-map', JSON.stringify(MAP)); }
 /* drag to rotate (globe) or pan (flat); wheel or pinch to zoom */
 let drag = null; const touches = new Map();
+/* zoom stops when each Blue Marble cell (21600 px: 1/60°, ≈ 1.85 km) is TEXEL_PX on screen: past that there is no more detail */
+const TEXEL_PX = 64, AMAX = 2600, globeBase = () => 330 * Math.max(1, .95 / (innerWidth / innerHeight));
+const zMax = () => MAP.view === 'flat' ? 9 : Math.pow((globeBase() - GR) / (innerHeight * FS / 60 / (2 * TEXEL_PX * Math.tan(20 * Math.PI / 180))), 1 / 1.15);
 const setZoom = z => { mapView.zoom = Math.min(zMax(), Math.max(1, z)); };
-/* seamless AERIAL <-> globe: same height, centre and heading; the painted Sebring ground is stuck onto the globe */
-const AMAX = 2600, globeBase = () => 330 * Math.max(1, .95 / (innerWidth / innerHeight));
-const hAerial = () => AMAX * TERRAIN.scale * GR / 6371000 * Math.tan(27.5 * Math.PI / 180) / Math.tan(20 * Math.PI / 180); // same framing with fov 55 (scene) and 40 (globe)
-const zoomFor = h => Math.pow((globeBase() - GR) / (h + PATCH_R - GR), 1 / 1.15), zMax = () => MAP.view === 'flat' ? 9 : zoomFor(hAerial());
-const GEO = TERRAIN.geo, sceneLL = (x, z) => [GEO[0] + GEO[2] * x + GEO[4] * z, GEO[1] + GEO[3] * x + GEO[5] * z];
-function llScene(la, lo) { const a = GEO[2], b = GEO[4], c = GEO[3], d = GEO[5], u = la - GEO[0], v = lo - GEO[1], det = a * d - b * c; return [(d * u - b * v) / det, (a * v - c * u) / det]; }
-const northAt = n => new THREE.Vector3(0, 1, 0).addScaledVector(n, -n.y).normalize();
-function orientGlobe(la, lo, b) { // la, lo at the centre of the screen, with heading b (radians from north, clockwise) up
-  const n = ll(la, lo).normalize(), N = northAt(n), E = N.clone().cross(n), U = N.multiplyScalar(Math.cos(b)).addScaledVector(E, Math.sin(b)), X = U.clone().cross(n);
-  gGroup.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, U, n)).invert();
-}
-function toWorld() { const [la, lo] = sceneLL(VC.ax, VC.az); orientGlobe(la, lo, Math.atan2(-Math.cos(VC.ayaw), Math.sin(VC.ayaw))); mapView.zoom = zMax(); G.view = 'globe'; renderAll(); }
-function toAerial() { // true if the globe centre falls on the Sebring ground
-  if (G.phase === 'paddock' || G.phase === 'trip') return false; // the circuit opens once the car is there
-  const [la, lo] = centerLatLon(), [x, z] = llScene(la, lo); if (Math.max(Math.abs(x), Math.abs(z)) > TERRAIN.far * .7) return false;
-  const Ns = northAt(ll(la, lo).normalize()).applyQuaternion(gGroup.quaternion), b = Math.atan2(-Ns.x, Ns.y);
-  Object.assign(VC, {ax: x, az: z, ah: AMAX, ayaw: Math.atan2(Math.cos(b), -Math.sin(b)), snap: true}); G.view = 'track'; G.cam = 'aerial'; renderAll(); return true;
-}
 const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 function zoomBy(f) {
-  const seam = MAP.view === 'globe' && G.phase !== 'trip' && G.phase !== 'race'; // no crossing on the flat map, during the trip or in a race
-  if (G.view === 'globe') { if (seam && f > 1 && mapView.zoom >= zMax() * .999 && toAerial()) return; setZoom(mapView.zoom * f); }
-  else if (G.cam === 'aerial') { if (seam && f < 1 && VC.ah >= AMAX) return toWorld(); VC.ah = clampN(VC.ah / f, 60, AMAX); } else if (G.cam === 'tv') VC.fov = clampN(VC.fov / f, 8, 60); else VC.dist = clampN(VC.dist / f, 8, 400);
+  if (G.view === 'globe') setZoom(mapView.zoom * f);
+  else if (G.cam === 'aerial') { VC.ah = clampN(VC.ah / f, 60, AMAX); } else if (G.cam === 'tv') VC.fov = clampN(VC.fov / f, 8, 60); else VC.dist = clampN(VC.dist / f, 8, 400);
 }
 $('gl').addEventListener('pointerdown', e => { touches.set(e.pointerId, {x: e.clientX, y: e.clientY}); drag = {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey}; });
 $('gl').addEventListener('contextmenu', e => e.preventDefault()); // right button = pan, no browser menu
@@ -1248,7 +1126,7 @@ function renderMapUI() {
     </div>` : '') + `<div class="mbar"><button class="lb ${mapView.open ? 'on' : ''}" data-open aria-label="Map layers" aria-expanded="${mapView.open}">${ICON.layers}</button>
       <button class="zb" data-zoom="1.6" aria-label="Zoom in">+</button><button class="zb" data-zoom="0.625" aria-label="Zoom out">−</button><span class="coords" id="coords"></span></div>`;
   ui.querySelectorAll('[data-set]').forEach(b => b.onclick = () => { const k = b.dataset.set; if (MAP[k] === b.dataset.v) return; MAP[k] = b.dataset.v; saveMap(); if (k === 'view') buildMap(); renderMapUI(); });
-  ui.querySelectorAll('[data-tog]').forEach(b => b.onclick = () => { MAP[b.dataset.tog] = !MAP[b.dataset.tog]; saveMap(); renderMapUI(); });
+  ui.querySelectorAll('[data-tog]').forEach(b => b.onclick = () => { MAP[b.dataset.tog] = !MAP[b.dataset.tog]; saveMap(); if (b.dataset.tog === 'borders') paintEarth(); renderMapUI(); });
   ui.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => setZoom(mapView.zoom * +b.dataset.zoom));
   ui.querySelector('[data-open]').onclick = () => { mapView.open = !mapView.open; renderMapUI(); };
   const c = ui.querySelector('[data-close]'); if (c) c.onclick = () => { mapView.open = false; renderMapUI(); };
@@ -1303,21 +1181,16 @@ function globeTags() {
 function frameGlobe(dt) {
   const flat = MAP.view === 'flat', base = globeBase();
   if (flat) { gcam.position.set(mapView.panX, mapView.panY, 2.2 * base / mapView.zoom); gcam.lookAt(mapView.panX, mapView.panY, 0); }
-  else { // zooming in tilts the camera towards the horizon (up to ~50°) to show the relief; near Sebring it goes back overhead to switch to AERIAL seamlessly
-    const d = (base - GR) / Math.pow(mapView.zoom, 1.15), km = Math.acos(Math.min(1, new THREE.Vector3(0, 0, 1).applyQuaternion(gGroup.quaternion.clone().invert()).dot(ll(SEB.lat, SEB.lon).normalize()))) * 6371;
-    const t = .9 * clampN((mapView.zoom - 20) / 200, 0, 1) * clampN((km - 30) / 50, 0, 1);
-    gcam.position.set(0, -d * Math.sin(t), GR + d * Math.cos(t)); gcam.up.set(0, 1, 0); gcam.lookAt(0, 0, GR);
-    gcam.near = Math.max(Math.min(.5, Math.max(.005, (d - (PATCH_R - GR)) * .5)), d * Math.cos(t) - 5);
-  }
+  else { const d = (base - GR) / Math.pow(mapView.zoom, 1.15); gcam.position.set(0, 0, GR + d); gcam.up.set(0, 1, 0); gcam.lookAt(0, 0, GR); gcam.near = Math.min(.5, d * .5); } // always straight down
   if (flat) gcam.near = 1; gcam.updateProjectionMatrix(); viewOffset(gcam);
   if (!flat && !drag && G.phase !== 'trip' && mapView.zoom < 1.3) gGroup.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), dt * .03);
   tierPts.forEach((p, t) => { p.visible = !picking() && MAP.ap !== 'none' && mapView.zoom >= TIER_ZOOM[t] && !(MAP.ap === 'big' && t); });
-  borderMesh.visible = MAP.borders; routeLine.visible = MAP.route && raceOn(); if (flat) updateDetail();
+  routeLine.visible = MAP.route && raceOn(); updateDetail();
   apDot.size = Math.min(5, 2.5 + mapView.zoom * .3);
   if (routeKey !== (roadMode() ? 'r' + (save.base.geom ? 'g' : '') : 'a')) buildRoute(false);
   routeDone.visible = MAP.route && raceOn(); routeLine.material.scale = Math.pow(mapView.zoom, 1.15); // dashes keep the same screen size at any zoom
   routeDone.geometry.setDrawRange(0, Math.round(cargoP() * (routePts.length - 1)) + 1);
-  gGroup.updateMatrixWorld(); if (!flat) PLANET.update(gcam); renderer.setClearColor(0x03050a); $('rain').style.opacity = 0;
+  gGroup.updateMatrixWorld(); renderer.setClearColor(0x03050a); $('rain').style.opacity = 0;
   renderer.render(globe, gcam); globeTags();
 }
 
@@ -1416,7 +1289,7 @@ function restore() {
 $('tags').addEventListener('pointerdown', e => { const t = e.target.closest('[data-ci]'); if (t) setBase(CITIES.c[+t.dataset.ci], false); });
 addEventListener('pagehide', persistState);
 document.addEventListener('visibilitychange', () => { if (document.hidden) persistState(); });
-resize(); buildMap(); restore(); if (G.phase === 'paddock' || G.phase === 'trip') G.view = 'globe'; buildCars(); renderAll(); requestAnimationFrame(frame);
+resize(); paintEarth(); buildMap(); restore(); if (G.phase === 'paddock' || G.phase === 'trip') G.view = 'globe'; buildCars(); renderAll(); requestAnimationFrame(frame);
 window.PE = {G, VC, TVS, startRace, renderAll, setBase, get R() { return R; }}; // for tests (tests/smoke.py) and the console
 }
 </script>
