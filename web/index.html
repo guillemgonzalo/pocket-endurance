@@ -971,22 +971,35 @@ function pixTex(img, lon0, lat1, degW, degH) { // img covers lon0 → lon0 + deg
   for (;;) {
     const clean = document.createElement('canvas'), out = document.createElement('canvas'); clean.width = out.width = w; clean.height = out.height = h;
     clean.getContext('2d').drawImage(src, 0, 0, w, h); src = clean; // each level from the one above, without borders (≈ 2×2 average)
-    const g = out.getContext('2d'), kx = w / degW, ky = h / degH; g.drawImage(clean, 0, 0); g.fillStyle = BORDER;
+    const g = out.getContext('2d'), kx = w / degW, ky = h / degH, globe = MAP.view === 'globe', d = clean.getContext('2d').getImageData(0, 0, w, h), px = d.data;
+    const nw = Array.from({length: h}, (_, y) => globe ? Math.max(1, Math.round(w * Math.cos((lat1 - (y + .5) / ky) * Math.PI / 180))) : w); // cells per row: on the globe a cell is as wide as it is tall, also near the poles
+    for (let y = 0; y < h; y++) if (nw[y] < w) for (let b = 0; b < nw[y]; b++) { // merge each row into those cells (average colour)
+      const a = (y * w + Math.floor(b * w / nw[y])) * 4, z = (y * w + Math.floor((b + 1) * w / nw[y])) * 4, rgb = [0, 0, 0];
+      for (let i = a; i < z; i += 4) { rgb[0] += px[i]; rgb[1] += px[i + 1]; rgb[2] += px[i + 2]; }
+      for (let i = a, n = (z - a) / 4; i < z; i += 4) { px[i] = rgb[0] / n; px[i + 1] = rgb[1] / n; px[i + 2] = rgb[2] / n; }
+    }
+    g.putImageData(d, 0, 0); g.fillStyle = BORDER;
+    const cell = (x, y) => { if (y < 0 || y >= h) return; const n = nw[y], b = Math.floor(x * n / w), x0 = Math.floor(b * w / n); g.fillRect(x0, y, Math.floor((b + 1) * w / n) - x0, 1); };
     for (const line of lines) for (let i = 1; i < line.length; i++) {
       const [ax, ay] = line[i - 1], [bx, by] = line[i]; if (Math.abs(ax - bx) > 180) continue;
       const x0 = (ax - lon0) * kx, y0 = (lat1 - ay) * ky, x1 = (bx - lon0) * kx, y1 = (lat1 - by) * ky;
       if (Math.max(x0, x1) < 0 || Math.min(x0, x1) >= w || Math.max(y0, y1) < 0 || Math.min(y0, y1) >= h) continue;
       const n = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))) || 1; // one cell per step, no antialiasing
-      for (let j = 0; j <= n; j++) g.fillRect(Math.floor(x0 + (x1 - x0) * j / n), Math.floor(y0 + (y1 - y0) * j / n), 1, 1);
+      for (let j = 0; j <= n; j++) cell(Math.floor(x0 + (x1 - x0) * j / n), Math.floor(y0 + (y1 - y0) * j / n));
     }
     tex.mipmaps.push(out); if (w === 1 && h === 1) break; w = Math.max(1, w >> 1); h = Math.max(1, h >> 1);
   }
   tex.image = tex.mipmaps[0]; tex.generateMipmaps = false; tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestMipmapNearestFilter; tex.needsUpdate = true;
   return tex;
 }
-function pixMat(tex) {
+function pixMat(tex, lat0 = -90, degH = 180) { // lat0: latitude at the bottom of the texture
   const m = new THREE.MeshBasicMaterial({map: tex});
-  m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace('texture2D( map, vUv )', `texture2D( map, vUv, ${MIP_BIAS.toFixed(1)} )`)); };
+  m.onBeforeCompile = sh => { // detail level from the size of a cell (merged near the poles, see pixTex), not of a texel squeezed by the projection
+    Object.assign(sh.uniforms, {pLat: {value: new THREE.Vector2(lat0, degH)}, pCos: {value: MAP.view === 'globe' ? 1 : 0}});
+    sh.fragmentShader = 'uniform vec2 pLat;\nuniform float pCos;\n' + sh.fragmentShader.replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace('texture2D( map, vUv )',
+      `textureLod( map, vUv, log2( max( 1e-4, max( length( vec2( dFdx( vUv.x ), dFdy( vUv.x ) ) * float( textureSize( map, 0 ).x ) * mix( 1.0, cos( radians( pLat.x + vUv.y * pLat.y ) ), pCos ) ),
+        length( vec2( dFdx( vUv.y ), dFdy( vUv.y ) ) * float( textureSize( map, 0 ).y ) ) ) ) ) + ${MIP_BIAS.toFixed(1)} )`));
+  };
   return m;
 }
 const earthMat = pixMat(null);
@@ -1000,7 +1013,7 @@ function tileMesh(r, c, tex) {
   const d = DET * Math.PI / 180;
   const g = MAP.view === 'flat' ? new THREE.PlaneGeometry(DET * FS, DET * FS).translate((-180 + (c + .5) * DET) * FS, (90 - (r + .5) * DET) * FS, .02)
     : new THREE.SphereGeometry(GR * 1.0004, 24, 24, c * d, d, r * d, d); // phi = lon + 180°, theta = 90° − lat, like ll()
-  return new THREE.Mesh(g, pixMat(tex));
+  return new THREE.Mesh(g, pixMat(tex, 90 - (r + 1) * DET, DET));
 }
 function dropTile(k) { const m = detail.get(k); detail.delete(k); if (m) { gGroup.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); } }
 function updateDetail() {
@@ -1126,7 +1139,7 @@ function renderMapUI() {
       <div class="grp">SHOW</div><div class="lrow">${tog('borders')}${tog('names')}${tog('route')}</div>
     </div>` : '') + `<div class="mbar"><button class="lb ${mapView.open ? 'on' : ''}" data-open aria-label="Map layers" aria-expanded="${mapView.open}">${ICON.layers}</button>
       <button class="zb" data-zoom="1.6" aria-label="Zoom in">+</button><button class="zb" data-zoom="0.625" aria-label="Zoom out">−</button><span class="coords" id="coords"></span></div>`;
-  ui.querySelectorAll('[data-set]').forEach(b => b.onclick = () => { const k = b.dataset.set; if (MAP[k] === b.dataset.v) return; MAP[k] = b.dataset.v; saveMap(); if (k === 'view') buildMap(); renderMapUI(); });
+  ui.querySelectorAll('[data-set]').forEach(b => b.onclick = () => { const k = b.dataset.set; if (MAP[k] === b.dataset.v) return; MAP[k] = b.dataset.v; saveMap(); if (k === 'view') { paintEarth(); buildMap(); } renderMapUI(); });
   ui.querySelectorAll('[data-tog]').forEach(b => b.onclick = () => { MAP[b.dataset.tog] = !MAP[b.dataset.tog]; saveMap(); if (b.dataset.tog === 'borders') paintEarth(); renderMapUI(); });
   ui.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => setZoom(mapView.zoom * +b.dataset.zoom));
   ui.querySelector('[data-open]').onclick = () => { mapView.open = !mapView.open; renderMapUI(); };
