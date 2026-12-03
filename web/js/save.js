@@ -38,6 +38,7 @@ const G = {
   showBoard: false,
   showMini: innerWidth > 760
 };
+/** @type {any} */
 let R = null;
 const MULT = () => (G.dev ? 60 : 1);
 const TZ = new Intl.DateTimeFormat('en-US', {

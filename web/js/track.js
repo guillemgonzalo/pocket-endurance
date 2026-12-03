@@ -6,8 +6,8 @@ const N = 900,
   NOR = [];
 {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('width', 0);
-  svg.setAttribute('height', 0);
+  svg.setAttribute('width', '0');
+  svg.setAttribute('height', '0');
   svg.style.position = 'absolute';
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute('d', TRACK);
@@ -95,7 +95,8 @@ const sky = (() => {
 })();
 const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x3a5a2a, 0.65);
 track.add(hemi);
-track.fog = new THREE.Fog(0x8fc3e8, 350, 1500);
+const fog = new THREE.Fog(0x8fc3e8, 350, 1500);
+track.fog = fog;
 function canvasTex(w, h, draw, rep) {
   const cv = document.createElement('canvas');
   cv.width = w;
@@ -451,7 +452,7 @@ const TVS = (() => {
   for (let k = 0; k < n; k++) {
     const x = T[2 * k] + (rnd() - 0.5) * 5,
       z = T[2 * k + 1] + (rnd() - 0.5) * 5,
-      s = (0.8 + rnd() * 0.9) * !TVS.some(c => segD(x, z, c) < 9),
+      s = (0.8 + rnd() * 0.9) * +!TVS.some(c => segD(x, z, c) < 9),
       y = Math.max(Math.abs(x), Math.abs(z)) > TER.half ? -1 : groundY(x, z); // outside the elevation, the far ground is at −1
     q.setFromEuler(e.set(0, rnd() * 6.3, 0));
     m4.compose(tmpV0.set(x, y + 4 * s + 2.6 * s, z), q, tmpS.set(s * 1.1, s * 0.95, s * 1.1));

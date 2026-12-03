@@ -35,10 +35,12 @@ src/pocket_endurance/     Python package
   serve.py                local game server
   sim.py                  balance simulator
   data.py                 real data download and preparation
-web/                      the game (index.html + three.js + world data)
+web/                      the game: index.html (markup), style.css, js/ (one classic script per topic,
+                          loaded in order, no build step), three.js and world data
+package.json              game code tools: Prettier and type checks (tsc over JSDoc, globals.d.ts)
 tests/smoke.py            game smoke test in Chromium
-.github/workflows/ci.yml  CI: ruff, ty, simulator and smoke test
-.githooks/                pre-commit (ruff + ty) and pre-push (simulator + smoke test)
+.github/workflows/ci.yml  CI: ruff, ty, simulator, Prettier, tsc and smoke test
+.githooks/                pre-commit (ruff + ty, Prettier + tsc) and pre-push (simulator + smoke test)
 data/raw/                 downloaded data (not committed)
 docs/                     data sources and notes
 ```
@@ -47,12 +49,14 @@ docs/                     data sources and notes
 
 - `pillow`: reads the elevation tiles (Terrarium PNG).
 - Group `dev`: `playwright` (in-browser game tests), `ruff` and `ty`.
+- npm (dev only, the game itself needs none): `prettier`, `typescript` and `@types/three` 0.128.
 
 ## Development
 
 ```bash
 uv sync --group dev
 uv run playwright install chromium
+npm ci                                # game code tools
 git config core.hooksPath .githooks   # once: checks before every commit and push
 ```
 
@@ -60,6 +64,8 @@ git config core.hooksPath .githooks   # once: checks before every commit and pus
 | --- | --- |
 | `uv run ruff check src tests` | Python lint |
 | `uv run ty check src tests` | Python types |
+| `npm run format:check` | Game code format (Prettier; `npm run format` fixes it) |
+| `npm run check` | Game code types (tsc over the JSDoc in `web/js/`) |
 | `uv run python tests/smoke.py` | The game loads and goes through globe, race and every camera without JS errors or missing files; screenshots in `test-results/`. On Mac it uses the GPU (≈ 20 s); without a GPU, the CPU (≈ 2 min) |
 
 Branches: `main` is always playable. Each change goes on its own branch (`feat/…`, `fix/…`) and lands through a pull request (rebase only) once CI passes. Every change the player notices goes at the top of `web/updates.json` (the smoke test checks the format).

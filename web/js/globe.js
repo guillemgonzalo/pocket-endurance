@@ -151,7 +151,7 @@ function paintEarth() {
 }
 /* detail when zooming in: 22.5° tiles from the 21600 px Blue Marble (web/earth/<row>_<col>.jpg), only the visible ones */
 const DET = 22.5,
-  detail = new Map();
+  detail = /** @type {Map<string, any>} */ (new Map());
 function tileMesh(r, c, tex) {
   const d = (DET * Math.PI) / 180;
   const g =
@@ -175,6 +175,7 @@ function dropTile(k) {
   }
 }
 function updateDetail() {
+  /** @type {[number, string][]} */
   const want = [];
   if (mapView.zoom >= 1.8) {
     const [la, lo] = centerLatLon(),

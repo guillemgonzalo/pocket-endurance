@@ -43,11 +43,11 @@ function lighting(ms, rain) {
   tmpC.copy(skyDay).lerp(skyDusk, dusk).lerp(skyNight, night);
   if (rain) tmpC.lerp(skyRain, 0.55 * (1 - night));
   renderer.setClearColor(tmpC);
-  track.fog.color.copy(tmpC);
+  fog.color.copy(tmpC);
   sky.material.color.copy(tmpC).multiply(skyK);
   const fk = G.cam === 'aerial' ? Math.max(1, VC.ah / 350) : 1;
-  track.fog.near = (rain ? 120 : 350) * fk;
-  track.fog.far = (rain ? 700 : 1500 - night * 500) * fk;
+  fog.near = (rain ? 120 : 350) * fk;
+  fog.far = (rain ? 700 : 1500 - night * 500) * fk;
   sun.intensity = 1 - night * 0.85 - (rain ? 0.4 : 0);
   hemi.intensity = 0.65 - night * 0.3;
   sun.color.set(dusk > 0.2 && night < 0.8 ? 0xffc08a : 0xffffff);
@@ -101,6 +101,7 @@ function frame(now) {
     $('tags').innerHTML = '';
     drawRoute();
     lighting(R ? raceMs(R.t) : Date.now(), R ? raining(R.t) : false);
+    /** @type {any} */
     let me = null;
     carObjs.forEach(({g, c}, i) => {
       g.visible = !c.me || (G.phase !== 'paddock' && G.phase !== 'trip');
@@ -293,7 +294,7 @@ function restore() {
   }
 }
 $('tags').addEventListener('pointerdown', e => {
-  const t = e.target.closest('[data-ci]');
+  const t = /** @type {Element} */ (e.target).closest('[data-ci]');
   if (t) setBase(CITIES.c[+t.dataset.ci], false);
 });
 addEventListener('pagehide', persistState);
