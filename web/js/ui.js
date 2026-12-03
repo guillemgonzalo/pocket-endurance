@@ -1,0 +1,239 @@
+/* ================= interface: top-left buttons ================= */
+function renderIcons() {
+  const btn = (id, ic, label, on) => `<button class="ib ${on ? 'on' : ''}" data-ib="${id}" aria-label="${label}">${ICON[ic]}<span>${label}</span></button>`;
+  $('ibs').innerHTML = btn('menu', 'menu', 'MENU', G.menu === 'menu') + btn('team', 'team', 'TEAM', G.menu === 'team') + (G.phase === 'arrived' || G.phase === 'results' ? btn('world', 'world', 'WORLD', G.view === 'globe') : ''); // the circuit only once the car is there; no world during a race
+  document.querySelectorAll('[data-ib]').forEach(b => b.onclick = () => {
+    const k = b.dataset.ib;
+    if (k === 'menu' || k === 'team') G.menu = G.menu === k ? '' : k;
+    if (k === 'world') G.view = G.view === 'globe' ? 'track' : 'globe';
+    renderAll();
+  });
+  renderMenu();
+}
+const CREDITS = 'Earth imagery: NASA Earth Observatory, Blue Marble (public domain) · Countries and coastlines: Natural Earth (public domain), via world-atlas · Airports: OurAirports (public domain) · Cities: Natural Earth (public domain) · Road routes: OSRM on © OpenStreetMap contributors · Sebring layout: drawn from the circuit map · Elevation: 3DEP, GMTED2010 and SRTM, courtesy of the U.S. Geological Survey; Terrain Tiles accessed from registry.opendata.aws/terrain-tiles · Forest, dry grass and sand classified from USDA NAIP orthoimagery (USGS The National Map, public domain) · Track, pit lane, airport runways, roads, water and buildings: © OpenStreetMap contributors (ODbL) · Pending: weather (NOAA AWC)';
+function menuStatus() {
+  if (G.phase === 'race' && R) return `Racing at Sebring · P${standings(R.me.cls).indexOf(R.me) + 1} in ${esc(R.me.cls)} · hour ${(Math.max(0, R.t) / 3600).toFixed(1)} of 12`;
+  if (G.phase === 'trip' && G.trip) return `Car on its way to Sebring · ${Math.round(G.trip.p * 100)} % · ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))} left`;
+  if (G.phase === 'arrived') return 'Car at Sebring · ready to race';
+  if (G.phase === 'results') return 'Race finished · results in the side panel';
+  return save.base ? `At your base in ${esc(save.base.n)} · step ${STEPS.findIndex(x => x[0] === G.step) + 1} of ${STEPS.length}: ${STEPS.find(x => x[0] === G.step)[1]}` : save.team ? 'New team · pick your base on the map' : 'New game · found your team';
+}
+function renderMenu() { // centred modal in the Pocket Pilots style: status, 4×2 grid, restart (tap twice), build
+  const m = $('menu');
+  m.hidden = !G.menu;
+  if (!G.menu) return;
+  const top = (t, back) => `<div class="top">${back ? `<button class="x" data-m="menu" aria-label="Back">${ICON.back}</button>` : ''}<b id="mT">${t}</b><button class="x" data-m="" aria-label="Close">${ICON.close}</button></div>`;
+  let h;
+  if (G.menu === 'team') {
+    const lv = licLevel(), next = LIC[lv + 1];
+    h = top('Team', true) + `<div class="hd"><span class="code">${save.base ? esc(save.base.code) : '—'}</span><span class="nm">${esc(save.team || 'Your team')}</span><span class="money">${fmt(save.money)}</span></div>
+      ${save.boss ? `<div class="rl"><span>Team principal</span><b>${esc(save.boss)}</b></div>` : ''}<div class="rl"><span>Licence</span><b>${LIC[lv].name}</b></div><div class="rl"><span>Points</span><b>${save.points}</b></div>
+      ${next ? `<div class="prog"><i style="width:${Math.min(100, save.points / next.pts * 100)}%"></i></div><div class="js">${next.pts - save.points} points to the ${next.name} licence</div>` : '<div class="js">Top licence: you can race in GTP.</div>'}`;
+  } else if (G.menu === 'options') {
+    h = top('Options', true) + `<button class="mb" id="mUnlock">${G.unlock ? '☑' : '☐'} Unlock all classes <span class="js">(test mode)</span></button>
+      <button class="mb" id="mDev">${G.dev ? '☑' : '☐'} Time ×60 <span class="js">(testing only; the game runs in real time)</span></button>`;
+  } else if (G.menu === 'credits') {
+    h = top('Credits', true) + `<p class="js" style="margin:0">Prototype. Teams, drivers and brands are fictional. Everything runs in real time and keeps going with the page closed.</p>
+      <div class="grp" style="color:var(--amber)">WHERE THE WORLD COMES FROM</div><p class="js" style="margin:0">${CREDITS}</p>`;
+  } else {
+    const pad = G.phase !== 'paddock', trip = G.phase === 'trip' && G.trip ? Math.round(G.trip.p * 100) + '%' : '';
+    const tile = (k, ic, n, dis, badge) => `<button class="mt" data-mt="${k}" ${dis ? 'disabled' : ''}>${badge ? `<i>${badge}</i>` : ''}${ICON[ic]}<span>${n}</span></button>`;
+    h = top('Menu') + `<div class="mst">${menuStatus()}</div><div class="mg">` +
+      tile('team', 'team', 'TEAM') + tile('classes', 'flag', 'CLASSES', pad || !canStep('class')) + tile('drivers', 'wheel', 'DRIVERS', pad || !canStep('drivers')) + tile('logistics', 'box', 'LOGISTICS', pad, save.base ? '' : '!') +
+      tile('setup', 'wrench', 'SETUP', G.phase !== 'arrived') + tile('world', 'world', 'WORLD', G.phase === 'race', trip) + tile('options', 'gear', 'OPTIONS') + tile('credits', 'info', 'CREDITS') +
+      `</div><button class="cta" data-m="" style="min-height:48px">BACK TO THE GAME</button>
+      <button class="mdanger" id="mReset">${G.armReset ? 'Tap again to restart · 150,000 cr, no points' : 'Restart game… tap twice'}</button>
+      <div class="mfoot"><span>Build ${esc(window.BUILD || '—')}</span><button data-m="">Close menu</button></div>`;
+  }
+  m.innerHTML = `<div class="pn mm" role="dialog" aria-modal="true" aria-labelledby="mT">${h}</div>`;
+  m.onclick = e => { if (e.target === m) { G.menu = ''; G.armReset = 0; renderAll(); } };
+  m.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { G.menu = b.dataset.m; G.armReset = 0; renderAll(); });
+  m.querySelectorAll('[data-mt]').forEach(b => b.onclick = () => {
+    const k = b.dataset.mt;
+    if (k === 'team' || k === 'options' || k === 'credits') G.menu = k;
+    else if (k === 'world') { G.menu = ''; G.view = 'globe'; }
+    else { G.menu = ''; if (k !== 'setup') G.step = k === 'classes' ? 'class' : k === 'drivers' ? 'drivers' : G.entered ? 'transport' : 'base'; }
+    renderAll();
+  });
+  if ($('mUnlock')) $('mUnlock').onclick = () => { G.unlock = !G.unlock; if (!G.unlock && CLASSES[G.cls].lic > licLevel()) G.cls = 'GTD'; renderAll(); };
+  if ($('mDev')) $('mDev').onclick = () => { const was = MULT(); G.dev = !G.dev; if (R && !R.done) R.startMs = Date.now() - R.t * 1000 / MULT(); if (G.trip) { const el = (Date.now() - G.trip.startMs) * was; G.trip.startMs = Date.now() - el / MULT(); } persistState(); renderAll(); };
+  if ($('mReset')) $('mReset').onclick = () => {
+    if (!G.armReset) { G.armReset = Date.now(); setTimeout(() => { if (G.armReset && Date.now() - G.armReset >= 3000) { G.armReset = 0; renderMenu(); } }, 3000); return renderMenu(); }
+    G.armReset = 0; save = {money:150000, points:0, base:null, team:'', boss:''}; persist(); buildRoute(); G.menu = ''; queue.length = 0; $('prompt').hidden = true; toPaddock();
+  };
+}
+
+/* ================= interface: side panel ================= */
+function header(code, name, money, sub) {
+  return `<div class="hd"><span class="code">${code}</span><span class="nm">${name}</span><span class="money">${money}</span></div><div class="sub">${sub}</div>`;
+}
+function rowHTML(o) {
+  return `<button class="jr ${o.sel ? 'sel' : ''} ${o.static ? 'static' : ''}" ${o.data || ''} ${o.dis ? 'disabled' : ''}>
+    <span class="tg ${o.tag}">${o.tg}</span>
+    <span><span class="jt">${o.t}${o.em ? `<em>${o.em}</em>` : ''}</span><br><span class="js">${o.s || ''}</span></span>
+    <span class="jp">${o.p || ''}${o.ps ? `<small>${o.ps}</small>` : ''}</span>
+    ${o.ch && o.ch.length ? `<span class="chips">${o.ch.map(([k, x]) => `<span class="ch ${k}">${x}</span>`).join('')}</span>` : ''}</button>`;
+}
+function renderSide() {
+  const side = $('side');
+  if (G.phase === 'race') { side.hidden = !G.showBoard; if (G.showBoard) renderBoard(); return; }
+  side.hidden = false;
+  if (G.phase === 'results') return renderResults();
+  const lv = G.unlock ? 2 : licLevel(), base = save.base;
+  let list = '', tabs = '';
+  if (G.phase === 'paddock') {
+    tabs = `<div class="tabs steps">${STEPS.map(([k, n], i) => `<button data-step="${k}" class="${G.step === k ? 'on' : ''}" ${canStep(k) ? '' : 'disabled'}>${i + 1} ${n}</button>`).join('')}</div>`;
+    if (G.step === 'team') list = `<div class="grp">Team principal · first name and surname</div><input id="tBoss" class="bq" maxlength="40" autocomplete="off" placeholder="e.g. Alex Morgan" value="${esc(save.boss)}">
+      <div class="grp">Team name</div><input id="tName" class="bq" maxlength="30" autocomplete="off" placeholder="e.g. Morgan Motorsport" value="${esc(save.team)}">`;
+    else if (G.step === 'base') list = basePicker();
+    else if (G.step === 'class') {
+      list = Object.entries(CLASSES).map(([k, c]) => rowHTML({tag:c.tag, tg:c.short, t:k, em:c.lic ? 'LIC. ' + LIC[c.lic].name.toUpperCase() : '', s:c.desc, p:fmt(c.fee), ps:'prizes ×' + c.mult, sel:G.cls === k, dis:c.lic > lv, data:`data-c="${k}"`, ch:[[c.lic > lv ? 'r' : 'g', c.lic > lv ? 'Requires ' + LIC[c.lic].name + ' licence' : RULES[k]]]})).join('');
+    } else if (G.step === 'drivers') {
+      const err = lineupError(G.cls, G.picks.map(i => DRIVERS[i].r));
+      list = `<div class="bar2"><span>${esc(G.cls)}: ${RULES[G.cls]}</span><span class="${err ? '' : 'gr'}">${G.picks.length}/3</span></div>` +
+        DRIVERS.map((d, i) => { const r = RAT[d.r]; return rowHTML({tag:r.tag, tg:r.s, t:d.n, s:`${d.r} · ${d.from}`, p:r.cost < 0 ? '+' + fmt(-r.cost) : fmt(r.cost), ps:r.cost < 0 ? 'sponsorship' : 'per race', sel:G.picks.includes(i), data:`data-d="${i}"`}); }).join('');
+    } else if (G.step === 'entry') {
+      const k = CLASSES[G.cls];
+      list = `<div class="grp">Race calendar · enter a race</div>` + rowHTML({static:true, sel:true, tag:'t-amber', tg:'IMSA', t:'12 Hours of Sebring', em:'Sebring, Florida', s:`${esc(G.cls)} · ${k.cars} cars · 12 h in real time · prizes ×${k.mult}`, p:fmt(k.fee), ps:'entry fee', ch:[G.entered ? ['g', 'Entered'] : ['a', 'Not entered yet']]}) +
+        `<div class="grp">Your drivers · paid with the entry</div>` + G.picks.map(i => { const d = DRIVERS[i], r = RAT[d.r]; return rowHTML({static:true, tag:r.tag, tg:r.s, t:d.n, s:d.r, p:r.cost < 0 ? '+' + fmt(-r.cost) : fmt(r.cost)}); }).join('');
+    } else if (G.step === 'kit') {
+      list = `<div class="grp">What you take to Sebring · spares to repair damage during the race</div>` +
+        KITS.map(k => rowHTML({tag:'t-grey', tg:'KIT ' + k.id, t:k.n, s:`${k.rep} repair${k.rep > 1 ? 's' : ''} during the race`, p:fmt(k.cost), sel:G.kit === k.id, data:`data-k="${k.id}"`})).join('');
+    } else {
+      const ms = modes(base); if (!ms.includes(G.mode) && ms.length === 1) { G.mode = ms[0]; G.co = []; }
+      list = `<div class="grp">Route from ${esc(base.n)} to Sebring · the trip takes real hours</div>` +
+        ms.map(m => rowHTML({tag:m === 'air' ? 't-blue' : 't-green', tg:m === 'air' ? 'AIR' : 'ROAD', t:m === 'air' ? 'By air' : 'By road', s:m === 'air' ? `truck to ${esc(base.ap)} · flight to ${MCO.code} · truck to Sebring · 3 companies` : `${km0(base.road)} by truck · 1 company`, sel:G.mode === m, data:`data-mode="${m}"`})).join('') +
+        (ms.includes(G.mode) ? legsOf(base, G.mode).map(([label, kind, km], i) => `<div class="grp">Leg ${i + 1} · ${esc(label)} · ${km0(km)}</div>` +
+          Object.keys(kind === 'road' ? TRUCKS : AIRLINES).map(id => { const l = (kind === 'road' ? truckLeg : airLeg)(id, km);
+            return rowHTML({tag:'t-amber', tg:kind === 'road' ? 'TRUCK' : 'PLANE', t:l.v.n, em:l.v.v, s:`${l.v.note}${l.rest ? ' · ' + l.rest + ' h of rest' : ''}${l.stops ? ' · fuel stop' : ''} · ${Math.round(l.v.risk * 100)} % delay risk +${l.v.delay} h`, p:fmt(l.cost), ps:hm(l.h * 3600), sel:G.co[i] === id, data:`data-co="${i}:${id}"`}); }).join('')).join('') : '');
+    }
+  } else {
+    list = tripRows() + (G.phase === 'arrived' ? `<div class="grp">Setup preset · can be changed before going out</div>` +
+      Object.entries(PRESETS).map(([k, p]) => rowHTML({tag:p.tag, tg:p.s, t:k, s:p.txt, sel:G.preset === k, data:`data-p="${k}"`, ch:p.ch})).join('') +
+      `<div class="grp">Livery · same performance thanks to BoP</div>` +
+      LIVERIES.map((l, i) => rowHTML({tag:'t-grey', tg:'GT3', t:l.n, s:`<span style="display:inline-block;width:10px;height:10px;background:${l.c};margin-right:6px"></span>car colour`, sel:G.livery === i, data:`data-l="${i}"`})).join('')
+      : `<div class="grp">Hired transport</div>` + G.trans.legs.map((l, i) => rowHTML({static:true, tag:l.kind === 'air' ? 't-blue' : 't-green', tg:l.kind === 'air' ? 'PLANE' : 'TRUCK', t:l.v.n, em:l.v.v, s:`Leg ${i + 1} · ${km0(l.km)}`, p:fmt(l.cost), ps:hm(l.h * 3600)})).join(''));
+  }
+  const cta = ctaState();
+  side.innerHTML = (raceOn() ? header('SEB', 'Sebring', fmt(save.money), `12 h · 6.02 km · 17 turns · now ${sebClock(Date.now())}`)
+    : header(base ? esc(base.code) : '—', esc(save.team || 'New team'), fmt(save.money), base ? `Base in ${esc(base.n)}, ${esc(base.cc)}` : 'No base yet')) + tabs +
+    `<div class="list">${list}</div>
+    <div class="ft"><button class="cta" id="cta" ${cta.dis ? 'disabled' : ''}>${cta.t}<small>${cta.s}</small></button></div>`;
+  const pick = () => { G.trans = plan(); renderAll(); };
+  side.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { G.step = b.dataset.step; renderAll(); });
+  side.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { G.cls = b.dataset.c; renderAll(); });
+  side.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { const i = +b.dataset.d, k = G.picks.indexOf(i); if (k >= 0) G.picks.splice(k, 1); else if (G.picks.length < 3) G.picks.push(i); renderAll(); });
+  side.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { if (G.mode !== b.dataset.mode) { G.mode = b.dataset.mode; G.co = []; } pick(); });
+  side.querySelectorAll('[data-co]').forEach(b => b.onclick = () => { const [i, id] = b.dataset.co.split(':'); G.co[+i] = id; pick(); });
+  side.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { G.kit = b.dataset.k; renderAll(); });
+  side.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { G.preset = b.dataset.p; renderAll(); });
+  side.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { G.livery = +b.dataset.l; paintPlayer(); renderAll(); });
+  $('cta').onclick = cta.go;
+  if ($('bq')) bindPicker();
+  side.querySelectorAll('#tBoss, #tName').forEach(el => el.oninput = () => { // keep the focus: refresh only the button
+    save.boss = $('tBoss').value.trim(); save.team = $('tName').value.trim(); persist();
+    const c = ctaState(), b = $('cta'); b.disabled = !!c.dis; b.innerHTML = `${c.t}<small>${c.s}</small>`; b.onclick = c.go;
+  });
+}
+/* pick the base: any city in the world (Natural Earth), most populated first */
+const fold = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+let CITY_IDX = null;
+const REG = new Intl.DisplayNames(['en'], {type: 'region'});
+CITIES.c.forEach(c => { if (/^[A-Z]{2}$/.test(c[1])) try { c[1] = REG.of(c[1]); } catch (e) {} });
+function basePicker() {
+  return `<div class="grp">Pick your base city · any city in the world, here or on the map</div>
+    <input id="bq" class="bq" type="search" placeholder="Search city or country" autocomplete="off" aria-label="Search city" value="${esc(G.q || '')}"><div id="bres"></div>`;
+}
+function bindPicker() {
+  const q = $('bq'), res = $('bres');
+  const show = () => {
+    G.q = q.value; const f = fold(q.value.trim()), hits = [];
+    CITY_IDX = CITY_IDX || CITIES.c.map(c => fold(c[0] + ' ' + c[1]));
+    for (let i = 0; i < CITIES.c.length && hits.length < 30; i++) if (!f || CITY_IDX[i].includes(f)) hits.push(i);
+    res.innerHTML = hits.length ? hits.map(i => { const c = CITIES.c[i]; return rowHTML({tag: 't-grey', tg: esc(c[5]), t: esc(c[0]), em: esc(c[1]), s: `nearest large airport ${esc(c[5])} · ${km0(c[6])} by truck`, sel: save.base && save.base.n === c[0] && save.base.lat === c[2], data: `data-city="${i}"`}); }).join('') : '<div class="js">No city with that name</div>';
+    res.querySelectorAll('[data-city]').forEach(b => b.onclick = () => setBase(CITIES.c[+b.dataset.city]));
+  };
+  q.oninput = show; show();
+}
+function setBase(c, recenter = true) { // tapped on the map: the camera stays put
+  save.base = {n: c[0], cc: c[1], lat: c[2], lon: c[3], road: c[4], ap: c[5], apKm: c[6], code: c[5]};
+  G.trans = null; G.mode = ''; G.co = []; G.q = ''; persist(); buildRoute(recenter); renderAll();
+}
+function ctaState() {
+  if (G.phase === 'trip') return {t:'Skip trip', s:`arrive at Sebring now · ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))} left`, go:jumpTrip};
+  if (G.phase === 'arrived') return {t:'Go on track', s:`${G.preset} · 12 h in real time`, go:startRace};
+  const i = STEPS.findIndex(x => x[0] === G.step), next = STEPS[i + 1], go = {t:'Continue', s:next ? `next: ${next[1]}` : '', go: () => { G.step = next[0]; renderAll(); }};
+  if (G.step === 'team') return !/\S+\s+\S/.test(save.boss) ? {t:'Name the team principal', s:'first name and surname', dis:true} : !save.team ? {t:'Name your team', s:'Team', dis:true} : go;
+  if (G.step === 'base') return save.base ? go : {t:'Pick your base', s:'search it or tap a city on the map', dis:true};
+  if (G.step === 'drivers') { const err = lineupError(G.cls, G.picks.map(i => DRIVERS[i].r)); if (err) return {t:err, s:'Drivers', dis:true}; }
+  if (G.step === 'entry' && !G.entered) return entryCost() > save.money ? {t:'Not enough money', s:fmt(entryCost()) + ' needed', dis:true} : {t:'Enter the race', s:`${fmt(entryCost())} · entry fee and drivers`, go:enterRace};
+  if (G.step === 'transport') {
+    if (!G.trans) return {t:G.mode ? 'Hire every leg' : 'Pick road or air', s:'Transport', dis:true};
+    return shipCost() > save.money ? {t:'Not enough money', s:fmt(shipCost()) + ' needed', dis:true} : {t:'Ship to Sebring', s:`${fmt(shipCost())} · kit and transport · ${hm(G.trans.h * 3600)}`, go:sendCargo};
+  }
+  return go;
+}
+function enterRace() { save.money -= entryCost(); G.entered = true; G.step = 'kit'; persist(); persistState(); renderAll();
+}
+function tripRows() {
+  if (G.phase === 'arrived') return rowHTML({static:true, tag:'t-green', tg:'OK', t:'Gear at Sebring', s:`${hm(G.arrival * 3600)} trip${G.extra ? ' · detour ' + fmt(G.extra) : ''}`, ch:[['g', 'Scrutineering passed']]});
+  const t = G.trip; return rowHTML({static:true, tag:'t-amber', tg:'TRIP', t:G.trans.n, em:save.base.code + ' → SEB', s:`${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))} left · arrives ${sebClock(t.startMs + t.hours * 3600000 / MULT())}`});
+}
+
+/* ================= interface: top left ================= */
+function renderTL() {
+  let h = '';
+  if (G.phase === 'paddock') {
+    const HINT = {team:'Name your team and its team principal', base:'Pick your base city: search it or tap it on the map', class:'Pick the class you will race in', drivers:'Hire three drivers', entry:'Enter the 12 Hours of Sebring', kit:'Choose what you take to the circuit', transport:'Hire the transport to Sebring'};
+    h = `<div class="pn hint"><b>STEP ${STEPS.findIndex(x => x[0] === G.step) + 1}/${STEPS.length}</b>${HINT[G.step]}<span>${raceOn() ? 'The car stays at your base until it reaches Sebring' : 'Then choose the race you will go to'}</span></div>`;
+  } else if (G.phase === 'trip') {
+    const t = G.trip;
+    h = `<div class="pn" id="race"><div class="rl"><b>${esc(save.base.code)} → SEB · ${esc(G.trans.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">Car · gear · ${esc(kitObj().n.toLowerCase())}</span><span class="mu">arrives ${sebClock(t.startMs + t.hours * 3600000 / MULT())}</span></div></div>`;
+  } else if (G.phase === 'arrived') {
+    h = `<div class="pn hint"><b>READY</b>All the gear is at Sebring<span>Check the setup and press Go on track</span></div>`;
+  }
+  if (G.phase !== 'race') $('tlBody').innerHTML = h;
+}
+
+/* ================= race HUD ================= */
+function renderRaceUI() {
+  const c = R.me, k = CLASSES[c.cls], st = standings(c.cls), pos = st.indexOf(c) + 1, tank = tankOf(c);
+  const y = cautionAt(R.t) >= 0, rain = raining(R.t), left = RACE - R.t;
+  const prize = prizeFor(pos, c.dnf, c.cls)[0];
+  $('tlBody').innerHTML = `<div class="pn" id="race">
+    <div class="rl"><b>SEB 12 Hours of Sebring</b><span>${R.t < -FORM ? 'On the grid' : R.t < 0 ? 'Formation lap' : hm(left)} ${G.dev ? '<span class="devb">×60</span>' : ''}</span></div>
+    <div class="prog"><i style="width:${Math.max(0, R.t) / RACE * 100}%"></i></div>
+    <div class="rl"><span>${c.dnf ? 'Retired' : 'P' + pos + ' ' + esc(c.cls)} · ${c.laps} laps</span><span class="am">finish ${sebClock(raceMs(RACE))}</span></div>
+    <div class="rl"><span class="am">${fmt(prize)} · ${esc(drv(c).n)}</span><span class="mu">${drv(c).r}</span></div></div>
+    <div class="pn wx">${sebClock(raceMs(R.t))} <span class="${y || R.t < 0 ? 'ye' : 'gr'}">${R.t < 0 ? 'Safety car' : y ? 'Yellow' : 'Green'}</span> <span class="${rain ? 'bl' : 'mu'}">${rain ? 'Rain' : 'Dry'}</span>${isNight(R.t) ? ' <span class="mu">Night</span>' : ''}</div>
+    <div class="ibs"><button class="ib ${G.showMini ? 'on' : ''}" id="bMini" aria-label="Minimap">${ICON.map}<span>MINI</span></button></div>
+    <div class="pn" id="mini" ${G.showMini ? '' : 'hidden'}>${miniSVG()}</div>
+    <div class="pn radio">${R.log.slice(0, 3).map(l => `<span>${esc(l)}</span>`).join('')}</div>`;
+  $('bMini').onclick = () => { G.showMini = !G.showMini; renderRaceUI(); };
+  const segs = (f, cls) => `<div class="seg ${cls}">${Array.from({length: 12}, (_, i) => `<i class="${i < Math.round(f * 12) ? 'on' : ''}"></i>`).join('')}</div>`;
+  const fuelF = Math.max(0, 1 - c.fuel / tank), tyreF = Math.max(0, 1 - c.tyre / lifeOf(c));
+  const tag = c.dnf ? ['t-red', 'OUT'] : c.pit > 0 ? ['t-amber', 'PITS'] : R.t < 0 ? ['t-amber', R.t < -FORM ? 'GRID' : 'FORM.'] : y ? ['t-amber', 'YELLOW'] : rain ? ['t-blue', 'RAIN'] : ['t-green', 'GREEN'];
+  const hud = $('hud'); hud.hidden = false;
+  hud.style.right = G.showBoard && innerWidth > 760 ? 'calc(min(440px,46vw) + 10px)' : '10px';
+  hud.innerHTML = `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · kit ${R.kit}${c.damage ? ' · <span style="color:var(--red)">damage</span>' : ''}</span></div>
+    <div class="nums"><div><b>${c.dnf ? '—' : 'P' + pos}</b><span>POS ${esc(k.short)}</span></div><div><b>${c.laps}</b><span>LAPS</span></div>
+    <div><b>${Math.round(fuelF * 100)}%</b><span>FUEL</span>${segs(fuelF, '')}</div><div><b>${Math.round(tyreF * 100)}%</b><span>TYRES${c.wets ? ' WET' : ''}</span>${segs(tyreF, tyreF < .12 ? 'w' : 't')}</div></div>
+    <div class="icons"><button id="bBoard" aria-label="Standings" style="${G.showBoard ? 'border-color:var(--amber);color:var(--amber)' : ''}">${ICON.list}</button></div>`;
+  $('bBoard').onclick = () => { G.showBoard = !G.showBoard; renderSide(); renderRaceUI(); renderVM(); };
+  if (G.showBoard) renderBoard();
+}
+function miniSVG(cars = R.cars, big) {
+  const me = cars.find(c => c.me), dots = cars.filter(c => !c.dnf).map(c => { const p = trackPoint2D(c); return c.me ? '' : `<circle cx="${p[0]}" cy="${p[1]}" r="9" fill="${CLASSES[c.cls].col}"/>`; }).join('');
+  const m = trackPoint2D(me), sf = PTS[0];
+  return `<svg viewBox="0 0 850 690" role="img" aria-label="Circuit ${big ? 'map' : 'minimap'}"><path d="${TRACK}" fill="none" stroke="#5d6774" stroke-width="22"/>${big ? `<path d="${TRACK}" fill="none" stroke="#3e4651" stroke-width="14"/><path d="M362 525H532" stroke="#2c333d" stroke-width="8"/><rect x="${sf.sx - 3}" y="${sf.sy - 13}" width="6" height="26" fill="#e6e8eb"/>` : ''}${dots}<circle cx="${m[0]}" cy="${m[1]}" r="17" fill="${LIVERIES[G.livery].c}" stroke="#000" stroke-width="5"/></svg>`;
+}
+function renderBoard() {
+  const side = $('side'), view = R.view, vs = standings(view), lead = vs[0], k = CLASSES[view];
+  const rows = vs.slice(0, 12); if (R.me.cls === view && !rows.includes(R.me)) rows.push(R.me);
+  side.innerHTML = header('P' + (standings(R.me.cls).indexOf(R.me) + 1), 'Standings', R.me.laps + ' L', `Hour ${(Math.max(0, R.t) / 3600).toFixed(1)} of 12`) +
+    `<div class="tabs">${Object.keys(CLASSES).map(c => `<button data-v="${c}" class="${view === c ? 'on' : ''}">${c}</button>`).join('')}</div>
+    <div class="list">${rows.map(x => { const gapL = (lead.laps + lead.dist) - (x.laps + x.dist); return rowHTML({static:true, tag:k.tag, tg:'P' + (vs.indexOf(x) + 1), t:'#' + x.num + ' ' + esc(x.name), s:`${x.preset}${x.dnf ? ' · retired' : x.pit > 0 ? ' · in the pits' : x.hold > 0 ? ' · incident' : ''}`, p:x.laps + ' L', ps:x === lead ? 'leader' : gapL >= 1 ? '+' + Math.floor(gapL) + ' L' : '+' + Math.round(gapL * k.base) + ' s', sel:x.me}); }).join('')}</div>`;
+  side.querySelector('.sub').textContent = `Hour ${(Math.max(0, R.t) / 3600).toFixed(1)} of 12`;
+  side.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { R.view = b.dataset.v; renderBoard(); });
+}
+

@@ -1,0 +1,79 @@
+/* ================= data ================= */
+const RACE = 12 * 3600, LAST = 11 * 3600;
+const CLASSES = {
+  GTP:      {base:108.5, tank:28, cars:11, fee:90000, lic:2, mult:2.5, tag:'t-red',   col:'#ff5a5f', short:'GTP',  desc:'Hybrid prototype · 11 cars'},
+  LMP2:     {base:111.5, tank:30, cars:12, fee:50000, lic:1, mult:1.5, tag:'t-blue',  col:'#5aa9ff', short:'LMP2', desc:'Privateer ORECA · 12 cars'},
+  'GTD PRO':{base:121.5, tank:26, cars:13, fee:50000, lic:1, mult:1.5, tag:'t-amber', col:'#ffb340', short:'PRO',  desc:'All-pro GT3 · 13 cars'},
+  GTD:      {base:122.0, tank:26, cars:19, fee:20000, lic:0, mult:1,   tag:'t-green', col:'#4fd17a', short:'GTD',  desc:'Pro-am GT3 · 19 cars'}
+};
+const RULES = {GTP:'Three drivers of any rating', LMP2:'At least one Bronze, 3 h minimum', 'GTD PRO':'Gold and Platinum only', GTD:'At least one Bronze, max. one Platinum'};
+const LIC = [{name:'Regional', pts:0}, {name:'National', pts:300}, {name:'International', pts:800}];
+const RAT = {Platinum:{pace:.992, err:.0008, cost:15000, tag:'t-grey', s:'PLAT'}, Gold:{pace:.996, err:.0012, cost:9000, tag:'t-amber', s:'GOLD'}, Silver:{pace:1, err:.002, cost:5000, tag:'t-blue', s:'SILV'}, Bronze:{pace:1.015, err:.004, cost:-3000, tag:'t-red', s:'BRNZ'}};
+const PRESETS = {
+  Speed:      {pace:.995, tyre:1.3, fuel:1.08, fail:2,  tag:'t-red',   s:'SPD', txt:'+0.5% pace · tyres ×1.3 · fuel ×1.08', ch:[['r','Failures ×2'], ['r','Suspension over bumps']]},
+  Balanced:   {pace:1,    tyre:1,   fuel:1,    fail:1,  tag:'t-grey',  s:'BAL', txt:'No extra advantages or risks', ch:[]},
+  Endurance:  {pace:1.003,tyre:.8,  fuel:.9,   fail:.4, tag:'t-green', s:'END', txt:'−0.3% pace · tyres ×0.8 · fuel ×0.9', ch:[['g','Failures ×0.4']]}
+};
+const DRIVERS = [
+  {n:'Lena Kraus', r:'Platinum', from:'Germany'}, {n:'Tomás Reyes', r:'Platinum', from:'Mexico'}, {n:'Marta Vidal', r:'Gold', from:'Spain'}, {n:'Jake Turner', r:'Gold', from:'USA'},
+  {n:'Paolo Ferri', r:'Silver', from:'Italy'}, {n:'Hugo Lenoir', r:'Silver', from:'France'}, {n:'Sam Oduya', r:'Bronze', from:'United Kingdom'}, {n:'Ricard Pons', r:'Bronze', from:'Spain'}
+];
+const LIVERIES = [{n:'Vantor GT', c:'#ffe14d'}, {n:'Kestrel', c:'#f2f4f7'}, {n:'Orsa', c:'#ff7ad9'}, {n:'Bravura', c:'#6ff2ff'}];
+const AP = AIRPORTS.key, SEB = {lat: AP.KSEF.lat, lon: AP.KSEF.lon}, MCO = {code: 'KMCO', lat: AP.KMCO.lat, lon: AP.KMCO.lon};
+const APC = new Map(AIRPORTS.ap.map(a => [a[2], {lat: a[0], lon: a[1]}]));
+const KM = (a, b) => { const r = Math.PI / 180, dl = (b.lat - a.lat) * r, dn = (b.lon - a.lon) * r, x = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2; return 12742 * Math.asin(Math.sqrt(x)); };
+const km0 = n => Math.round(n).toLocaleString('en-US') + ' km';
+/* Transport companies (fictional): each leg of the trip is hired from one company. */
+const TRUCKS = {
+  ridge: {n:'Ridgeline Haulage', v:'Volvo FH16', note:'1 driver · mandatory rest stops', drivers:1, perKm:2.5, min:1500, risk:.10, delay:2},
+  north: {n:'Northstar Freight', v:'Mercedes-Benz Actros', note:'2 drivers · no long stops', drivers:2, perKm:3.5, min:2500, risk:.06, delay:2}
+};
+const AIRLINES = {
+  skyvault: {n:'Skyvault Cargo', v:'Airbus A330-200F', note:'twin-engine freighter · 870 km/h', kmh:870, range:8500, cost:40000, risk:.05, delay:2},
+  meridian: {n:'Meridian Air Freight', v:'Airbus A300-600F', note:'veteran freighter · 830 km/h', kmh:830, range:4800, cost:30000, risk:.08, delay:3}
+};
+const restH = (km, drivers) => drivers > 1 ? 0 : Math.floor(km / 80 / 11) * 10; // 1 driver: 10 h rest every 11 h at the wheel
+/* Road: one truck company for the whole trip (real OSRM km), if there is an overland route to Sebring.
+   Air: three companies: truck to the large airport + flight to Orlando (+ 4 h of customs) + truck Orlando → Sebring. */
+const truckLeg = (id, km) => { const v = TRUCKS[id], rest = restH(km, v.drivers); return {kind:'road', v, km, rest, h: km / 80 + rest, cost: Math.round(Math.max(v.min, km * v.perKm) / 100) * 100}; };
+const airLeg = (id, km) => { const v = AIRLINES[id], stops = Math.floor(km / v.range); return {kind:'air', v, km, stops, h: km / v.kmh + stops * 1.5 + 4, cost: v.cost}; };
+const flyKm = b => { const ap = b && APC.get(b.ap); return ap ? KM(ap, MCO) : 0; };
+const modes = b => b ? [b.road ? 'road' : '', flyKm(b) > 300 ? 'air' : ''].filter(Boolean) : [];
+const legsOf = (b, mode) => mode === 'road' ? [[`${b.n} → Sebring`, 'road', b.road]] // [label, kind, km] of each leg to hire
+  : [[`${b.n} → ${b.ap}`, 'road', b.apKm], [`${b.ap} → ${MCO.code} · 4 h of customs`, 'air', flyKm(b)], [`${MCO.code} → Sebring`, 'road', CITIES.mco]];
+function plan() { // the hired transport, or null while a leg is missing
+  const b = save.base; if (!b || !modes(b).includes(G.mode)) return null;
+  const legs = legsOf(b, G.mode).map(([, kind, km], i) => { const id = G.co[i], set = kind === 'road' ? TRUCKS : AIRLINES; return set[id] ? (kind === 'road' ? truckLeg : airLeg)(id, km) : null; });
+  if (legs.includes(null)) return null;
+  return {kind: G.mode, tg: G.mode === 'air' ? 'AIR' : 'ROAD', n: legs[G.mode === 'air' ? 1 : 0].v.n, legs, h: Math.round(legs.reduce((a, l) => a + l.h, 0) * 10) / 10,
+    cost: legs.reduce((a, l) => a + l.cost, 0), risk: 1 - legs.reduce((a, l) => a * (1 - l.v.risk), 1), delay: Math.max(...legs.map(l => l.v.delay))};
+}
+const STEPS = [['team', 'Team'], ['base', 'Base'], ['class', 'Class'], ['drivers', 'Drivers'], ['entry', 'Entry'], ['kit', 'Kit'], ['transport', 'Transport']];
+const KITS = [{id:'S', n:'Small kit', cost:5000, rep:1}, {id:'M', n:'Medium kit', cost:10000, rep:2}, {id:'L', n:'Large kit', cost:18000, rep:4}];
+const TEAMS = ['Arrow','Coral','Delta','Everglade','Falcon','Gulfstream','Harbor','Ibis','Jetty','Key West','Lakeside','Mangrove','Night Owl','Orange Grove','Palmetto','Quay','Redline','Sawgrass','Tidewater','Ultra','Velo','Wildcat','Yucca','Zephyr'];
+const $ = id => document.getElementById(id);
+const fmt = n => (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US') + ' cr';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ICON = {
+  plane:'<path fill="currentColor" d="M19 10l-3-1.3h-4L7.5 2.5H5.6l2.2 6.2H4.4L2.8 6.7H1.6l.9 3.3-.9 3.3h1.2l1.6-2h3.4l-2.2 6.2h1.9l4.5-6.2h4z"/>',
+  truck:'<g fill="currentColor"><rect x="0.5" y="6" width="12" height="8"/><path d="M14 6.8h3.2q1.8 0 1.8 1.8v2.8q0 1.8-1.8 1.8H14z"/><rect x="15.6" y="5.4" width="1.4" height="9.2"/></g><path d="M17.6 8v4" stroke="#131a14" stroke-width="1.2"/>',
+  reset:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M4.5 8.5A6 6 0 1 1 4 11.5"/><path d="M3.5 3.5v5h5"/></svg>',
+  menu:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h14M3 10h14M3 15h14"/></svg>',
+  team:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="7" r="3.5"/><path d="M3 18c1-4 4-5.5 7-5.5s6 1.5 7 5.5"/></svg>',
+  world:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="8"/><path d="M2 10h16M10 2c3 3 3 13 0 16M10 2c-3 3-3 13 0 16"/></svg>',
+  pause:'<svg viewBox="0 0 20 20" fill="currentColor"><rect x="5" y="4" width="3.5" height="12"/><rect x="11.5" y="4" width="3.5" height="12"/></svg>',
+  play:'<svg viewBox="0 0 20 20" fill="currentColor"><path d="M6 4l10 6-10 6z"/></svg>',
+  list:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5"/></svg>',
+  layers:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 2l8 4-8 4-8-4z"/><path d="M2 10l8 4 8-4M2 14l8 4 8-4"/></svg>',
+  flag:'<svg viewBox="0 0 20 20" fill="currentColor"><path d="M4 2h1.6v16H4z"/><path d="M6 3h11v9H6z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3h3v3H6zM12 3h3v3h-3zM9 6h3v3H9zM15 6h2v3h-2zM6 9h3v3H6zM12 9h3v3h-3z"/></svg>',
+  wheel:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="2"/><path d="M2.5 9h5.5M12 9h5.5M10 12v6"/></svg>',
+  box:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 6l8-4 8 4v8l-8 4-8-4z M2 6l8 4 8-4M10 10v8"/></svg>',
+  wrench:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M13 2.5a4 4 0 0 0-3.6 5.6L2.8 14.7a1.6 1.6 0 0 0 2.3 2.3l6.6-6.6A4 4 0 0 0 17.5 7l-2.4 2.4-2.4-.6-.6-2.4L14.5 4z"/></svg>',
+  gear:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="2.8"/><path d="M10 1.5v3M10 15.5v3M1.5 10h3M15.5 10h3M4 4l2.1 2.1M13.9 13.9L16 16M4 16l2.1-2.1M13.9 6.1L16 4"/></svg>',
+  info:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 6v.5"/></svg>',
+  close:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5l10 10M15 5L5 15"/></svg>',
+  car:'<g fill="currentColor"><path d="M1.5 9l3-4h8.5l4 4h1.5v5h-17z"/></g><circle cx="5.5" cy="14" r="2" fill="#131a14"/><circle cx="14.5" cy="14" r="2" fill="#131a14"/>',
+  back:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4l-6 6 6 6"/></svg>',
+  map:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 5l5-2 6 2 5-2v12l-5 2-6-2-5 2z M7 3v12M13 5v12"/></svg>'
+};
+
