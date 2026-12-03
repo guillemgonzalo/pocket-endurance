@@ -6,12 +6,12 @@ Arcade manager of an endurance racing team, in real time, in the style of Pocket
 
 ## Getting started
 
-You need [uv](https://docs.astral.sh/uv/) (`brew install uv`).
+You need [Node.js](https://nodejs.org/) 22 and [uv](https://docs.astral.sh/uv/) (`brew install node uv`).
 
 ```bash
 cd ~/Documents/pocket_endurance
-uv sync              # creates the .venv environment with the dependencies
-uv run pe-serve      # starts the game at http://localhost:8000 and opens the browser
+npm ci               # game tools (dev only, the game itself needs none)
+npm run serve        # starts the game at http://localhost:8000 and opens the browser
 ```
 
 The game (money, transport, race) is saved in that browser and keeps advancing with the page closed. To test without waiting hours: Menu → "Time ×60".
@@ -20,7 +20,7 @@ The game (money, transport, race) is saved in that browser and keeps advancing w
 
 | Command | What it does |
 | --- | --- |
-| `uv run pe-serve` | Serves the game locally (`--port 8080`, `--no-open`) |
+| `npm run serve` | Serves the game locally (`-- --port 8080 --no-open`) |
 | `uv run pe-sim --runs 150` | Balance Monte Carlo: positions, podiums and money by preset |
 | `uv run pe-sim --options 150` | Effect of each risky decision on its own |
 | `uv run pe-data fetch` | Downloads elevation (AWS Terrain Tiles), OpenStreetMap and OurAirports |
@@ -32,12 +32,12 @@ The game (money, transport, race) is saved in that browser and keeps advancing w
 ```
 pyproject.toml            uv project: dependencies and commands
 src/pocket_endurance/     Python package
-  serve.py                local game server
   sim.py                  balance simulator
   data.py                 real data download and preparation
 web/                      the game: index.html (markup), style.css, js/ (one classic script per topic,
                           loaded in order, no build step), three.js and world data
-package.json              game code tools: Prettier and type checks (tsc over JSDoc, globals.d.ts)
+package.json              game code tools: local server, Prettier, type checks (tsc over JSDoc, globals.d.ts)
+scripts/serve.mjs         local game server (Node, no dependencies)
 tests/smoke.py            game smoke test in Chromium
 .github/workflows/ci.yml  CI: ruff, ty, simulator, Prettier, tsc and smoke test
 .githooks/                pre-commit (ruff + ty, Prettier + tsc) and pre-push (simulator + smoke test)
