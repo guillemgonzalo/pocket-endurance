@@ -762,6 +762,11 @@ async function buildTerrain() {
           )
           .join('')
     );
+    // fine per-pixel grain: the ground reads as pixels in the game (no big patches: they made dark and pale blotches)
+    for (let p = 0; p < px * px; p++) {
+      const n = Math.round(5 * Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()));
+      for (let k = 0; k < 3; k++) im.d[p * 3 + k] = Math.max(0, Math.min(255, im.d[p * 3 + k] + n));
+    }
     const dash = 30 * km; // dashed white runway centreline
     await draw(
       lines
