@@ -1043,7 +1043,10 @@ function updateDetail() {
 }
 const glowMat = new THREE.ShaderMaterial({side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   vertexShader: 'varying vec3 vN; void main(){ vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: 'varying vec3 vN; void main(){ float i = pow(clamp(-vN.z / 0.55, 0.0, 1.0), 1.5); gl_FragColor = vec4(0.3, 0.55, 1.0, 1.0) * i; }'}); // vN.z: 0 at the outer edge, ≈ −0.55 next to the planet
+  fragmentShader: 'varying vec3 vN; void main(){ float i = pow(clamp(-vN.z / 0.33, 0.0, 1.0), 3.0); gl_FragColor = vec4(0.35, 0.6, 1.0, 1.0) * i; }'}); // vN.z: 0 at the outer edge, ≈ −0.33 next to the planet
+const hazeMat = new THREE.ShaderMaterial({transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, // light blue haze over the planet's edge
+  vertexShader: 'varying vec3 vN; varying vec3 vP; void main(){ vN = normalize(normalMatrix * normal); vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p; }',
+  fragmentShader: 'varying vec3 vN; varying vec3 vP; void main(){ float i = pow(1.0 - clamp(dot(vN, normalize(-vP)), 0.0, 1.0), 4.0); gl_FragColor = vec4(0.4, 0.65, 1.0, 1.0) * i * 0.9; }'});
 { const sp = []; for (let i = 0; i < 1600; i++) { const v = new THREE.Vector3(rnd() - .5, rnd() - .5, rnd() - .5).normalize().multiplyScalar(2500); sp.push(v.x, v.y, v.z); }
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
   globe.add(new THREE.Points(sg, new THREE.PointsMaterial({color: 0xffffff, size: 2, sizeAttenuation: false}))); }
@@ -1054,7 +1057,7 @@ function buildMap() { // (re)builds the content for the view: globe or flat
   const flat = MAP.view === 'flat', W = 360 * FS, H = 180 * FS;
   gGroup.add(new THREE.Mesh(flat ? new THREE.PlaneGeometry(W, H) : new THREE.SphereGeometry(GR * .998, 96, 64), earthMat)); // on the globe: background (poles and tiles not loaded yet)
   [...detail.keys()].forEach(dropTile);
-  if (!flat) gGroup.add(new THREE.Mesh(new THREE.SphereGeometry(GR * 1.2, 64, 48), glowMat));
+  if (!flat) gGroup.add(new THREE.Mesh(new THREE.SphereGeometry(GR * 1.06, 64, 48), glowMat), new THREE.Mesh(new THREE.SphereGeometry(GR * 1.001, 64, 48), hazeMat));
   apPos = APS.map(([la, lo]) => P(la, lo, .0006));
   tierPts = [0, 1, 2].map(t => { const g = new THREE.BufferGeometry().setFromPoints(apPos.filter((_, i) => APS[i][3] === t)); const p = new THREE.Points(g, apDot); gGroup.add(p); return p; });
   buildRoute();

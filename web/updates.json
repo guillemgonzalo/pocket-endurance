@@ -8,7 +8,8 @@
     "Spinning the globe keeps north up, however you drag it.",
     "Map squares stay square near the poles, without stretched stripes.",
     "City names on the globe never overlap.",
-    "Borders stay thin lines when zoomed out; tiny islands appear as you zoom in."
+    "Borders stay thin lines when zoomed out; tiny islands appear as you zoom in.",
+    "The globe has a blue atmosphere glow on its edge."
   ]},
   {"v": "2026-12-01.5", "changes": [
     "New career flow in seven steps: team, base, class, drivers, entry, kit and transport.",
