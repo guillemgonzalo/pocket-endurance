@@ -2,4 +2,4 @@
 # Before pushing: the game starts without crashing and the simulator runs.
 set -e
 uv run pe-sim --runs 5 > /dev/null
-uv run --group dev python tests/smoke.py
+npm run -s smoke

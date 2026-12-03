@@ -15,7 +15,6 @@ pe-data = "pocket_endurance.data:main"
 
 [dependency-groups]
 dev = [
-    "playwright>=1.45",
     "ruff>=0.5",
     "ty>=0.0.115",
 ]

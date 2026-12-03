@@ -1,13 +1,15 @@
 {
   "private": true,
   "scripts": {
-    "serve": "node scripts/serve.mjs",
     "check": "tsc -p .",
-    "format": "prettier --write web/index.html web/style.css web/js globals.d.ts scripts",
-    "format:check": "prettier --check web/index.html web/style.css web/js globals.d.ts scripts"
+    "format": "prettier --write web/index.html web/style.css web/js globals.d.ts scripts tests",
+    "format:check": "prettier --check web/index.html web/style.css web/js globals.d.ts scripts tests",
+    "serve": "node scripts/serve.mjs",
+    "smoke": "node tests/smoke.mjs"
   },
   "devDependencies": {
     "@types/three": "0.128.0",
+    "playwright": "1.65.2",
     "prettier": "3.10.2",
     "typescript": "5.9.3"
   }
