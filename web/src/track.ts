@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import {$, CLASSES, LIVERIES} from './data';
 import {G, R} from './save';
-import {FORM, makeCars} from './sim';
+import {FORM, makeCars, type Car} from './sim';
 /* ================= 3D: circuit ================= */
 export const TRACK =
   'M335 497L545 500Q610 498 628 465Q640 440 636 400L632 285Q630 215 618 205Q600 198 585 195Q560 175 530 172Q505 175 490 200Q450 290 380 320Q330 335 250 336L90 338Q62 340 58 325Q56 305 70 290L90 245Q110 205 140 192Q200 165 250 148Q270 135 345 65Q380 30 400 18Q412 15 425 35Q445 60 470 62Q500 75 540 70Q580 55 610 42L680 40Q692 45 690 70L688 280Q688 310 700 330L790 450Q805 475 790 500L770 600Q760 630 730 632L210 632Q140 632 112 600Q95 575 108 530Q120 505 170 500Z';
 export const N = 900,
-  PTS = [],
-  NOR = [];
+  PTS: {x: number; z: number; sx: number; sy: number}[] = [], // 3D (x, z) and 2D map (sx, sy) point
+  NOR: {x: number; z: number; hx: number; hz: number}[] = []; // normal and heading
 {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('width', '0');
@@ -32,7 +32,10 @@ export const N = 900,
   }
   svg.remove();
 }
-export function trackPoint2D(c) {
+type XZ = {x: number; z: number};
+/** A fixed TV camera: tower at (x, y, z) looking at (tx, tz) on track point i. */
+type TV = XZ & {i: number; y: number; tx: number; tz: number; yaw: number; pitch: number};
+export function trackPoint2D(c: Car) {
   if (c.pit > 0) return [362 + ((c.num * 23) % 170), 525];
   const f = (((c.dist % 1) + 1) % 1) * N,
     i = Math.floor(f) % N;
@@ -101,11 +104,16 @@ export const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x3a5a2a, 0.65);
 track.add(hemi);
 export const fog = new THREE.Fog(0x8fc3e8, 350, 1500);
 track.fog = fog;
-function canvasTex(w, h, draw, rep?) {
+function canvasTex(
+  w: number,
+  h: number,
+  draw: (g: CanvasRenderingContext2D, w: number, h: number) => void,
+  rep?: number
+) {
   const cv = document.createElement('canvas');
   cv.width = w;
   cv.height = h;
-  draw(cv.getContext('2d'), w, h);
+  draw(cv.getContext('2d')!, w, h);
   const t = new THREE.CanvasTexture(cv);
   t.magFilter = THREE.NearestFilter;
   if (rep) {
@@ -118,7 +126,7 @@ export const tmpV0 = new THREE.Vector3(),
   tmpS = new THREE.Vector3();
 let seed = 7;
 export const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-const photo = f => {
+const photo = (f: string) => {
   const t = new THREE.TextureLoader().load(f);
   t.magFilter = THREE.NearestFilter;
   t.anisotropy = 4;
@@ -137,7 +145,7 @@ for (let j = 0, G = TER.grid; j < G; j++)
       t = Math.min(1, e);
     TER.h[j * G + i] = TER.h[j * G + i] * t - (TER.scale / RELIEF) * (1 - t);
   }
-export function groundY(x, z) {
+export function groundY(x: number, z: number) {
   const G1 = TER.grid - 1,
     fx = Math.min(Math.max(((x + TER.half) / (2 * TER.half)) * G1, 0), G1 - 1e-3),
     fz = Math.min(Math.max(((z + TER.half) / (2 * TER.half)) * G1, 0), G1 - 1e-3);
@@ -145,7 +153,7 @@ export function groundY(x, z) {
     j = Math.floor(fz),
     u = fx - i,
     v = fz - j,
-    h = (a, b) => TER.h[b * TER.grid + a];
+    h = (a: number, b: number) => TER.h[b * TER.grid + a];
   return (
     (((h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v) * RELIEF) /
     TER.scale
@@ -159,11 +167,11 @@ export const GROUND = (() => {
     S = 32,
     N = S + 3,
     SPLIT = 1.5,
-    nodes = new Map(),
+    nodes = new Map<string, Tile>(),
     grp = new THREE.Group(),
-    cl = v => Math.min(S, Math.max(0, v));
+    cl = (v: number) => Math.min(S, Math.max(0, v));
   track.add(grp);
-  function geoFor(x0, z0, sz) {
+  function geoFor(x0: number, z0: number, sz: number) {
     // S×S mesh over the elevation + a 4-unit skirt downwards (hides cracks between levels)
     const pos = [],
       uv = [],
@@ -195,17 +203,28 @@ export const GROUND = (() => {
     }
     return g;
   }
-  function node(l, i, j) {
+  /** A ground tile of the quadtree: level l, column i, row j; used = last tick it was selected. */
+  type Tile = XZ & {
+    k: string;
+    l: number;
+    sz: number;
+    i: number;
+    j: number;
+    ready: boolean;
+    mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null;
+    used: number;
+  };
+  function node(l: number, i: number, j: number) {
     const k = l + '_' + i + '_' + j;
     let n = nodes.get(k);
     if (!n) {
       const sz = (2 * E) / 2 ** l;
-      n = {k, l, sz, x: -E + (i + 0.5) * sz, z: -E + (j + 0.5) * sz, i, j, ready: false, mesh: null, used: 0};
+      n = <Tile>{k, l, sz, x: -E + (i + 0.5) * sz, z: -E + (j + 0.5) * sz, i, j, ready: false, mesh: null, used: 0};
       nodes.set(k, n);
     }
     return n;
   }
-  function load(n) {
+  function load(n: Tile) {
     if (n.mesh) return;
     const t = new THREE.TextureLoader().load('ground/' + n.k + '.jpg', () => {
       n.ready = true;
@@ -221,7 +240,7 @@ export const GROUND = (() => {
     grp.add(n.mesh);
   }
   let tick = 0;
-  function sel(n, p) {
+  function sel(n: Tile, p: THREE.Vector3) {
     // more detail if the camera is closer than SPLIT × the tile side (≈ 1.5 px per tile pixel)
     load(n);
     n.used = tick;
@@ -234,10 +253,10 @@ export const GROUND = (() => {
       }
       if (ch.every(c => c.ready)) return ch.forEach(c => sel(c, p));
     }
-    if (n.ready) n.mesh.visible = true;
+    if (n.ready) n.mesh!.visible = true;
   }
   return {
-    update(p) {
+    update(p: THREE.Vector3) {
       tick++;
       for (const n of nodes.values()) if (n.mesh) n.mesh.visible = false;
       sel(node(0, 0, 0), p);
@@ -247,7 +266,7 @@ export const GROUND = (() => {
             // frees the ones unseen for ~10 s
             grp.remove(n.mesh);
             n.mesh.geometry.dispose();
-            n.mesh.material.map.dispose();
+            n.mesh.material.map?.dispose();
             n.mesh.material.dispose();
             nodes.delete(n.k);
           }
@@ -270,10 +289,10 @@ export const GROUND = (() => {
     track.add(m);
   }
 }
-function ribbon(a, b, y, colorFn) {
+function ribbon(a: number, b: number, y: number, colorFn: (i: number) => string | null) {
   // closed strip along the track, between lateral distances a and b
-  const pos = [],
-    col = [],
+  const pos: number[] = [],
+    col: number[] = [],
     cc = new THREE.Color();
   for (let i = 0; i < N; i++) {
     const j = (i + 1) % N,
@@ -309,7 +328,7 @@ const CURVE = PTS.map((_, i) => {
     b = NOR[(i + 3) % N];
   return Math.abs(a.x * b.z - a.z * b.x);
 }); // local turn
-const kerb = i => (CURVE[i] > 0.06 ? ((i >> 1) % 2 ? '#d8352f' : '#f2f2f2') : null); // red/white kerbs only in corners
+const kerb = (i: number) => (CURVE[i] > 0.06 ? ((i >> 1) % 2 ? '#d8352f' : '#f2f2f2') : null); // red/white kerbs only in corners
 track.add(
   ribbon(-5, 5, 0.25, () => '#3c3f45'),
   ribbon(4.5, 4.9, 0.3, () => '#e8e8e8'),
@@ -336,9 +355,9 @@ track.add(
   sf.position.set(PTS[0].x, 0.4, PTS[0].z);
   track.add(sf); // the width (local x axis) crosses the track along the normal
 }
-const PITL = [];
+const PITL: XZ[] = [];
 for (let k = 0; k < TER.pit.length; k += 2) PITL.push({x: TER.pit[k], z: TER.pit[k + 1]}); // real pit lane (OSM)
-function pitPoint(t) {
+function pitPoint(t: number) {
   // t 0..1 along the pit lane
   let len = 0;
   const seg = PITL.slice(1).map((q, k) => {
@@ -363,7 +382,7 @@ export const TVS = (() => {
     cx += p.x / N;
     cz += p.z / N;
   }
-  const cam = (tx, tz, dx, dz, d, i) => {
+  const cam = (tx: number, tz: number, dx: number, dz: number, d: number, i: number): TV => {
     // tower d units from point (tx, tz) in direction (dx, dz), looking at the point
     const l = Math.hypot(dx, dz) || 1,
       x = tx + (dx / l) * d,
@@ -371,14 +390,14 @@ export const TVS = (() => {
       y = groundY(x, z) + 8;
     return {i, x, y, z, tx, tz, yaw: Math.atan2(tz - z, tx - x), pitch: Math.atan2(groundY(tx, tz) + 1 - y, d)};
   };
-  const side = (p, nx, nz) => ((p.x - cx) * nx + (p.z - cz) * nz > 0 ? [nx, nz] : [-nx, -nz]); // normal pointing out of the circuit
-  const inPoly = (x, z, q) => {
+  const side = (p: XZ, nx: number, nz: number) => ((p.x - cx) * nx + (p.z - cz) * nz > 0 ? [nx, nz] : [-nx, -nz]); // normal pointing out of the circuit
+  const inPoly = (x: number, z: number, q: number[]) => {
     let o = false;
     for (let a = 0, b = q.length - 2; a < q.length; b = a, a += 2)
       if (q[a + 1] > z !== q[b + 1] > z && x < ((q[b] - q[a]) * (z - q[a + 1])) / (q[b + 1] - q[a + 1]) + q[a]) o = !o;
     return o;
   };
-  const clear = c => {
+  const clear = (c: TV) => {
     // no building blocks the line of sight (samples every ~3 units)
     const n = Math.ceil(Math.hypot(c.tx - c.x, c.tz - c.z) / 3);
     for (let s = 1; s < n; s++) {
@@ -386,11 +405,11 @@ export const TVS = (() => {
         x = c.x + (c.tx - c.x) * t,
         z = c.z + (c.tz - c.z) * t,
         y = c.y + (groundY(c.tx, c.tz) + 1 - c.y) * t;
-      if (TER.buildings.some(([bh, , q]) => bh + 14 > y && inPoly(x, z, q))) return false;
+      if (TER.buildings.some(([bh, , q]: [number, unknown, number[]]) => bh + 14 > y && inPoly(x, z, q))) return false;
     }
     return true;
   };
-  const best = (tx, tz, dx, dz, d, i) => {
+  const best = (tx: number, tz: number, dx: number, dz: number, d: number, i: number) => {
     // preferred distance and alternatives
     const cs = [d, d * 0.75, d * 1.4, d * 0.5].map(e => cam(tx, tz, dx, dz, e, i));
     return cs.find(clear) || cs[0]; // always on its side; if something blocks, closer or further
@@ -418,7 +437,7 @@ export const TVS = (() => {
   }
   out.sort((a, b) => a.i - b.i);
   const m = PITL.length - 1,
-    pit = (p, f, i) => {
+    pit = (p: XZ, f: XZ, i: number) => {
       // on the wall, ≈ 70 m down the pit lane, looking back at cars coming in/out
       const l = Math.hypot(f.x - p.x, f.z - p.z) || 1,
         ux = (f.x - p.x) / l,
@@ -436,7 +455,7 @@ export const TVS = (() => {
 })();
 {
   // low-poly trees (faceted crown) where the ground is forest
-  const segD = (x, z, c) => {
+  const segD = (x: number, z: number, c: TV) => {
     // plan distance from the tree to a TV camera's line of sight (those trees are skipped)
     const vx = c.tx - c.x,
       vz = c.tz - c.z,
@@ -477,8 +496,8 @@ export const classMat: Record<string, THREE.MeshLambertMaterial> = {};
 for (const [k, c] of Object.entries(CLASSES))
   classMat[k] = new THREE.MeshLambertMaterial({color: c.col, emissive: 0x000000});
 export const playerMat = new THREE.MeshLambertMaterial({color: LIVERIES[0].c});
-export let carObjs = [],
-  preview = [];
+export let carObjs: {g: THREE.Group; c: any}[] = [],
+  preview: any[] = [];
 export function paintPlayer() {
   playerMat.color.set(LIVERIES[G.livery].c);
 }
@@ -501,7 +520,7 @@ export function buildCars() {
   paintPlayer();
 }
 let PSIDE = 0; // which side of the pit lane the garages are on: away from the track
-function boxPoint(i) {
+function boxPoint(i: number) {
   // the team's garage: slots spread along the pit lane, parked 4 units to the garage side
   const p = pitPoint(0.12 + (0.76 * (i + 0.5)) / carObjs.length),
     nx = -Math.sin(p.h),
@@ -513,7 +532,7 @@ function boxPoint(i) {
   }
   return {x: p.x + nx * 4 * PSIDE, z: p.z + nz * 4 * PSIDE, h: p.h};
 }
-export function carWorld(c, i) {
+export function carWorld(c: Car, i: number) {
   if (!R || R.done || c.dnf || c.pit > 0) return boxPoint(i); // before the start, after the flag, retired or stopping: in its garage
   const d = R.t < 0 ? c.dist - 1 + Math.max(0, 1 + R.t / FORM) : c.dist; // formation lap: the whole field one lap behind its grid slot, at the same pace
   const f = (((d % 1) + 1) % 1) * N,

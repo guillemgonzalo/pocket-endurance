@@ -63,16 +63,16 @@ import {buildRoute, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
 /* ================= interface: top-left buttons ================= */
 export function renderIcons() {
-  const btn = (id, ic, label, on) =>
+  const btn = (id: string, ic: string, label: string, on: boolean) =>
     `<button class="ib ${on ? 'on' : ''}" data-ib="${id}" aria-label="${label}">${ICON[ic]}<span>${label}</span></button>`;
   $('ibs').innerHTML =
     btn('menu', 'menu', 'MENU', G.menu === 'menu') +
     btn('team', 'team', 'TEAM', G.menu === 'team') +
     (G.phase === 'arrived' || G.phase === 'results' ? btn('world', 'world', 'WORLD', G.view === 'globe') : ''); // the circuit only once the car is there; no world during a race
-  document.querySelectorAll('[data-ib]').forEach(
-    b =>
+  document.querySelectorAll<HTMLElement>('[data-ib]').forEach(
+    (b: HTMLElement) =>
       (b.onclick = () => {
-        const k = b.dataset.ib;
+        const k = b.dataset.ib!;
         if (k === 'menu' || k === 'team') G.menu = G.menu === k ? '' : k;
         if (k === 'world') G.view = G.view === 'globe' ? 'track' : 'globe';
         renderAll();
@@ -90,7 +90,7 @@ function menuStatus() {
   if (G.phase === 'arrived') return 'Car at Sebring · ready to race';
   if (G.phase === 'results') return 'Race finished · results in the side panel';
   return save.base
-    ? `At your base in ${esc(save.base.n)} · step ${STEPS.findIndex(x => x[0] === G.step) + 1} of ${STEPS.length}: ${STEPS.find(x => x[0] === G.step)[1]}`
+    ? `At your base in ${esc(save.base.n)} · step ${STEPS.findIndex(x => x[0] === G.step) + 1} of ${STEPS.length}: ${STEPS.find(x => x[0] === G.step)?.[1]}`
     : save.team
       ? 'New team · pick your base on the map'
       : 'New game · found your team';
@@ -100,7 +100,7 @@ function renderMenu() {
   const m = $('menu');
   m.hidden = !G.menu;
   if (!G.menu) return;
-  const top = (t, back?) =>
+  const top = (t: string, back?: boolean) =>
     `<div class="top">${back ? `<button class="x" data-m="menu" aria-label="Back">${ICON.back}</button>` : ''}<b id="mT">${t}</b><button class="x" data-m="" aria-label="Close">${ICON.close}</button></div>`;
   let h;
   if (G.menu === 'team') {
@@ -124,7 +124,7 @@ function renderMenu() {
   } else {
     const pad = G.phase !== 'paddock',
       trip = G.phase === 'trip' && G.trip ? Math.round(G.trip.p * 100) + '%' : '';
-    const tile = (k, ic, n, dis?, badge?) =>
+    const tile = (k: string, ic: string, n: string, dis?: boolean, badge?: string) =>
       `<button class="mt" data-mt="${k}" ${dis ? 'disabled' : ''}>${badge ? `<i>${badge}</i>` : ''}${ICON[ic]}<span>${n}</span></button>`;
     h =
       top('Menu') +
@@ -142,7 +142,7 @@ function renderMenu() {
       <div class="mfoot"><span>Build ${esc(window.BUILD || '—')}</span><button data-m="">Close menu</button></div>`;
   }
   m.innerHTML = `<div class="pn mm" role="dialog" aria-modal="true" aria-labelledby="mT">${h}</div>`;
-  m.onclick = e => {
+  m.onclick = (e: Event) => {
     if (e.target === m) {
       G.menu = '';
       G.armReset = 0;
@@ -150,17 +150,17 @@ function renderMenu() {
     }
   };
   m.querySelectorAll('[data-m]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
-        G.menu = b.dataset.m;
+        G.menu = b.dataset.m!;
         G.armReset = 0;
         renderAll();
       })
   );
   m.querySelectorAll('[data-mt]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
-        const k = b.dataset.mt;
+        const k = b.dataset.mt!;
         if (k === 'team' || k === 'options' || k === 'credits') G.menu = k;
         else if (k === 'world') {
           G.menu = '';
@@ -215,10 +215,25 @@ function renderMenu() {
 }
 
 /* ================= interface: side panel ================= */
-export function header(code, name, money, sub) {
+export function header(code: string, name: string, money: string, sub: string) {
   return `<div class="hd"><span class="code">${code}</span><span class="nm">${name}</span><span class="money">${money}</span></div><div class="sub">${sub}</div>`;
 }
-export function rowHTML(o) {
+/** A job-list row: tag + title (em) + subtitle, price, chips; sel/dis/static change the look, data = attributes. */
+export type Row = {
+  tag: string;
+  tg: string;
+  t: string;
+  em?: string;
+  s?: string;
+  p?: string;
+  ps?: string;
+  ch?: string[][];
+  sel?: boolean;
+  dis?: boolean;
+  static?: boolean;
+  data?: string;
+};
+export function rowHTML(o: Row) {
   return `<button class="jr ${o.sel ? 'sel' : ''} ${o.static ? 'static' : ''}" ${o.data || ''} ${o.dis ? 'disabled' : ''}>
     <span class="tg ${o.tag}">${o.tg}</span>
     <span><span class="jt">${o.t}${o.em ? `<em>${o.em}</em>` : ''}</span><br><span class="js">${o.s || ''}</span></span>
@@ -235,7 +250,7 @@ export function renderSide() {
   side.hidden = false;
   if (G.phase === 'results') return renderResults();
   const lv = G.unlock ? 2 : licLevel(),
-    base = save.base;
+    base = save.base!; // ponytail: only read in the steps that need a base (canStep)
   let list = '',
     tabs = '';
   if (G.phase === 'paddock') {
@@ -397,20 +412,18 @@ export function renderSide() {
             })
           ).join('')
         : `<div class="grp">Hired transport</div>` +
-          G.trans.legs
-            .map((l, i) =>
-              rowHTML({
-                static: true,
-                tag: l.kind === 'air' ? 't-blue' : 't-green',
-                tg: l.kind === 'air' ? 'PLANE' : 'TRUCK',
-                t: l.v.n,
-                em: l.v.v,
-                s: `Leg ${i + 1} · ${km0(l.km)}`,
-                p: fmt(l.cost),
-                ps: hm(l.h * 3600)
-              })
-            )
-            .join(''));
+          G.trans!.legs.map((l, i) =>
+            rowHTML({
+              static: true,
+              tag: l.kind === 'air' ? 't-blue' : 't-green',
+              tg: l.kind === 'air' ? 'PLANE' : 'TRUCK',
+              t: l.v.n,
+              em: l.v.v,
+              s: `Leg ${i + 1} · ${km0(l.km)}`,
+              p: fmt(l.cost),
+              ps: hm(l.h * 3600)
+            })
+          ).join(''));
   }
   const cta = ctaState();
   side.innerHTML =
@@ -430,23 +443,23 @@ export function renderSide() {
     renderAll();
   };
   side.querySelectorAll('[data-step]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
-        G.step = b.dataset.step;
+        G.step = b.dataset.step!;
         renderAll();
       })
   );
   side.querySelectorAll('[data-c]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
-        G.cls = b.dataset.c;
+        G.cls = b.dataset.c!;
         renderAll();
       })
   );
   side.querySelectorAll('[data-d]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
-        const i = +b.dataset.d,
+        const i = +b.dataset.d!,
           k = G.picks.indexOf(i);
         if (k >= 0) G.picks.splice(k, 1);
         else if (G.picks.length < 3) G.picks.push(i);
@@ -454,41 +467,41 @@ export function renderSide() {
       })
   );
   side.querySelectorAll('[data-mode]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
         if (G.mode !== b.dataset.mode) {
-          G.mode = b.dataset.mode;
+          G.mode = b.dataset.mode!;
           G.co = [];
         }
         pick();
       })
   );
   side.querySelectorAll('[data-co]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
-        const [i, id] = b.dataset.co.split(':');
+        const [i, id] = b.dataset.co!.split(':');
         G.co[+i] = id;
         pick();
       })
   );
   side.querySelectorAll('[data-k]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
-        G.kit = b.dataset.k;
+        G.kit = b.dataset.k!;
         renderAll();
       })
   );
   side.querySelectorAll('[data-p]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
-        G.preset = b.dataset.p;
+        G.preset = b.dataset.p!;
         renderAll();
       })
   );
   side.querySelectorAll('[data-l]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
-        G.livery = +b.dataset.l;
+        G.livery = +b.dataset.l!;
         paintPlayer();
         renderAll();
       })
@@ -496,7 +509,7 @@ export function renderSide() {
   $('cta').onclick = cta.go;
   if ($('bq')) bindPicker();
   side.querySelectorAll('#tBoss, #tName').forEach(
-    el =>
+    (el: HTMLElement) =>
       (el.oninput = () => {
         // keep the focus: refresh only the button
         save.boss = $('tBoss').value.trim();
@@ -511,17 +524,17 @@ export function renderSide() {
   );
 }
 /* pick the base: any city in the world (Natural Earth), most populated first */
-const fold = t =>
+const fold = (t: string) =>
   t
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
-let CITY_IDX = null;
+let CITY_IDX: string[] | null = null;
 const REG = new Intl.DisplayNames(['en'], {type: 'region'});
 CITIES.c.forEach(c => {
   if (/^[A-Z]{2}$/.test(c[1]))
     try {
-      c[1] = REG.of(c[1]);
+      c[1] = REG.of(c[1]) || c[1];
     } catch (e) {}
 });
 function basePicker() {
@@ -547,18 +560,20 @@ function bindPicker() {
               t: esc(c[0]),
               em: esc(c[1]),
               s: `nearest large airport ${esc(c[5])} · ${km0(c[6])} by truck`,
-              sel: save.base && save.base.n === c[0] && save.base.lat === c[2],
+              sel: !!save.base && save.base.n === c[0] && save.base.lat === c[2],
               data: `data-city="${i}"`
             });
           })
           .join('')
       : '<div class="js">No city with that name</div>';
-    res.querySelectorAll('[data-city]').forEach(b => (b.onclick = () => setBase(CITIES.c[+b.dataset.city])));
+    res
+      .querySelectorAll('[data-city]')
+      .forEach((b: HTMLElement) => (b.onclick = () => setBase(CITIES.c[Number(b.dataset.city)])));
   };
   q.oninput = show;
   show();
 }
-export function setBase(c, recenter = true) {
+export function setBase(c: (typeof CITIES.c)[number], recenter = true) {
   // tapped on the map: the camera stays put
   save.base = {n: c[0], cc: c[1], lat: c[2], lon: c[3], road: c[4], ap: c[5], apKm: c[6], code: c[5]};
   G.trans = null;
@@ -573,7 +588,7 @@ function ctaState() {
   if (G.phase === 'trip')
     return {
       t: 'Skip trip',
-      s: `arrive at Sebring now · ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))} left`,
+      s: `arrive at Sebring now · ${hm(Math.max(0, G.trip!.hours * 3600 * (1 - G.trip!.p)))} left`,
       go: jumpTrip
     };
   if (G.phase === 'arrived') return {t: 'Go on track', s: `${G.preset} · 12 h in real time`, go: startRace};
@@ -632,13 +647,13 @@ function tripRows() {
       s: `${hm(G.arrival * 3600)} trip${G.extra ? ' · detour ' + fmt(G.extra) : ''}`,
       ch: [['g', 'Scrutineering passed']]
     });
-  const t = G.trip;
+  const t = G.trip!;
   return rowHTML({
     static: true,
     tag: 't-amber',
     tg: 'TRIP',
-    t: G.trans.n,
-    em: save.base.code + ' → SEB',
+    t: G.trans!.n,
+    em: save.base!.code + ' → SEB',
     s: `${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))} left · arrives ${sebClock(t.startMs + (t.hours * 3600000) / MULT())}`
   });
 }
@@ -647,7 +662,7 @@ function tripRows() {
 export function renderTL() {
   let h = '';
   if (G.phase === 'paddock') {
-    const HINT = {
+    const HINT: Record<string, string> = {
       team: 'Name your team and its team principal',
       base: 'Pick your base city: search it or tap it on the map',
       class: 'Pick the class you will race in',
@@ -658,8 +673,8 @@ export function renderTL() {
     };
     h = `<div class="pn hint"><b>STEP ${STEPS.findIndex(x => x[0] === G.step) + 1}/${STEPS.length}</b>${HINT[G.step]}<span>${raceOn() ? 'The car stays at your base until it reaches Sebring' : 'Then choose the race you will go to'}</span></div>`;
   } else if (G.phase === 'trip') {
-    const t = G.trip;
-    h = `<div class="pn" id="race"><div class="rl"><b>${esc(save.base.code)} → SEB · ${esc(G.trans.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">Car · gear · ${esc(kitObj().n.toLowerCase())}</span><span class="mu">arrives ${sebClock(t.startMs + (t.hours * 3600000) / MULT())}</span></div></div>`;
+    const t = G.trip!;
+    h = `<div class="pn" id="race"><div class="rl"><b>${esc(save.base!.code)} → SEB · ${esc(G.trans!.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">Car · gear · ${esc(kitObj().n.toLowerCase())}</span><span class="mu">arrives ${sebClock(t.startMs + (t.hours * 3600000) / MULT())}</span></div></div>`;
   } else if (G.phase === 'arrived') {
     h = `<div class="pn hint"><b>READY</b>All the gear is at Sebring<span>Check the setup and press Go on track</span></div>`;
   }
@@ -687,13 +702,13 @@ export function renderRaceUI() {
     <div class="pn" id="mini" ${G.showMini ? '' : 'hidden'}>${miniSVG()}</div>
     <div class="pn radio">${R.log
       .slice(0, 3)
-      .map(l => `<span>${esc(l)}</span>`)
+      .map((l: string) => `<span>${esc(l)}</span>`)
       .join('')}</div>`;
   $('bMini').onclick = () => {
     G.showMini = !G.showMini;
     renderRaceUI();
   };
-  const segs = (f, cls) =>
+  const segs = (f: number, cls: string) =>
     `<div class="seg ${cls}">${Array.from({length: 12}, (_, i) => `<i class="${i < Math.round(f * 12) ? 'on' : ''}"></i>`).join('')}</div>`;
   const fuelF = Math.max(0, 1 - c.fuel / tank),
     tyreF = Math.max(0, 1 - c.tyre / lifeOf(c));
@@ -723,7 +738,7 @@ export function renderRaceUI() {
   };
   if (G.showBoard) renderBoard();
 }
-export function miniSVG(cars = R.cars, big?) {
+export function miniSVG(cars: any[] = R.cars, big?: boolean) {
   const me = cars.find(c => c.me),
     dots = cars
       .filter(c => !c.dnf)
@@ -755,7 +770,7 @@ function renderBoard() {
       .map(c => `<button data-v="${c}" class="${view === c ? 'on' : ''}">${c}</button>`)
       .join('')}</div>
     <div class="list">${rows
-      .map(x => {
+      .map((x: any) => {
         const gapL = lead.laps + lead.dist - (x.laps + x.dist);
         return rowHTML({
           static: true,
@@ -772,9 +787,9 @@ function renderBoard() {
       .join('')}</div>`;
   side.querySelector('.sub').textContent = `Hour ${(Math.max(0, R.t) / 3600).toFixed(1)} of 12`;
   side.querySelectorAll('[data-v]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
-        R.view = b.dataset.v;
+        R.view = b.dataset.v!;
         renderBoard();
       })
   );

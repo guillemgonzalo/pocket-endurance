@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {$, ICON, KM, SEB, esc, fmt} from './data';
+import {$, ICON, KM, SEB, esc, fmt, type Base, type LatLon} from './data';
 import {G, hm, persist, save} from './save';
 import {TER, cam, gcam, globe, renderer, rnd} from './track';
 import {VC, viewOffset} from './main';
@@ -16,19 +16,19 @@ const MAP = Object.assign(
 );
 const mapView = {zoom: 1, panX: -40 * FS, panY: 30 * FS, open: false};
 const TIER_ZOOM = [1, 2.2, 4]; // zoom from which each airport tier shows
-const ll = (lat, lon, r = GR) => {
+const ll = (lat: number, lon: number, r = GR) => {
   const phi = ((90 - lat) * Math.PI) / 180,
     th = ((lon + 180) * Math.PI) / 180;
   return new THREE.Vector3(-r * Math.sin(phi) * Math.cos(th), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(th));
 };
-const P = (lat, lon, alt = 0) =>
+const P = (lat: number, lon: number, alt = 0) =>
   MAP.view === 'globe' ? ll(lat, lon, GR * (1 + alt)) : new THREE.Vector3(lon * FS, lat * FS, alt * GR);
 /* pixel-art map: each Blue Marble cell is a sharp square. Zooming out, cells group 2×2 per level (own mipmap chain, nearest filtering);
    borders are drawn one cell wide on every level, so they are as chunky as the map. MIP_BIAS: a cell is ≥ 2^MIP_BIAS render pixels */
 const MIP_BIAS = 1,
   BORDER = '#46f07a',
   imgLoader = new THREE.ImageLoader();
-function pixTex(img, lon0, lat1, degW, degH) {
+function pixTex(img: HTMLImageElement | HTMLCanvasElement, lon0: number, lat1: number, degW: number, degH: number) {
   // img covers lon0 → lon0 + degW, lat1 → lat1 − degH
   const tex = new THREE.Texture(),
     lines = MAP.borders ? WORLD.borders : [];
@@ -40,13 +40,13 @@ function pixTex(img, lon0, lat1, degW, degH) {
       out = document.createElement('canvas');
     clean.width = out.width = w;
     clean.height = out.height = h;
-    clean.getContext('2d').drawImage(src, 0, 0, w, h);
+    clean.getContext('2d')!.drawImage(src, 0, 0, w, h);
     src = clean; // each level from the one above, without borders (≈ 2×2 average)
-    const g = out.getContext('2d'),
+    const g = out.getContext('2d')!,
       kx = w / degW,
       ky = h / degH,
       globe = MAP.view === 'globe',
-      d = clean.getContext('2d').getImageData(0, 0, w, h),
+      d = clean.getContext('2d')!.getImageData(0, 0, w, h),
       px = d.data;
     const nw = Array.from({length: h}, (_, y) =>
       globe ? Math.max(1, Math.round(w * Math.cos(((lat1 - (y + 0.5) / ky) * Math.PI) / 180))) : w
@@ -71,7 +71,7 @@ function pixTex(img, lon0, lat1, degW, degH) {
         }
     g.putImageData(d, 0, 0);
     g.fillStyle = BORDER;
-    const cell = (x, y) => {
+    const cell = (x: number, y: number) => {
       if (y < 0 || y >= h) return;
       const n = nw[y],
         b = Math.floor((x * n) / w),
@@ -122,7 +122,7 @@ function pixTex(img, lon0, lat1, degW, degH) {
   tex.needsUpdate = true;
   return tex;
 }
-function pixMat(tex, lat0 = -90, degH = 180) {
+function pixMat(tex: THREE.Texture | null, lat0 = -90, degH = 180) {
   // lat0: latitude at the bottom of the texture
   const m = new THREE.MeshBasicMaterial({map: tex});
   m.onBeforeCompile = sh => {
@@ -157,7 +157,7 @@ export function paintEarth() {
 /* detail when zooming in: 22.5° tiles from the 21600 px Blue Marble (web/public/earth/<row>_<col>.jpg), only the visible ones */
 const DET = 22.5,
   detail = new Map<string, any>();
-function tileMesh(r, c, tex) {
+function tileMesh(r: number, c: number, tex: THREE.Texture) {
   const d = (DET * Math.PI) / 180;
   const g =
     MAP.view === 'flat'
@@ -169,7 +169,7 @@ function tileMesh(r, c, tex) {
       : new THREE.SphereGeometry(GR * 1.0004, 24, 24, c * d, d, r * d, d); // phi = lon + 180°, theta = 90° − lat, like ll()
   return new THREE.Mesh(g, pixMat(tex, 90 - (r + 1) * DET, DET));
 }
-function dropTile(k) {
+function dropTile(k: string) {
   const m = detail.get(k);
   detail.delete(k);
   if (m) {
@@ -245,9 +245,9 @@ const hazeMat = new THREE.ShaderMaterial({
 }
 const APS = AIRPORTS.ap,
   apDot = new THREE.PointsMaterial({color: 0xffffff, size: 3, sizeAttenuation: false});
-let apPos = [],
-  tierPts = [],
-  routePts = [];
+let apPos: THREE.Vector3[] = [],
+  tierPts: THREE.Points[] = [],
+  routePts: THREE.Vector3[] = [];
 export function buildMap() {
   // (re)builds the content for the view: globe or flat
   gGroup.clear();
@@ -275,7 +275,7 @@ export function buildMap() {
 }
 let routeKey = '',
   geomBusy = false;
-function roadGeom(b) {
+function roadGeom(b: Base) {
   // real road route (OSRM, a single request per base; stored in the save)
   if (b.geom || geomBusy) return;
   geomBusy = true;
@@ -287,7 +287,9 @@ function roadGeom(b) {
       if (d.code === 'Ok' && save.base === b) {
         const c = d.routes[0].geometry.coordinates,
           k = Math.ceil(c.length / 400);
-        b.geom = c.filter((_, i) => i % k === 0).map(([lo, la]) => [+la.toFixed(3), +lo.toFixed(3)]);
+        b.geom = c
+          .filter((_: unknown, i: number) => i % k === 0)
+          .map(([lo, la]: number[]) => [+la.toFixed(3), +lo.toFixed(3)]);
         persist();
       }
     })
@@ -298,15 +300,15 @@ function roadGeom(b) {
     });
 }
 export function buildRoute(recenter = true) {
-  const b = save.base || SEB,
+  const b: LatLon & {geom?: number[][]} = save.base || SEB,
     v1 = ll(b.lat, b.lon).normalize(),
     v2 = ll(SEB.lat, SEB.lon).normalize(),
     road = roadMode();
   routeKey = (road ? 'r' : 'a') + (road && b.geom ? 'g' : '');
   routePts = [];
-  if (road) roadGeom(b);
+  if (road && save.base) roadGeom(save.base);
   if (road && b.geom)
-    routePts = b.geom.concat([[SEB.lat, SEB.lon]]).map(([la, lo]) => P(la, lo, 0.0006)); // on the ground, along the road
+    routePts = b.geom.concat([[SEB.lat, SEB.lon]]).map(([la, lo]: number[]) => P(la, lo, 0.0006)); // on the ground, along the road
   else
     for (let i = 0; i <= 64; i++) {
       // great-circle arc (plane, or road while the route arrives)
@@ -342,15 +344,15 @@ const legNow = () => {
   }
   return T.legs[T.legs.length - 1].kind;
 };
-let cityPos = null,
+let cityPos: THREE.Vector3[] | null = null,
   cityView = '';
 const cargoP = () => (G.phase === 'trip' && G.trip ? G.trip.p : G.phase === 'arrived' ? 1 : 0);
 function saveMap() {
   localStorage.setItem('pe-map', JSON.stringify(MAP));
 }
 /* drag to rotate (globe) or pan (flat); wheel or pinch to zoom */
-export let drag = null;
-const touches = new Map();
+export let drag: {x: number; y: number; pan: boolean} | null = null;
+const touches = new Map<number, {x: number; y: number}>();
 /* zoom stops when each Blue Marble cell (21600 px: 1/60°, ≈ 1.85 km) is TEXEL_PX on screen: past that there is no more detail */
 export const TEXEL_PX = 64,
   AMAX = 2600,
@@ -362,10 +364,10 @@ const zMax = () =>
         (globeBase() - GR) / ((innerHeight * FS) / 60 / (2 * TEXEL_PX * Math.tan((20 * Math.PI) / 180))),
         1 / 1.15
       );
-const setZoom = z => {
+const setZoom = (z: number) => {
   mapView.zoom = Math.min(zMax(), Math.max(1, z));
 };
-export const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
+export const clampN = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 function placeGcam() {
   const flat = MAP.view === 'flat',
     base = globeBase();
@@ -385,7 +387,7 @@ function placeGcam() {
   gcam.updateMatrixWorld();
   gGroup.updateMatrixWorld();
 }
-function mapHit(x, y) {
+function mapHit(x: number, y: number) {
   // the map point under the screen point (x, y): [lat, lon], or null off the globe
   const r = new THREE.Raycaster(),
     v = new THREE.Vector3();
@@ -397,7 +399,7 @@ function mapHit(x, y) {
   gGroup.worldToLocal(v).normalize();
   return [90 - (Math.acos(clampN(v.y, -1, 1)) * 180) / Math.PI, (Math.atan2(v.z, -v.x) * 180) / Math.PI];
 }
-function zoomBy(f, x, y) {
+function zoomBy(f: number, x: number, y: number) {
   // x, y: zoom towards that screen point (mouse pointer), it stays under the pointer
   if (G.view === 'globe') {
     const a = x != null && mapHit(x, y);
@@ -416,11 +418,11 @@ function zoomBy(f, x, y) {
   } else if (G.cam === 'tv') VC.fov = clampN(VC.fov / f, 8, 60);
   else VC.dist = clampN(VC.dist / f, 8, 400);
 }
-$('gl').addEventListener('pointerdown', e => {
+$('gl').addEventListener('pointerdown', (e: PointerEvent) => {
   touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
   drag = {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey};
 });
-$('gl').addEventListener('contextmenu', e => e.preventDefault()); // right button = pan, no browser menu
+$('gl').addEventListener('contextmenu', (e: Event) => e.preventDefault()); // right button = pan, no browser menu
 addEventListener('pointerup', e => {
   touches.delete(e.pointerId);
   drag = touches.size ? drag : null;
@@ -479,14 +481,14 @@ addEventListener('pointermove', e => {
 [$('gl'), $('tags')].forEach(el =>
   el.addEventListener(
     'wheel',
-    e => {
+    (e: WheelEvent) => {
       e.preventDefault();
       zoomBy(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
     },
     {passive: false}
   )
 ); // also over the city tags
-function faceGlobe(lat, lon) {
+function faceGlobe(lat: number, lon: number) {
   // (lat, lon) in the middle with north always up: dragging in circles never tilts the axis
   const q = new THREE.Quaternion().setFromUnitVectors(ll(0, lon).normalize(), new THREE.Vector3(0, 0, 1));
   gGroup.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), (clampN(lat, -80, 80) * Math.PI) / 180).multiply(q);
@@ -504,10 +506,10 @@ export function renderMapUI() {
   const ui = $('mapui');
   ui.hidden = G.view !== 'globe';
   if (ui.hidden) return;
-  const seg = (key, opts) =>
+  const seg = (key: string, opts: string[][]) =>
     `<div class="lrow">${opts.map(([v, t]) => `<button class="${MAP[key] === v ? 'on' : ''}" data-set="${key}" data-v="${v}" aria-pressed="${MAP[key] === v}">${t}</button>`).join('')}</div>`;
-  const tog = k =>
-    `<button class="${MAP[k] ? 'on' : ''}" data-tog="${k}" aria-pressed="${MAP[k]}">${{borders: 'Borders', names: 'Names', route: 'Route'}[k]}</button>`;
+  const tog = (k: string) =>
+    `<button class="${MAP[k] ? 'on' : ''}" data-tog="${k}" aria-pressed="${MAP[k]}">${({borders: 'Borders', names: 'Names', route: 'Route'} as Record<string, string>)[k]}</button>`;
   ui.innerHTML =
     (mapView.open
       ? `<div class="pn layers" role="dialog" aria-label="Map layers">
@@ -527,9 +529,9 @@ export function renderMapUI() {
     `<div class="mbar"><button class="lb ${mapView.open ? 'on' : ''}" data-open aria-label="Map layers" aria-expanded="${mapView.open}">${ICON.layers}</button>
       <button class="zb" data-zoom="1.6" aria-label="Zoom in">+</button><button class="zb" data-zoom="0.625" aria-label="Zoom out">−</button><span class="coords" id="coords"></span></div>`;
   ui.querySelectorAll('[data-set]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
-        const k = b.dataset.set;
+        const k = b.dataset.set!;
         if (MAP[k] === b.dataset.v) return;
         MAP[k] = b.dataset.v;
         saveMap();
@@ -541,15 +543,18 @@ export function renderMapUI() {
       })
   );
   ui.querySelectorAll('[data-tog]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
-        MAP[b.dataset.tog] = !MAP[b.dataset.tog];
+        const k = b.dataset.tog!;
+        MAP[k] = !MAP[k];
         saveMap();
-        if (b.dataset.tog === 'borders') paintEarth();
+        if (k === 'borders') paintEarth();
         renderMapUI();
       })
   );
-  ui.querySelectorAll('[data-zoom]').forEach(b => (b.onclick = () => setZoom(mapView.zoom * +b.dataset.zoom)));
+  ui.querySelectorAll('[data-zoom]').forEach(
+    (b: HTMLElement) => (b.onclick = () => setZoom(mapView.zoom * Number(b.dataset.zoom)))
+  );
   ui.querySelector('[data-open]').onclick = () => {
     mapView.open = !mapView.open;
     renderMapUI();
@@ -563,11 +568,11 @@ export function renderMapUI() {
 }
 function globeTags() {
   const b = save.base,
-    out = [],
+    out: string[] = [],
     camPos = gcam.position,
     tmp = new THREE.Vector3(),
     flat = MAP.view === 'flat';
-  const screen = v => {
+  const screen = (v: THREE.Vector3) => {
     // screen position, or null if behind the globe or off-screen
     tmp.copy(v).applyMatrix4(gGroup.matrixWorld);
     if (!flat && tmp.clone().normalize().dot(camPos.clone().sub(tmp).normalize()) < 0.12) return null;
@@ -576,7 +581,7 @@ function globeTags() {
       y = ((1 - s.y) / 2) * innerHeight;
     return x < -20 || y < -20 || x > innerWidth + 20 || y > innerHeight + 20 ? null : [x, y];
   };
-  const place = (v, cls, text) => {
+  const place = (v: THREE.Vector3, cls: string, text: string) => {
     const s = screen(v);
     if (s) out.push(`<div class="gtag ${cls}" style="left:${s[0]}px;top:${s[1]}px">${text}</div>`);
   };
@@ -586,17 +591,17 @@ function globeTags() {
       cityPos = CITIES.c.map(c => P(c[2], c[3]));
       cityView = MAP.view;
     } // on the ground: no drift when the camera tilts
-    const used = [],
+    const used: number[][] = [],
       lim = mapView.zoom < 2.2 ? 300 : mapView.zoom < 4 ? 2000 : CITIES.c.length,
       mine = b ? CITIES.c.findIndex(c => c[2] === b.lat && c[3] === b.lon) : -1;
     let n = 0;
-    const free = (x, y, w, h) =>
+    const free = (x: number, y: number, w: number, h: number) =>
       !used.some(r => Math.abs(r[0] - x) * 2 < r[2] + w && Math.abs(r[1] - y) * 2 < r[3] + h); // boxes centred on (x, y), 4 px apart
     for (let j = -1; j < lim && n < 120; j++) {
       // your base first, with room below it for your car
       const i = j < 0 ? mine : j;
       if (i < 0 || (j >= 0 && i === mine)) continue;
-      const s = screen(cityPos[i]);
+      const s = screen(cityPos![i]);
       if (!s) continue;
       const c = CITIES.c[i],
         w = c[0].length * 6.7 + 29; // the tag's width: 11 px monospace + square + padding
@@ -656,7 +661,7 @@ function globeTags() {
   if (c)
     c.textContent = `${Math.abs(la).toFixed(3)}${la < 0 ? 'S' : 'N'} ${Math.abs(lo).toFixed(3)}${lo < 0 ? 'W' : 'E'}`;
 }
-export function frameGlobe(dt) {
+export function frameGlobe(dt: number) {
   const flat = MAP.view === 'flat';
   placeGcam();
   tierPts.forEach((p, t) => {
@@ -664,7 +669,7 @@ export function frameGlobe(dt) {
   });
   updateDetail();
   apDot.size = Math.min(5, 2.5 + mapView.zoom * 0.3);
-  if (routeKey !== (roadMode() ? 'r' + (save.base.geom ? 'g' : '') : 'a')) buildRoute(false);
+  if (routeKey !== (roadMode() ? 'r' + (save.base?.geom ? 'g' : '') : 'a')) buildRoute(false);
   gGroup.updateMatrixWorld();
   renderer.setClearColor(0x03050a);
   $('rain').style.opacity = 0;
@@ -693,11 +698,13 @@ export function drawRoute() {
     v.project(gcam);
     return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h];
   }); // null: behind the globe
-  const run = (a, b, col, dash) => {
+  const run = (a: number, b: number, col: string, dash: number[]) => {
     x.beginPath();
     x.setLineDash(dash);
     x.strokeStyle = col;
-    for (let i = a; i <= b; i++) if (pts[i]) i > a && pts[i - 1] ? x.lineTo(...pts[i]) : x.moveTo(...pts[i]);
+    for (let i = a; i <= b; i++)
+      if (pts[i])
+        i > a && pts[i - 1] ? x.lineTo(...(pts[i] as [number, number])) : x.moveTo(...(pts[i] as [number, number]));
     x.stroke();
   };
   x.lineWidth = 2;

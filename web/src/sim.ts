@@ -23,20 +23,21 @@ export function sendCargo() {
   save.money -= shipCost();
   G.extra = 0;
   persist();
-  const hours = G.trans.h + (Math.random() < G.trans.risk ? G.trans.delay : 0);
+  const tr = G.trans!,
+    hours = tr.h + (Math.random() < tr.risk ? tr.delay : 0);
   G.phase = 'trip';
   G.view = 'globe';
-  G.trip = {p: 0, hours, startMs: Date.now(), event: Math.random() < 0.55, asked: false, road: G.trans.kind === 'road'};
+  G.trip = {p: 0, hours, startMs: Date.now(), event: Math.random() < 0.55, asked: false, road: tr.kind === 'road'};
   persistState();
   renderAll();
 }
 export function jumpTrip() {
-  G.trip.jump = true;
+  G.trip!.jump = true;
   tickTrip(0);
   persistState();
   renderAll();
 }
-export function tickTrip(dt) {
+export function tickTrip(dt: number) {
   const t = G.trip;
   if (!t || G.phase !== 'trip') return;
   if (t.jump) t.startMs = Date.now() - (t.hours * 3600000) / MULT(); // skip: the trip counts as done (also if an alert adds hours)
@@ -79,8 +80,8 @@ export function tickTrip(dt) {
 }
 
 /* ================= simulation ================= */
-function aiLineup(cls) {
-  const pick = a => a[Math.floor(Math.random() * a.length)];
+function aiLineup(cls: string) {
+  const pick = (a: string[]) => a[Math.floor(Math.random() * a.length)];
   if (cls === 'GTP') return [0, 0, 0].map(() => pick(['Platinum', 'Platinum', 'Gold']));
   if (cls === 'GTD PRO') return [0, 0, 0].map(() => pick(['Platinum', 'Gold']));
   if (cls === 'LMP2') return ['Bronze', pick(['Platinum', 'Gold', 'Silver']), pick(['Platinum', 'Gold', 'Silver'])];
@@ -117,6 +118,7 @@ export function makeCars() {
         noise: 1,
         limit: 0,
         forceStop: false,
+        skipChange: false,
         tired: 1,
         attack: false,
         driveT: [0, 0, 0],
@@ -126,13 +128,14 @@ export function makeCars() {
     }
   return cars;
 }
+export type Car = ReturnType<typeof makeCars>[number];
 export const FORM = 240,
   GRID_WAIT = 30; // formation lap ≈ 4 min (≈ 90 km/h behind the safety car), after 30 s on the grid; then a rolling start
 export function startRace() {
   const cars = makeCars(),
-    rain = [],
-    warns = [],
-    caut = [];
+    rain: number[][] = [],
+    warns: number[] = [],
+    caut: number[][] = [];
   if (Math.random() < 0.35) {
     const s = (4 + Math.random() * 5) * 3600;
     rain.push([s, s + (30 + Math.random() * 60) * 60]);
@@ -169,12 +172,12 @@ export function startRace() {
   persistState();
   renderAll();
 }
-export const raining = t => R.rain.some(([a, b]) => t >= a && t < b);
-export const cautionAt = t => R.caut.findIndex(([a, b]) => t >= a && t < b);
-export const tankOf = c => Math.floor(CLASSES[c.cls].tank / PRESETS[c.preset].fuel);
-export const lifeOf = c => 45 / PRESETS[c.preset].tyre;
-export const drv = c => c.lineup[c.driver];
-function lapTime(c) {
+export const raining = (t: number) => R.rain.some(([a, b]: number[]) => t >= a && t < b);
+export const cautionAt = (t: number) => R.caut.findIndex(([a, b]: number[]) => t >= a && t < b);
+export const tankOf = (c: Car) => Math.floor(CLASSES[c.cls].tank / PRESETS[c.preset].fuel);
+export const lifeOf = (c: Car) => 45 / PRESETS[c.preset].tyre;
+export const drv = (c: Car) => c.lineup[c.driver];
+function lapTime(c: Car) {
   const k = CLASSES[c.cls],
     p = PRESETS[c.preset],
     rain = raining(R.t);
@@ -188,11 +191,11 @@ function lapTime(c) {
   if (c.attack) l *= 0.997;
   return l * c.noise;
 }
-function addLog(s) {
+function addLog(s: string) {
   R.log.unshift(`${sebClock(raceMs(R.t)).slice(0, 5)} ${s}`);
   R.log = R.log.slice(0, 6);
 }
-function doPit(c, opts: {tyres?: boolean; change?: boolean; wets?: boolean} = {}) {
+function doPit(c: Car, opts: {tyres?: boolean; change?: boolean; wets?: boolean} = {}) {
   const y = cautionAt(R.t) >= 0,
     rain = raining(R.t);
   const tyres = opts.tyres || (c.wets !== rain && R.t > c.holdWets) || c.tyre + tankOf(c) > lifeOf(c) || c.forceStop;
@@ -223,7 +226,7 @@ function doPit(c, opts: {tyres?: boolean; change?: boolean; wets?: boolean} = {}
     );
   }
 }
-function onLap(c) {
+function onLap(c: Car) {
   c.laps++;
   c.fuel++;
   c.tyre++;
@@ -334,7 +337,7 @@ function onLap(c) {
     } else doPit(c);
   }
 }
-function damageEvt(c, why) {
+function damageEvt(c: Car, why: string) {
   c.damage = true;
   if (!c.me) return;
   const can = R.kit > 0;
@@ -350,7 +353,7 @@ function damageEvt(c, why) {
     }
   );
 }
-function globalEvents(prev) {
+function globalEvents(prev: number) {
   for (const w of R.warns)
     if (w > prev && w <= R.t)
       ask(
@@ -401,7 +404,7 @@ function globalEvents(prev) {
       }
     );
 }
-export function step(dt) {
+export function step(dt: number) {
   if (R.t < 0) {
     // grid and formation lap: no racing or events, but the formation lap burns fuel and tyres
     if (R.t < -FORM && R.t + dt >= -FORM) addLog('Formation lap behind the safety car.');
@@ -435,9 +438,11 @@ export function step(dt) {
   globalEvents(prev);
   if (R.t >= RACE) finish();
 }
-export const standings = cls =>
-  R.cars.filter(c => c.cls === cls).sort((a, b) => a.dnf - b.dnf || b.laps + b.dist - (a.laps + a.dist));
-export function prizeFor(pos, dnf, cls) {
+export const standings = (cls: string): Car[] =>
+  R.cars
+    .filter((c: Car) => c.cls === cls)
+    .sort((a: Car, b: Car) => +a.dnf - +b.dnf || b.laps + b.dist - (a.laps + a.dist));
+export function prizeFor(pos: number, dnf: boolean, cls: string) {
   if (dnf) return [0, 0];
   const t =
     [
@@ -451,7 +456,7 @@ function finish() {
   R.done = true;
   queue.length = 0;
   $('prompt').hidden = true;
-  const c = R.me,
+  const c: Car = R.me,
     bronze = c.lineup.map((d, i) => (d.r === 'Bronze' ? i : -1)).filter(i => i >= 0);
   R.penalty =
     bronze.length &&
@@ -498,7 +503,7 @@ export function renderResults() {
         });
       })
       .join('')}
-    <div class="grp">Your race</div>${c.lineup.map((d, i) => rowHTML({static: true, tag: RAT[d.r].tag, tg: RAT[d.r].s, t: esc(d.n), s: 'at the wheel', p: (c.driveT[i] / 3600).toFixed(1) + ' h'})).join('')}
+    <div class="grp">Your race</div>${c.lineup.map((d: Car['lineup'][number], i: number) => rowHTML({static: true, tag: RAT[d.r].tag, tg: RAT[d.r].s, t: esc(d.n), s: 'at the wheel', p: (c.driveT[i] / 3600).toFixed(1) + ' h'})).join('')}
     ${rowHTML({static: true, tag: 't-grey', tg: 'INFO', t: `${c.stint} stops`, s: `${R.caut.length} safety cars · ${R.rain.length ? 'there was rain' : 'dry race'}`})}</div>
     <div class="ft"><button class="cta" id="cta">Back to the paddock<small>money ${fmt(save.money)}</small></button></div>`;
   $('cta').onclick = toPaddock;
@@ -523,9 +528,12 @@ export function toPaddock() {
 }
 
 /* ================= alerts ================= */
-export const queue = [];
+/** A radio alert: option a = risky, b = safe (the default when time runs out). */
+type Opt = {t: string; d: string};
+type Ask = {title: string; text: string; a: Opt; b?: Opt | null};
+export const queue: {q: Ask; cb: (ch: 'a' | 'b') => void}[] = [];
 let pT0 = 0;
-function ask(q, cb) {
+function ask(q: Ask, cb: (ch: 'a' | 'b') => void) {
   if (CATCHUP) {
     const ch = q.b ? 'b' : 'a';
     cb(ch);
@@ -539,19 +547,19 @@ const ASK_MS = () => (G.dev ? 10000 : 300000);
 function showAsk() {
   const {q} = queue[0];
   pT0 = performance.now();
-  const opt = (k, o, tag, tg) =>
+  const opt = (k: string, o: Opt | null | undefined, tag: string, tg: string) =>
     o
       ? `<button class="jr" data-a="${k}"><span class="tg ${tag}">${tg}</span><span><span class="jt">${esc(o.t)}</span><br><span class="js">${esc(o.d)}</span></span></button>`
       : '';
   const p = $('prompt');
   p.hidden = false;
   p.innerHTML = `<div class="st"><span class="tg t-amber">RADIO</span><b class="jt" id="pTitle" style="color:var(--ink)">${esc(q.title)}</b></div><div class="js">${esc(q.text)}</div>${opt('a', q.a, 't-red', 'RISKY')}${opt('b', q.b, 't-green', 'SAFE')}<div class="tim"><i id="pTim"></i></div><div class="js" id="pLeft"></div>`;
-  p.querySelectorAll('[data-a]').forEach(b => (b.onclick = () => answer(b.dataset.a)));
+  p.querySelectorAll('[data-a]').forEach((b: HTMLElement) => (b.onclick = () => answer(b.dataset.a as 'a' | 'b')));
   const f = p.querySelector('[data-a]');
   if (f) f.focus({preventScroll: true});
 }
-function answer(ch) {
-  const {cb} = queue.shift();
+function answer(ch: 'a' | 'b') {
+  const {cb} = queue.shift()!;
   $('prompt').hidden = true;
   cb(ch);
   persistState();

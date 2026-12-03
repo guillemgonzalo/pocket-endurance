@@ -67,7 +67,7 @@ let planT = 0; // circuit camera
 let lastF = performance.now(),
   uiT = 0,
   saveT = 0;
-function lighting(ms, rain) {
+function lighting(ms: number, rain: boolean) {
   const h = sebHour(ms),
     night = Math.min(1, Math.max(0, nightF(h))),
     dusk = Math.min(1, Math.max(0, duskF(h)));
@@ -103,7 +103,7 @@ function fitSun() {
   }
   sky.position.copy(cam.position);
 }
-export function viewOffset(c) {
+export function viewOffset(c: THREE.PerspectiveCamera) {
   const side = $('side'),
     open = !side.hidden,
     wide = innerWidth > 760;
@@ -112,7 +112,7 @@ export function viewOffset(c) {
   if (ox || oy) c.setViewOffset(innerWidth, innerHeight, ox, oy, innerWidth, innerHeight);
   else c.clearViewOffset();
 }
-function frame(now) {
+function frame(now: number) {
   const dt = Math.min(0.1, (now - lastF) / 1000);
   lastF = now;
   if (G.phase === 'race' && R && !R.done) {
@@ -231,10 +231,10 @@ export function renderVM() {
             : {yaw: 0, pitch: 0.32, dist: 20}
       );
   vm.querySelectorAll('[data-vm]').forEach(
-    b =>
+    (b: HTMLElement) =>
       (b.onclick = () => {
         // AERIAL re-centres the circuit; TV again = next camera
-        const k = b.dataset.vm;
+        const k = b.dataset.vm!;
         if (k === 'tv') {
           if (G.cam === 'tv') VC.tv++;
           Object.assign(VC, {tvYaw: 0, tvPitch: 0, fov: 30});
@@ -261,7 +261,7 @@ export function renderAll() {
   }
 }
 function restore() {
-  let st = null;
+  let st: any = null;
   try {
     st = JSON.parse(localStorage.getItem('pe-state') || 'null');
   } catch (e) {}
@@ -281,7 +281,7 @@ function restore() {
     mode: g.mode || '',
     co: g.co || []
   });
-  const OLDT = {
+  const OLDT: Record<string, [string, string[]]> = {
     volvo: ['road', ['ridge']],
     actros: ['road', ['north']],
     a330f: ['air', ['ridge', 'skyvault', 'ridge']],
@@ -289,11 +289,11 @@ function restore() {
   }; // saves from before the transport companies
   if (g.trans && OLDT[g.trans]) [G.mode, G.co] = OLDT[g.trans];
   G.trans = plan();
-  const OLD = {Velocidad: 'Speed', Equilibrado: 'Balanced', Resistencia: 'Endurance'}; // presets of saves from before the English translation
+  const OLD: Record<string, string> = {Velocidad: 'Speed', Equilibrado: 'Balanced', Resistencia: 'Endurance'}; // presets of saves from before the English translation
   if (st.R) for (const c of st.R.cars) c.preset = PRESETS[c.preset] ? c.preset : OLD[c.preset] || 'Balanced';
   if (g.phase === 'race' && st.R) {
     setR(st.R);
-    R.me = R.cars.find(c => c.me);
+    R.me = R.cars.find((c: any) => c.me);
     G.phase = 'race';
     G.view = 'track';
     setCatchup(true);
@@ -306,7 +306,7 @@ function restore() {
     }
   } else if (g.phase === 'results' && st.R) {
     setR(st.R);
-    R.me = R.cars.find(c => c.me);
+    R.me = R.cars.find((c: any) => c.me);
     G.phase = 'results';
     G.cam = 'aerial';
   } else if ((g.phase === 'trip' || g.phase === 'arrived') && g.trip && G.trans) {
@@ -321,9 +321,9 @@ function restore() {
     }
   }
 }
-$('tags').addEventListener('pointerdown', e => {
-  const t = (e.target as Element).closest('[data-ci]');
-  if (t) setBase(CITIES.c[+t.dataset.ci], false);
+$('tags').addEventListener('pointerdown', (e: PointerEvent) => {
+  const t = (e.target as Element).closest<HTMLElement>('[data-ci]');
+  if (t) setBase(CITIES.c[Number(t.dataset.ci)], false);
 });
 addEventListener('pagehide', persistState);
 document.addEventListener('visibilitychange', () => {
