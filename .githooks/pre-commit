@@ -1,6 +1,6 @@
 #!/bin/sh
 # Fast (< 5 s): Python lint and types, game code format and types. Skip in a hurry: git commit --no-verify
 set -e
-uv run --group dev ruff check src tests
-uv run --group dev ty check src tests
+uv run --group dev ruff check src
+uv run --group dev ty check src
 if [ -d node_modules ]; then npm run -s format:check && npm run -s check; fi

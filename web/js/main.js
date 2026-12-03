@@ -319,4 +319,4 @@ window.PE = {
   get R() {
     return R;
   }
-}; // for tests (tests/smoke.py) and the console
+}; // for tests (tests/smoke.mjs) and the console

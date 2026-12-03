@@ -20,9 +20,9 @@ jobs:
           enable-cache: true
       - run: uv sync --group dev
       - name: ruff
-        run: uv run ruff check src tests
+        run: uv run ruff check src
       - name: ty
-        run: uv run ty check src tests
+        run: uv run ty check src
       - name: Balance simulator
         run: uv run pe-sim --runs 30 --seed 1
 
@@ -54,11 +54,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - run: uv sync --group dev
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - name: Install Chromium
-        run: uv run playwright install chromium
+        run: npx playwright install chromium
       - name: Smoke test
-        run: uv run python tests/smoke.py test-results
+        run: npm run smoke -- test-results
       - name: Screenshots
         if: always()
         uses: actions/upload-artifact@v5
