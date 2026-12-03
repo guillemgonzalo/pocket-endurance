@@ -1,16 +1,22 @@
 {
   "private": true,
+  "type": "module",
   "scripts": {
     "check": "tsc -p .",
-    "format": "prettier --write web/index.html web/style.css web/js globals.d.ts scripts tests",
-    "format:check": "prettier --check web/index.html web/style.css web/js globals.d.ts scripts tests",
-    "serve": "node scripts/serve.mjs",
-    "smoke": "node tests/smoke.mjs"
+    "format": "prettier --write web/index.html web/style.css web/src globals.d.ts vite.config.js tests",
+    "format:check": "prettier --check web/index.html web/style.css web/src globals.d.ts vite.config.js tests",
+    "serve": "vite",
+    "smoke": "vite build && node tests/smoke.mjs",
+    "build": "vite build"
   },
   "devDependencies": {
     "@types/three": "0.128.0",
     "playwright": "1.65.2",
     "prettier": "3.10.2",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vite": "8.4.1"
+  },
+  "dependencies": {
+    "three": "0.128.0"
   }
 }

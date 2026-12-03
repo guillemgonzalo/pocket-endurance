@@ -2,8 +2,8 @@
 
     uv run pe-data fetch               elevation + OSM + OurAirports + Blue Marble (only what is missing) and builds web/
     uv run pe-data fetch --force       downloads everything again
-    uv run pe-data terrain             rebuilds web/terrain.js from data/raw/
-    uv run pe-data airports            rebuilds web/airports.js from data/raw/airports.csv
+    uv run pe-data terrain             rebuilds web/public/terrain.js from data/raw/
+    uv run pe-data airports            rebuilds web/public/airports.js from data/raw/airports.csv
 """
 import argparse
 import csv
@@ -16,7 +16,7 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ET
 
-from . import RAW, WEB
+from . import RAW, SRC, WEB
 
 UA = {"User-Agent": "pocket-endurance/0.1 (prototipo)"}
 
@@ -106,7 +106,7 @@ def fetch(force=False):
     ok &= download(CITIES_URL, RAW / "places.geojson", force)
     if not ok:
         raise SystemExit("Downloads missing. Run `uv run pe-data fetch` again: it only fetches what is missing.")
-    print("Building web/:")
+    print("Building web/public/:")
     build_terrain()
     build_airports()
     build_earth()
@@ -115,7 +115,7 @@ def fetch(force=False):
 
 
 def build_airports():
-    """web/airports.js: ap = [lat, lon, ICAO code, tier]. The tier decides from which zoom it shows on the map:
+    """web/public/airports.js: ap = [lat, lon, ICAO code, tier]. The tier decides from which zoom it shows on the map:
     0 = large, 1 = medium with scheduled flights, 2 = other medium and small ones with scheduled flights."""
     ap, key = [], {}
     with open(RAW / "airports.csv", encoding="utf-8") as f:
@@ -151,14 +151,14 @@ def globe_gain(img, r=.25):
 
 
 def build_earth():
-    """web/earth.jpg: Blue Marble scaled down to 4096×2048 (the game draws it with sharp pixels)."""
+    """web/public/earth.jpg: Blue Marble scaled down to 4096×2048 (the game draws it with sharp pixels)."""
     from PIL import Image
 
     out = WEB / "earth.jpg"
     Image.open(RAW / "earth" / "bluemarble.jpg").convert("RGB").resize((4096, 2048), Image.Resampling.LANCZOS).save(
         out, quality=86)
     print(f"Earth -> {out} ({out.stat().st_size / 1024:.0f} KB)")
-    # detail tiles web/earth/<row>_<column>.jpg, the game loads only the ones it sees when zooming in
+    # detail tiles web/public/earth/<row>_<column>.jpg, the game loads only the ones it sees when zooming in
     Image.MAX_IMAGE_PIXELS = None
     hi = Image.open(RAW / "earth" / "bluemarble_21600.jpg").convert("RGB")
     cols, rows, px = DETAIL
@@ -169,7 +169,7 @@ def build_earth():
             hi.crop((c * tw, r * th, (c + 1) * tw, (r + 1) * th)).resize((px, px), Image.Resampling.LANCZOS).save(
                 WEB / "earth" / f"{r}_{c}.jpg", quality=82)
     size = sum(f.stat().st_size for f in (WEB / "earth").glob("*.jpg"))
-    print(f"Detail tiles -> web/earth/ ({cols * rows}, {size / 2**20:.0f} MB)")
+    print(f"Detail tiles -> web/public/earth/ ({cols * rows}, {size / 2**20:.0f} MB)")
     # coastlines and borders as lines (the game draws them sharp at any zoom)
     lines = []
     for name in BORDER_FILES:
@@ -219,7 +219,7 @@ def _osrm_km(srcs, dsts):
 
 
 def build_cities():
-    """web/cities.js: c = [name, country, lat, lon, road km to Sebring (0 = no road),
+    """web/public/cities.js: c = [name, country, lat, lon, road km to Sebring (0 = no road),
     departure airport (ICAO), road km to it]; mco = km Orlando → Sebring.
     Routes come from OSRM (OpenStreetMap) and are cached in data/raw/routes.json so they are not repeated."""
     feats = json.loads((RAW / "places.geojson").read_text(encoding="utf-8"))["features"]
@@ -277,9 +277,9 @@ EXT, TILE, LEVELS = 3072, 512, 5  # tiled ground: [-EXT, EXT]², 5-level pyramid
 
 
 def track_svg_points(n=400):
-    """Evenly spaced points of the TRACK path in web/js/track.js (absolute M, L, Q, Z only)."""
-    m = re.search(r"const TRACK =\s*'([^']+)'", (WEB / "js" / "track.js").read_text())
-    assert m, "const TRACK not found in web/js/track.js"
+    """Evenly spaced points of the TRACK path in web/src/track.js (absolute M, L, Q, Z only)."""
+    m = re.search(r"const TRACK =\s*'([^']+)'", (SRC / "track.js").read_text())
+    assert m, "const TRACK not found in web/src/track.js"
     d = m.group(1)
     tok = re.findall(r"[MLQZ]|-?[\d.]+", d)
     pts, i, cur = [], 0, 0j
@@ -543,7 +543,7 @@ def build_terrain():
                         left, on = 0.0, not on
         return img
 
-    # a single ground painted at leaf resolution, cut into a pyramid: web/ground/<level>_<column>_<row>.jpg
+    # a single ground painted at leaf resolution, cut into a pyramid: web/public/ground/<level>_<column>_<row>.jpg
     # (level 0 = everything in one tile; the game loads only those near the camera, more detail the closer)
     full = TILE * 2 ** (LEVELS - 1)
     ph = ortho("sebring_all", EXT, full, scale * 2 * EXT / full)
@@ -607,9 +607,9 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("fetch", help="downloads elevation, OpenStreetMap and airports")
     f.add_argument("--force", action="store_true", help="also re-downloads what is already there")
-    sub.add_parser("airports", help="rebuilds web/airports.js")
-    sub.add_parser("terrain", help="builds web/terrain.js (elevation + OSM around the circuit)")
-    sub.add_parser("cities", help="builds web/cities.js (cities + road routes with OSRM)")
+    sub.add_parser("airports", help="rebuilds web/public/airports.js")
+    sub.add_parser("terrain", help="builds web/public/terrain.js (elevation + OSM around the circuit)")
+    sub.add_parser("cities", help="builds web/public/cities.js (cities + road routes with OSRM)")
     a = ap.parse_args()
     if a.cmd == "fetch":
         fetch(a.force)

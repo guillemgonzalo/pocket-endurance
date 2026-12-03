@@ -1,3 +1,34 @@
+import * as THREE from 'three';
+import './update';
+import {$, ICON, PRESETS, RACE, STEPS, plan} from './data';
+import {G, MULT, R, duskF, nightF, persistState, raceMs, save, sebHour, setCatchup, setR} from './save';
+import {miniSVG, renderIcons, renderRaceUI, renderSide, renderTL, setBase} from './ui';
+import {raining, startRace, step, tickPrompt, tickTrip} from './sim';
+import {
+  CAR_S,
+  GROUND,
+  N,
+  PTS,
+  SUN_DIR,
+  TVS,
+  buildCars,
+  cam,
+  carObjs,
+  carWorld,
+  classMat,
+  fog,
+  groundY,
+  hemi,
+  playerMat,
+  preview,
+  renderer,
+  resize,
+  sky,
+  sun,
+  tmpV0,
+  track
+} from './track';
+import {AMAX, buildMap, clampN, drag, drawRoute, frameGlobe, paintEarth, renderMapUI} from './globe';
 /* ================= loop ================= */
 const skyK = new THREE.Color(255 / 0x8f, 255 / 0xc3, 255 / 0xe8),
   skyDay = new THREE.Color(0x8fc3e8),
@@ -5,7 +36,7 @@ const skyK = new THREE.Color(255 / 0x8f, 255 / 0xc3, 255 / 0xe8),
   skyNight = new THREE.Color(0x0c1330),
   skyRain = new THREE.Color(0x7b8794),
   tmpC = new THREE.Color();
-const VC = {
+export const VC = {
     tv: 0,
     tvYaw: 0,
     tvPitch: 0,
@@ -72,7 +103,7 @@ function fitSun() {
   }
   sky.position.copy(cam.position);
 }
-function viewOffset(c) {
+export function viewOffset(c) {
   const side = $('side'),
     open = !side.hidden,
     wide = innerWidth > 760;
@@ -169,7 +200,7 @@ function frame(now) {
   }
   requestAnimationFrame(frame);
 }
-function renderVM() {
+export function renderVM() {
   // view menu at the bottom centre of the 3D area
   const vm = $('vmenu'),
     side = $('side'),
@@ -221,7 +252,7 @@ function renderVM() {
   );
   $('plan').hidden = G.view !== 'track' || G.cam !== 'map';
 }
-function renderAll() {
+export function renderAll() {
   renderIcons();
   renderSide();
   renderMapUI();
@@ -264,20 +295,20 @@ function restore() {
   const OLD = {Velocidad: 'Speed', Equilibrado: 'Balanced', Resistencia: 'Endurance'}; // presets of saves from before the English translation
   if (st.R) for (const c of st.R.cars) c.preset = PRESETS[c.preset] ? c.preset : OLD[c.preset] || 'Balanced';
   if (g.phase === 'race' && st.R) {
-    R = st.R;
+    setR(st.R);
     R.me = R.cars.find(c => c.me);
     G.phase = 'race';
     G.view = 'track';
-    CATCHUP = true;
+    setCatchup(true);
     const target = Math.min(RACE, ((Date.now() - R.startMs) / 1000) * MULT());
     while (R.t < target - 1e-6 && !R.done) step(Math.min(10, target - R.t));
-    CATCHUP = false;
+    setCatchup(false);
     if (R.done) {
       G.phase = 'results';
       G.cam = 'aerial';
     }
   } else if (g.phase === 'results' && st.R) {
-    R = st.R;
+    setR(st.R);
     R.me = R.cars.find(c => c.me);
     G.phase = 'results';
     G.cam = 'aerial';
@@ -286,10 +317,10 @@ function restore() {
     G.phase = g.phase;
     G.view = g.phase === 'trip' ? 'globe' : 'track';
     if (G.phase === 'trip') {
-      CATCHUP = true;
+      setCatchup(true);
       tickTrip(0);
       tickTrip(0);
-      CATCHUP = false;
+      setCatchup(false);
     }
   }
 }

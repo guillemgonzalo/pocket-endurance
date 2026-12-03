@@ -10,8 +10,8 @@ You need [Node.js](https://nodejs.org/) 22 and [uv](https://docs.astral.sh/uv/) 
 
 ```bash
 cd ~/Documents/pocket_endurance
-npm ci               # game tools (dev only, the game itself needs none)
-npm run serve        # starts the game at http://localhost:8000 and opens the browser
+npm ci               # three.js and the game tools
+npm run serve        # starts the game at http://localhost:8000 (Vite, reloads on save) and opens the browser
 ```
 
 The game (money, transport, race) is saved in that browser and keeps advancing with the page closed. To test without waiting hours: Menu → "Time ×60".
@@ -20,12 +20,13 @@ The game (money, transport, race) is saved in that browser and keeps advancing w
 
 | Command | What it does |
 | --- | --- |
-| `npm run serve` | Serves the game locally (`-- --port 8080 --no-open`) |
+| `npm run serve` | Serves the game locally with Vite (`-- --port 8080 --open false`) |
+| `npm run build` | Builds the game into `dist/` (what GitHub Pages publishes) |
 | `uv run pe-sim --runs 150` | Balance Monte Carlo: positions, podiums and money by preset |
 | `uv run pe-sim --options 150` | Effect of each risky decision on its own |
 | `uv run pe-data fetch` | Downloads elevation (AWS Terrain Tiles), OpenStreetMap and OurAirports |
-| `uv run pe-data airports` | Rebuilds `web/airports.js` from the downloaded data |
-| `uv run pe-data cities` | Rebuilds `web/cities.js` (cities + road km via OSRM, resumable cache) |
+| `uv run pe-data airports` | Rebuilds `web/public/airports.js` from the downloaded data |
+| `uv run pe-data cities` | Rebuilds `web/public/cities.js` (cities + road km via OSRM, resumable cache) |
 
 ## Layout
 
@@ -34,10 +35,11 @@ pyproject.toml            uv project: dependencies and commands
 src/pocket_endurance/     Python package
   sim.py                  balance simulator
   data.py                 real data download and preparation
-web/                      the game: index.html (markup), style.css, js/ (one classic script per topic,
-                          loaded in order, no build step), three.js and world data
-package.json              game code tools: local server, Prettier, type checks (tsc over JSDoc, globals.d.ts), smoke test
-scripts/serve.mjs         local game server (Node, no dependencies)
+web/                      the game: index.html (markup), style.css
+  src/                    game code, one ES module per topic (entry: main.js), bundled by Vite
+  public/                 world data served as is (terrain, ground, globe imagery, cities, airports, updates.json)
+package.json              three.js and the game tools: Vite, Prettier, type checks (tsc over JSDoc, globals.d.ts), smoke test
+vite.config.js            build: web/ → dist/
 tests/smoke.mjs           game smoke test in Chromium (Playwright)
 .github/workflows/ci.yml  CI: ruff, ty, simulator, Prettier, tsc and smoke test
 .githooks/                pre-commit (ruff + ty, Prettier + tsc) and pre-push (simulator + smoke test)
@@ -49,7 +51,7 @@ docs/                     data sources and notes
 
 - `pillow`: reads the elevation tiles (Terrarium PNG).
 - Group `dev`: `ruff` and `ty`.
-- npm (dev only, the game itself needs none): `playwright` (in-browser game tests), `prettier`, `typescript` and `@types/three` 0.128.
+- npm: `three` 0.128 (the only game dependency); dev: `vite`, `playwright` (in-browser game tests), `prettier`, `typescript` and `@types/three` 0.128.
 
 ## Development
 
@@ -65,10 +67,10 @@ git config core.hooksPath .githooks   # once: checks before every commit and pus
 | `uv run ruff check src` | Python lint |
 | `uv run ty check src` | Python types |
 | `npm run format:check` | Game code format (Prettier; `npm run format` fixes it) |
-| `npm run check` | Game code types (tsc over the JSDoc in `web/js/`) |
-| `npm run smoke` | The game loads and goes through globe, race and every camera without JS errors or missing files; screenshots in `test-results/`. On Mac it uses the GPU (≈ 20 s); without a GPU, the CPU (≈ 2 min) |
+| `npm run check` | Game code types (tsc over the JSDoc in `web/src/`) |
+| `npm run smoke` | Builds, then the game loads and goes through globe, race and every camera without JS errors or missing files; screenshots in `test-results/`. On Mac it uses the GPU (≈ 20 s); without a GPU, the CPU (≈ 2 min) |
 
-Branches: `main` is always playable. Each change goes on its own branch (`feat/…`, `fix/…`) and lands through a pull request (rebase only) once CI passes. Every change the player notices goes at the top of `web/updates.json` (the smoke test checks the format).
+Branches: `main` is always playable. Each change goes on its own branch (`feat/…`, `fix/…`) and lands through a pull request (rebase only) once CI passes. Every change the player notices goes at the top of `web/public/updates.json` (the smoke test checks the format).
 
 ## Design document
 

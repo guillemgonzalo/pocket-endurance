@@ -1,12 +1,7 @@
 // Update notice: compares the updates.json version (and the game files' dates) with the loaded one.
 // Reloading loses nothing: the game is saved on pagehide and real time is recalculated on return.
 (() => {
-  const FILES = [
-      'index.html',
-      'style.css',
-      'terrain.js',
-      ...['data', 'save', 'ui', 'sim', 'track', 'globe', 'main'].map(n => 'js/' + n + '.js')
-    ],
+  const FILES = ['index.html', 'terrain.js'], // a new build changes index.html (hashed script names)
     box = document.getElementById('upd');
   let base = null,
     skip = '';

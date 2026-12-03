@@ -2,12 +2,12 @@
 //
 //     npm run smoke [-- screenshots_dir]
 //
-// Serves web/ on a free port, opens the game, goes through globe, race and every camera view, and fails
-// (exit 1) on JavaScript errors, local files that don't load, black screens or a malformed web/updates.json.
+// Serves the build (dist/, npm run build) on a free port, opens the game, goes through globe, race and every camera view, and fails
+// (exit 1) on JavaScript errors, local files that don't load, black screens or a malformed web/public/updates.json.
 // Leaves screenshots in the folder (test-results/ by default).
 import {readFileSync, mkdirSync} from 'node:fs';
 import {chromium} from 'playwright';
-import {server} from '../scripts/serve.mjs';
+import {preview} from 'vite';
 
 const OUT = process.argv[2] || 'test-results';
 const MAC = process.platform === 'darwin';
@@ -21,7 +21,7 @@ const SAVE = {
 const errs = [];
 
 function checkUpdates() {
-  const ups = JSON.parse(readFileSync(new URL('../web/updates.json', import.meta.url), 'utf8'));
+  const ups = JSON.parse(readFileSync(new URL('../web/public/updates.json', import.meta.url), 'utf8'));
   for (const u of ups)
     if (
       !/^\d{4}-\d{2}-\d{2}\.\d+$/.test(u.v) ||
@@ -59,8 +59,8 @@ async function shot(pg, name) {
 
 checkUpdates();
 mkdirSync(OUT, {recursive: true});
-await new Promise(r => server.listen(0, '127.0.0.1', r));
-const base = `http://localhost:${server.address().port}`;
+const server = await preview({preview: {port: 0, open: false}, logLevel: 'warn'});
+const base = server.resolvedUrls.local[0].replace(/\/$/, '');
 // Mac: GPU via Metal (≈ 16 ms/frame). No GPU (CI Linux): SwiftShader on CPU (≈ 1 s/frame)
 const b = await chromium.launch(
   MAC
@@ -116,7 +116,7 @@ try {
   if ((await pg.evaluate('PE.G.phase')) !== 'race') errs.push('startRace did not start the race');
 } finally {
   await b.close();
-  server.close();
+  await server.close();
 }
 console.log(errs.join('\n') || `OK: no errors (screenshots in ${OUT})`);
 process.exit(errs.length ? 1 : 0);

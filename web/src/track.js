@@ -1,7 +1,11 @@
+import * as THREE from 'three';
+import {$, CLASSES, LIVERIES} from './data';
+import {G, R} from './save';
+import {FORM, makeCars} from './sim';
 /* ================= 3D: circuit ================= */
-const TRACK =
+export const TRACK =
   'M335 497L545 500Q610 498 628 465Q640 440 636 400L632 285Q630 215 618 205Q600 198 585 195Q560 175 530 172Q505 175 490 200Q450 290 380 320Q330 335 250 336L90 338Q62 340 58 325Q56 305 70 290L90 245Q110 205 140 192Q200 165 250 148Q270 135 345 65Q380 30 400 18Q412 15 425 35Q445 60 470 62Q500 75 540 70Q580 55 610 42L680 40Q692 45 690 70L688 280Q688 310 700 330L790 450Q805 475 790 500L770 600Q760 630 730 632L210 632Q140 632 112 600Q95 575 108 530Q120 505 170 500Z';
-const N = 900,
+export const N = 900,
   PTS = [],
   NOR = [];
 {
@@ -28,20 +32,20 @@ const N = 900,
   }
   svg.remove();
 }
-function trackPoint2D(c) {
+export function trackPoint2D(c) {
   if (c.pit > 0) return [362 + ((c.num * 23) % 170), 525];
   const f = (((c.dist % 1) + 1) % 1) * N,
     i = Math.floor(f) % N;
   return [PTS[i].sx, PTS[i].sy];
 }
 
-const renderer = new THREE.WebGLRenderer({canvas: $('gl'), antialias: true}); // like Pocket Pilots: rendered at low resolution WITH antialias and scaled up in blocks: big pixels, no jagged edges renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap; // hard pixelated shadows
+export const renderer = new THREE.WebGLRenderer({canvas: $('gl'), antialias: true}); // like Pocket Pilots: rendered at low resolution WITH antialias and scaled up in blocks: big pixels, no jagged edges renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap; // hard pixelated shadows
 const PIX = 0.42;
-const track = new THREE.Scene(),
+export const track = new THREE.Scene(),
   globe = new THREE.Scene();
-const cam = new THREE.PerspectiveCamera(55, 1, 1, 6000),
+export const cam = new THREE.PerspectiveCamera(55, 1, 1, 6000),
   gcam = new THREE.PerspectiveCamera(40, 1, 1, 5000);
-function resize() {
+export function resize() {
   renderer.setPixelRatio(PIX * Math.min(2, devicePixelRatio || 1));
   renderer.setSize(innerWidth, innerHeight, false);
   cam.aspect = gcam.aspect = innerWidth / innerHeight;
@@ -49,14 +53,14 @@ function resize() {
   gcam.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
-const sun = new THREE.DirectionalLight(0xffffff, 1);
+export const sun = new THREE.DirectionalLight(0xffffff, 1);
 sun.position.set(-300, 500, 200);
 track.add(sun, sun.target);
-const SUN_DIR = new THREE.Vector3(-0.45, 0.75, 0.3).normalize();
+export const SUN_DIR = new THREE.Vector3(-0.45, 0.75, 0.3).normalize();
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.bias = -0.0003;
-const sky = (() => {
+export const sky = (() => {
   // sky dome: gradient + blurred clouds, follows the camera
   const m = new THREE.Mesh(
     new THREE.SphereGeometry(4500, 24, 12),
@@ -93,9 +97,9 @@ const sky = (() => {
   track.add(m);
   return m;
 })();
-const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x3a5a2a, 0.65);
+export const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x3a5a2a, 0.65);
 track.add(hemi);
-const fog = new THREE.Fog(0x8fc3e8, 350, 1500);
+export const fog = new THREE.Fog(0x8fc3e8, 350, 1500);
 track.fog = fog;
 function canvasTex(w, h, draw, rep) {
   const cv = document.createElement('canvas');
@@ -110,10 +114,10 @@ function canvasTex(w, h, draw, rep) {
   }
   return t;
 }
-const tmpV0 = new THREE.Vector3(),
+export const tmpV0 = new THREE.Vector3(),
   tmpS = new THREE.Vector3();
 let seed = 7;
-const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+export const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const photo = f => {
   const t = new THREE.TextureLoader().load(f);
   t.magFilter = THREE.NearestFilter;
@@ -123,8 +127,8 @@ const photo = f => {
 const TINT = new THREE.Color(...TERRAIN.tint),
   TREE_C = new THREE.Color(0x2f5a22).multiply(TINT); // Blue Marble tone (real colours)
 const GROUND_K = 0xb9b9b9; // sun + sky light brightens: this way the ground shows its texture colour (same as on the globe)
-/* real terrain: AWS Terrain Tiles elevation + OpenStreetMap, already in scene coordinates (web/terrain.js, `uv run pe-data terrain`) */
-const TER = window.TERRAIN,
+/* real terrain: AWS Terrain Tiles elevation + OpenStreetMap, already in scene coordinates (web/public/terrain.js, `uv run pe-data terrain`) */
+export const TER = window.TERRAIN,
   RELIEF = 2; // RELIEF: vertical exaggeration, Sebring is almost flat (−5/+2 m)
 for (let j = 0, G = TER.grid; j < G; j++)
   for (let i = 0; i < G; i++) {
@@ -133,7 +137,7 @@ for (let j = 0, G = TER.grid; j < G; j++)
       t = Math.min(1, e);
     TER.h[j * G + i] = TER.h[j * G + i] * t - (TER.scale / RELIEF) * (1 - t);
   }
-function groundY(x, z) {
+export function groundY(x, z) {
   const G1 = TER.grid - 1,
     fx = Math.min(Math.max(((x + TER.half) / (2 * TER.half)) * G1, 0), G1 - 1e-3),
     fz = Math.min(Math.max(((z + TER.half) / (2 * TER.half)) * G1, 0), G1 - 1e-3);
@@ -147,9 +151,9 @@ function groundY(x, z) {
     TER.scale
   );
 }
-/* tiled ground (web/ground/<level>_<col>_<row>.jpg, `pe-data terrain`): a single painted ground as a pyramid.
+/* tiled ground (web/public/ground/<level>_<col>_<row>.jpg, `pe-data terrain`): a single painted ground as a pyramid.
    Near the camera the more detailed tiles load; while they arrive the level above shows (no holes or seams) */
-const GROUND = (() => {
+export const GROUND = (() => {
   const [LV, TP] = TER.tile,
     E = TER.far,
     S = 32,
@@ -352,7 +356,7 @@ function pitPoint(t) {
 }
 // fixed TV cameras, placed like a broadcast: platforms outside the 6 tightest corners (≈ 55 m from the track),
 // finish line from the grandstand side (opposite the pits) and pit entry/exit from the wall, between pit lane and track; 8 units (≈ 13 m) high
-const TVS = (() => {
+export const TVS = (() => {
   let cx = 0,
     cz = 0;
   for (const p of PTS) {
@@ -465,20 +469,20 @@ const TVS = (() => {
   track.add(tm, km);
 }
 /* cars */
-const CAR_S = 0.29; // real scale: 10×5 units ×0.29 ×1.607 m ≈ 4.7 × 2.3 m (a GT)
+export const CAR_S = 0.29; // real scale: 10×5 units ×0.29 ×1.607 m ≈ 4.7 × 2.3 m (a GT)
 const carGeo = new THREE.BoxGeometry(10, 3, 5),
   cabGeo = new THREE.BoxGeometry(4.5, 2.2, 4),
   cabMat = new THREE.MeshLambertMaterial({color: 0x15181d});
-const classMat = {};
+export const classMat = {};
 for (const [k, c] of Object.entries(CLASSES))
   classMat[k] = new THREE.MeshLambertMaterial({color: c.col, emissive: 0x000000});
-const playerMat = new THREE.MeshLambertMaterial({color: LIVERIES[0].c});
-let carObjs = [],
+export const playerMat = new THREE.MeshLambertMaterial({color: LIVERIES[0].c});
+export let carObjs = [],
   preview = [];
-function paintPlayer() {
+export function paintPlayer() {
   playerMat.color.set(LIVERIES[G.livery].c);
 }
-function buildCars() {
+export function buildCars() {
   carObjs.forEach(o => track.remove(o.g));
   carObjs = [];
   const list = R ? R.cars : makeCars();
@@ -509,7 +513,7 @@ function boxPoint(i) {
   }
   return {x: p.x + nx * 4 * PSIDE, z: p.z + nz * 4 * PSIDE, h: p.h};
 }
-function carWorld(c, i) {
+export function carWorld(c, i) {
   if (!R || R.done || c.dnf || c.pit > 0) return boxPoint(i); // before the start, after the flag, retired or stopping: in its garage
   const d = R.t < 0 ? c.dist - 1 + Math.max(0, 1 + R.t / FORM) : c.dist; // formation lap: the whole field one lap behind its grid slot, at the same pace
   const f = (((d % 1) + 1) % 1) * N,

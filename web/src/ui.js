@@ -1,5 +1,68 @@
+import {
+  $,
+  AIRLINES,
+  CLASSES,
+  DRIVERS,
+  ICON,
+  KITS,
+  LIC,
+  LIVERIES,
+  MCO,
+  PRESETS,
+  RACE,
+  RAT,
+  RULES,
+  STEPS,
+  TRUCKS,
+  airLeg,
+  esc,
+  fmt,
+  km0,
+  legsOf,
+  modes,
+  plan,
+  truckLeg
+} from './data';
+import {
+  G,
+  MULT,
+  R,
+  canStep,
+  entryCost,
+  hm,
+  isNight,
+  kitObj,
+  licLevel,
+  lineupError,
+  persist,
+  persistState,
+  raceMs,
+  save,
+  sebClock,
+  setSave,
+  shipCost
+} from './save';
+import {
+  FORM,
+  cautionAt,
+  drv,
+  jumpTrip,
+  lifeOf,
+  prizeFor,
+  queue,
+  raining,
+  renderResults,
+  sendCargo,
+  standings,
+  startRace,
+  tankOf,
+  toPaddock
+} from './sim';
+import {PTS, TRACK, paintPlayer, trackPoint2D} from './track';
+import {buildRoute, raceOn} from './globe';
+import {renderAll, renderVM} from './main';
 /* ================= interface: top-left buttons ================= */
-function renderIcons() {
+export function renderIcons() {
   const btn = (id, ic, label, on) =>
     `<button class="ib ${on ? 'on' : ''}" data-ib="${id}" aria-label="${label}">${ICON[ic]}<span>${label}</span></button>`;
   $('ibs').innerHTML =
@@ -141,7 +204,7 @@ function renderMenu() {
         return renderMenu();
       }
       G.armReset = 0;
-      save = {money: 150000, points: 0, base: null, team: '', boss: ''};
+      setSave({money: 150000, points: 0, base: null, team: '', boss: ''});
       persist();
       buildRoute();
       G.menu = '';
@@ -152,17 +215,17 @@ function renderMenu() {
 }
 
 /* ================= interface: side panel ================= */
-function header(code, name, money, sub) {
+export function header(code, name, money, sub) {
   return `<div class="hd"><span class="code">${code}</span><span class="nm">${name}</span><span class="money">${money}</span></div><div class="sub">${sub}</div>`;
 }
-function rowHTML(o) {
+export function rowHTML(o) {
   return `<button class="jr ${o.sel ? 'sel' : ''} ${o.static ? 'static' : ''}" ${o.data || ''} ${o.dis ? 'disabled' : ''}>
     <span class="tg ${o.tag}">${o.tg}</span>
     <span><span class="jt">${o.t}${o.em ? `<em>${o.em}</em>` : ''}</span><br><span class="js">${o.s || ''}</span></span>
     <span class="jp">${o.p || ''}${o.ps ? `<small>${o.ps}</small>` : ''}</span>
     ${o.ch && o.ch.length ? `<span class="chips">${o.ch.map(([k, x]) => `<span class="ch ${k}">${x}</span>`).join('')}</span>` : ''}</button>`;
 }
-function renderSide() {
+export function renderSide() {
   const side = $('side');
   if (G.phase === 'race') {
     side.hidden = !G.showBoard;
@@ -495,7 +558,7 @@ function bindPicker() {
   q.oninput = show;
   show();
 }
-function setBase(c, recenter = true) {
+export function setBase(c, recenter = true) {
   // tapped on the map: the camera stays put
   save.base = {n: c[0], cc: c[1], lat: c[2], lon: c[3], road: c[4], ap: c[5], apKm: c[6], code: c[5]};
   G.trans = null;
@@ -581,7 +644,7 @@ function tripRows() {
 }
 
 /* ================= interface: top left ================= */
-function renderTL() {
+export function renderTL() {
   let h = '';
   if (G.phase === 'paddock') {
     const HINT = {
@@ -604,7 +667,7 @@ function renderTL() {
 }
 
 /* ================= race HUD ================= */
-function renderRaceUI() {
+export function renderRaceUI() {
   const c = R.me,
     k = CLASSES[c.cls],
     st = standings(c.cls),
@@ -660,7 +723,7 @@ function renderRaceUI() {
   };
   if (G.showBoard) renderBoard();
 }
-function miniSVG(cars = R.cars, big) {
+export function miniSVG(cars = R.cars, big) {
   const me = cars.find(c => c.me),
     dots = cars
       .filter(c => !c.dnf)
