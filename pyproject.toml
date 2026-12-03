@@ -10,7 +10,6 @@ dependencies = [
 ]
 
 [project.scripts]
-pe-sim = "pocket_endurance.sim:main"
 pe-data = "pocket_endurance.data:main"
 
 [dependency-groups]

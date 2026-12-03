@@ -1,4 +1,4 @@
-"""Pocket Endurance: project tools (simulator and world data)."""
+"""Pocket Endurance: world data tools."""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -7,7 +7,8 @@
     "lib": ["es2022", "dom", "dom.iterable"],
     "types": [],
     "skipLibCheck": true,
-    "strict": true
+    "strict": true,
+    "allowImportingTsExtensions": true
   },
-  "include": ["web/src/*.ts", "globals.d.ts"]
+  "include": ["web/src/*.ts", "scripts/*.ts", "globals.d.ts"]
 }
