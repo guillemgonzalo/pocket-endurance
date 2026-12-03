@@ -277,9 +277,9 @@ EXT, TILE, LEVELS = 3072, 512, 5  # tiled ground: [-EXT, EXT]², 5-level pyramid
 
 
 def track_svg_points(n=400):
-    """Evenly spaced points of the TRACK path in web/index.html (absolute M, L, Q, Z only)."""
-    m = re.search(r"const TRACK = '([^']+)'", (WEB / "index.html").read_text())
-    assert m, "const TRACK not found in web/index.html"
+    """Evenly spaced points of the TRACK path in web/js/track.js (absolute M, L, Q, Z only)."""
+    m = re.search(r"const TRACK =\s*'([^']+)'", (WEB / "js" / "track.js").read_text())
+    assert m, "const TRACK not found in web/js/track.js"
     d = m.group(1)
     tok = re.findall(r"[MLQZ]|-?[\d.]+", d)
     pts, i, cur = [], 0, 0j
