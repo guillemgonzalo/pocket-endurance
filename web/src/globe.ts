@@ -456,14 +456,14 @@ addEventListener('pointermove', e => {
       VC.ax = clampN(VC.ax + fz * dx * s + (fx * dy * s) / Math.max(0.3, Math.sin(VC.apitch)), -TER.far, TER.far);
       VC.az = clampN(VC.az - fx * dx * s + (fz * dy * s) / Math.max(0.3, Math.sin(VC.apitch)), -TER.far, TER.far);
     } else if (G.cam === 'aerial') {
-      VC.ayaw -= dx * 0.008;
+      VC.ayaw += dx * 0.008;
       VC.apitch = clampN(VC.apitch + dy * 0.006, 0.12, 1.5);
     } // left button: orbit
     else if (G.cam === 'tv') {
       VC.tvYaw += (dx * 0.003 * VC.fov) / 30;
       VC.tvPitch = clampN(VC.tvPitch - (dy * 0.003 * VC.fov) / 30, -0.8, 0.6);
     } else {
-      VC.yaw -= dx * 0.008;
+      VC.yaw += dx * 0.008;
       VC.pitch = clampN(VC.pitch + dy * 0.006, 0.05, 1.45);
     }
     return;
