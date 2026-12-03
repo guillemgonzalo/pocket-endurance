@@ -192,7 +192,7 @@ function addLog(s) {
   R.log.unshift(`${sebClock(raceMs(R.t)).slice(0, 5)} ${s}`);
   R.log = R.log.slice(0, 6);
 }
-function doPit(c, opts = {}) {
+function doPit(c, opts: {tyres?: boolean; change?: boolean; wets?: boolean} = {}) {
   const y = cautionAt(R.t) >= 0,
     rain = raining(R.t);
   const tyres = opts.tyres || (c.wets !== rain && R.t > c.holdWets) || c.tyre + tankOf(c) > lifeOf(c) || c.forceStop;

@@ -36,9 +36,9 @@ src/pocket_endurance/     Python package
   sim.py                  balance simulator
   data.py                 real data download and preparation
 web/                      the game: index.html (markup), style.css
-  src/                    game code, one ES module per topic (entry: main.js), bundled by Vite
+  src/                    game code in TypeScript, one module per topic (entry: main.ts), bundled by Vite
   public/                 world data served as is (terrain, ground, globe imagery, cities, airports, updates.json)
-package.json              three.js and the game tools: Vite, Prettier, type checks (tsc over JSDoc, globals.d.ts), smoke test
+package.json              three.js and the game tools: Vite, Prettier, type checks (tsc, globals.d.ts), smoke test
 vite.config.js            build: web/ → dist/
 tests/smoke.mjs           game smoke test in Chromium (Playwright)
 .github/workflows/ci.yml  CI: ruff, ty, simulator, Prettier, tsc and smoke test
@@ -67,7 +67,7 @@ git config core.hooksPath .githooks   # once: checks before every commit and pus
 | `uv run ruff check src` | Python lint |
 | `uv run ty check src` | Python types |
 | `npm run format:check` | Game code format (Prettier; `npm run format` fixes it) |
-| `npm run check` | Game code types (tsc over the JSDoc in `web/src/`) |
+| `npm run check` | Game code types (TypeScript, `tsc`) |
 | `npm run smoke` | Builds, then the game loads and goes through globe, race and every camera without JS errors or missing files; screenshots in `test-results/`. On Mac it uses the GPU (≈ 20 s); without a GPU, the CPU (≈ 2 min) |
 
 Branches: `main` is always playable. Each change goes on its own branch (`feat/…`, `fix/…`) and lands through a pull request (rebase only) once CI passes. Every change the player notices goes at the top of `web/public/updates.json` (the smoke test checks the format).
