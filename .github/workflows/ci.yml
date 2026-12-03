@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   python:
-    name: Lint, types and simulator
+    name: Python lint and types
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -23,11 +23,9 @@ jobs:
         run: uv run ruff check src
       - name: ty
         run: uv run ty check src
-      - name: Balance simulator
-        run: uv run pe-sim --runs 30 --seed 1
 
   web:
-    name: Game code format and types
+    name: Game code format, types and simulator
     # On the team Mac too (same runner and fork rule as the smoke test below).
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, gpu]
@@ -41,8 +39,10 @@ jobs:
       - run: npm ci
       - name: Prettier
         run: npm run format:check
-      - name: Types (tsc, JSDoc)
+      - name: Types (tsc)
         run: npm run check
+      - name: Balance simulator
+        run: npm run sim -- --runs 30
 
   game:
     name: Game starts without crashing (Chromium)

@@ -1,5 +1,5 @@
 #!/bin/sh
 # Before pushing: the game starts without crashing and the simulator runs.
 set -e
-uv run pe-sim --runs 5 > /dev/null
+npm run -s sim -- --runs 5 > /dev/null
 npm run -s smoke

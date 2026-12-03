@@ -22,8 +22,8 @@ The game (money, transport, race) is saved in that browser and keeps advancing w
 | --- | --- |
 | `npm run serve` | Serves the game locally with Vite (`-- --port 8080 --open false`) |
 | `npm run build` | Builds the game into `dist/` (what GitHub Pages publishes) |
-| `uv run pe-sim --runs 150` | Balance Monte Carlo: positions, podiums and money by preset |
-| `uv run pe-sim --options 150` | Effect of each risky decision on its own |
+| `npm run sim -- --runs 150` | Balance Monte Carlo: positions, podiums and money by preset |
+| `npm run sim -- --options 150` | Effect of each risky decision on its own |
 | `uv run pe-data fetch` | Downloads elevation (AWS Terrain Tiles), OpenStreetMap and OurAirports |
 | `uv run pe-data airports` | Rebuilds `web/public/airports.js` from the downloaded data |
 | `uv run pe-data cities` | Rebuilds `web/public/cities.js` (cities + road km via OSRM, resumable cache) |
@@ -33,13 +33,14 @@ The game (money, transport, race) is saved in that browser and keeps advancing w
 ```
 pyproject.toml            uv project: dependencies and commands
 src/pocket_endurance/     Python package
-  sim.py                  balance simulator
   data.py                 real data download and preparation
 web/                      the game: index.html (markup), style.css
-  src/                    game code in TypeScript, one module per topic (entry: main.ts), bundled by Vite
+  src/                    game code in TypeScript, one module per topic (entry: main.ts), bundled by Vite;
+                          rules.ts: race rules and balance numbers, shared with the simulator
   public/                 world data served as is (terrain, ground, globe imagery, cities, airports, updates.json)
 package.json              three.js and the game tools: Vite, Prettier, type checks (tsc, globals.d.ts), smoke test
 vite.config.js            build: web/ → dist/
+scripts/sim.ts            balance simulator (Monte Carlo), run by Node with the game's rules.ts
 tests/smoke.mjs           game smoke test in Chromium (Playwright)
 .github/workflows/ci.yml  CI: ruff, ty, simulator, Prettier, tsc and smoke test
 .githooks/                pre-commit (ruff + ty, Prettier + tsc) and pre-push (simulator + smoke test)
