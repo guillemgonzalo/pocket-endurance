@@ -1,7 +1,7 @@
 name: Publish the game
 
 # The playable game at https://guillemgonzalo.github.io/pocket-endurance:
-# web/ is published as it is, only when a release is published (or by hand).
+# the Vite build of web/ (dist/), only when a release is published (or by hand).
 on:
   release:
     types: [published]
@@ -25,9 +25,15 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: web
+          path: dist
       - id: deploy
         uses: actions/deploy-pages@v5

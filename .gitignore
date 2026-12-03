@@ -10,3 +10,4 @@ test-results/
 _to_delete/
 CLAUDE.md
 .claude/
+dist/

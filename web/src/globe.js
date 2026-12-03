@@ -1,5 +1,10 @@
+import * as THREE from 'three';
+import {$, ICON, KM, SEB, esc, fmt} from './data';
+import {G, hm, persist, save} from './save';
+import {TER, cam, gcam, globe, renderer, rnd} from './track';
+import {VC, viewOffset} from './main';
 /* ================= 3D: world map (globe or flat) =================
-   Imagery: NASA Blue Marble (web/earth.jpg + tiles web/earth/). Coastlines and borders: Natural Earth 1:50m (web/world.js). Airports: OurAirports (web/airports.js).
+   Imagery: NASA Blue Marble (web/public/earth.jpg + tiles web/public/earth/). Coastlines and borders: Natural Earth 1:50m (web/public/world.js). Airports: OurAirports (web/public/airports.js).
    Level of detail: as you zoom in, tier 1 and 2 airports and more labels appear (those that don't overlap). */
 const GR = 100,
   FS = (GR * Math.PI) / 180,
@@ -140,7 +145,7 @@ function pixMat(tex, lat0 = -90, degH = 180) {
   return m;
 }
 const earthMat = pixMat(null);
-function paintEarth() {
+export function paintEarth() {
   // whole-planet texture (background) and detail tiles, again (borders on/off)
   imgLoader.load('earth.jpg', img => {
     if (earthMat.map) earthMat.map.dispose();
@@ -149,7 +154,7 @@ function paintEarth() {
   });
   [...detail.keys()].forEach(dropTile);
 }
-/* detail when zooming in: 22.5° tiles from the 21600 px Blue Marble (web/earth/<row>_<col>.jpg), only the visible ones */
+/* detail when zooming in: 22.5° tiles from the 21600 px Blue Marble (web/public/earth/<row>_<col>.jpg), only the visible ones */
 const DET = 22.5,
   detail = /** @type {Map<string, any>} */ (new Map());
 function tileMesh(r, c, tex) {
@@ -244,7 +249,7 @@ const APS = AIRPORTS.ap,
 let apPos = [],
   tierPts = [],
   routePts = [];
-function buildMap() {
+export function buildMap() {
   // (re)builds the content for the view: globe or flat
   gGroup.clear();
   gGroup.quaternion.identity();
@@ -293,7 +298,7 @@ function roadGeom(b) {
       routeKey = '';
     });
 }
-function buildRoute(recenter = true) {
+export function buildRoute(recenter = true) {
   const b = save.base || SEB,
     v1 = ll(b.lat, b.lon).normalize(),
     v2 = ll(SEB.lat, SEB.lon).normalize(),
@@ -326,7 +331,7 @@ function buildRoute(recenter = true) {
   }
 }
 const roadMode = () => !!(save.base && (G.trans ? G.trans.kind : G.mode) === 'road');
-const raceOn = () => G.phase !== 'paddock' || G.entered || G.step === 'entry'; // Sebring shows up once you choose the race
+export const raceOn = () => G.phase !== 'paddock' || G.entered || G.step === 'entry'; // Sebring shows up once you choose the race
 const picking = () => G.phase === 'paddock' && (G.step === 'base' || G.step === 'team'); // picking the base: the map shows cities, no airports
 const legNow = () => {
   const T = G.trans;
@@ -345,10 +350,10 @@ function saveMap() {
   localStorage.setItem('pe-map', JSON.stringify(MAP));
 }
 /* drag to rotate (globe) or pan (flat); wheel or pinch to zoom */
-let drag = null;
+export let drag = null;
 const touches = new Map();
 /* zoom stops when each Blue Marble cell (21600 px: 1/60°, ≈ 1.85 km) is TEXEL_PX on screen: past that there is no more detail */
-const TEXEL_PX = 64,
+export const TEXEL_PX = 64,
   AMAX = 2600,
   globeBase = () => 330 * Math.max(1, 0.95 / (innerWidth / innerHeight));
 const zMax = () =>
@@ -361,7 +366,7 @@ const zMax = () =>
 const setZoom = z => {
   mapView.zoom = Math.min(zMax(), Math.max(1, z));
 };
-const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
+export const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 function placeGcam() {
   const flat = MAP.view === 'flat',
     base = globeBase();
@@ -496,7 +501,7 @@ function centerLatLon() {
   ];
 }
 /* "Map layers" panel and zoom, bottom left */
-function renderMapUI() {
+export function renderMapUI() {
   const ui = $('mapui');
   ui.hidden = G.view !== 'globe';
   if (ui.hidden) return;
@@ -652,7 +657,7 @@ function globeTags() {
   if (c)
     c.textContent = `${Math.abs(la).toFixed(3)}${la < 0 ? 'S' : 'N'} ${Math.abs(lo).toFixed(3)}${lo < 0 ? 'W' : 'E'}`;
 }
-function frameGlobe(dt) {
+export function frameGlobe(dt) {
   const flat = MAP.view === 'flat';
   placeGcam();
   tierPts.forEach((p, t) => {
@@ -668,7 +673,7 @@ function frameGlobe(dt) {
   globeTags();
   drawRoute();
 }
-function drawRoute() {
+export function drawRoute() {
   // on the low-res overlay: fat pixels like the borders, dashes the same size at any zoom
   const c = $('route'),
     x = c.getContext('2d'),

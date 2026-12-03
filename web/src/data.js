@@ -1,7 +1,8 @@
+import {G, save} from './save';
 /* ================= data ================= */
-const RACE = 12 * 3600,
+export const RACE = 12 * 3600,
   LAST = 11 * 3600;
-const CLASSES = {
+export const CLASSES = {
   GTP: {
     base: 108.5,
     tank: 28,
@@ -51,24 +52,24 @@ const CLASSES = {
     desc: 'Pro-am GT3 · 19 cars'
   }
 };
-const RULES = {
+export const RULES = {
   GTP: 'Three drivers of any rating',
   LMP2: 'At least one Bronze, 3 h minimum',
   'GTD PRO': 'Gold and Platinum only',
   GTD: 'At least one Bronze, max. one Platinum'
 };
-const LIC = [
+export const LIC = [
   {name: 'Regional', pts: 0},
   {name: 'National', pts: 300},
   {name: 'International', pts: 800}
 ];
-const RAT = {
+export const RAT = {
   Platinum: {pace: 0.992, err: 0.0008, cost: 15000, tag: 't-grey', s: 'PLAT'},
   Gold: {pace: 0.996, err: 0.0012, cost: 9000, tag: 't-amber', s: 'GOLD'},
   Silver: {pace: 1, err: 0.002, cost: 5000, tag: 't-blue', s: 'SILV'},
   Bronze: {pace: 1.015, err: 0.004, cost: -3000, tag: 't-red', s: 'BRNZ'}
 };
-const PRESETS = {
+export const PRESETS = {
   Speed: {
     pace: 0.995,
     tyre: 1.3,
@@ -94,7 +95,7 @@ const PRESETS = {
     ch: [['g', 'Failures ×0.4']]
   }
 };
-const DRIVERS = [
+export const DRIVERS = [
   {n: 'Lena Kraus', r: 'Platinum', from: 'Germany'},
   {n: 'Tomás Reyes', r: 'Platinum', from: 'Mexico'},
   {n: 'Marta Vidal', r: 'Gold', from: 'Spain'},
@@ -104,26 +105,26 @@ const DRIVERS = [
   {n: 'Sam Oduya', r: 'Bronze', from: 'United Kingdom'},
   {n: 'Ricard Pons', r: 'Bronze', from: 'Spain'}
 ];
-const LIVERIES = [
+export const LIVERIES = [
   {n: 'Vantor GT', c: '#ffe14d'},
   {n: 'Kestrel', c: '#f2f4f7'},
   {n: 'Orsa', c: '#ff7ad9'},
   {n: 'Bravura', c: '#6ff2ff'}
 ];
-const AP = AIRPORTS.key,
+export const AP = AIRPORTS.key,
   SEB = {lat: AP.KSEF.lat, lon: AP.KSEF.lon},
   MCO = {code: 'KMCO', lat: AP.KMCO.lat, lon: AP.KMCO.lon};
 const APC = new Map(AIRPORTS.ap.map(a => [a[2], {lat: a[0], lon: a[1]}]));
-const KM = (a, b) => {
+export const KM = (a, b) => {
   const r = Math.PI / 180,
     dl = (b.lat - a.lat) * r,
     dn = (b.lon - a.lon) * r,
     x = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2;
   return 12742 * Math.asin(Math.sqrt(x));
 };
-const km0 = n => Math.round(n).toLocaleString('en-US') + ' km';
+export const km0 = n => Math.round(n).toLocaleString('en-US') + ' km';
 /* Transport companies (fictional): each leg of the trip is hired from one company. */
-const TRUCKS = {
+export const TRUCKS = {
   ridge: {
     n: 'Ridgeline Haulage',
     v: 'Volvo FH16',
@@ -145,7 +146,7 @@ const TRUCKS = {
     delay: 2
   }
 };
-const AIRLINES = {
+export const AIRLINES = {
   skyvault: {
     n: 'Skyvault Cargo',
     v: 'Airbus A330-200F',
@@ -170,12 +171,12 @@ const AIRLINES = {
 const restH = (km, drivers) => (drivers > 1 ? 0 : Math.floor(km / 80 / 11) * 10); // 1 driver: 10 h rest every 11 h at the wheel
 /* Road: one truck company for the whole trip (real OSRM km), if there is an overland route to Sebring.
    Air: three companies: truck to the large airport + flight to Orlando (+ 4 h of customs) + truck Orlando → Sebring. */
-const truckLeg = (id, km) => {
+export const truckLeg = (id, km) => {
   const v = TRUCKS[id],
     rest = restH(km, v.drivers);
   return {kind: 'road', v, km, rest, h: km / 80 + rest, cost: Math.round(Math.max(v.min, km * v.perKm) / 100) * 100};
 };
-const airLeg = (id, km) => {
+export const airLeg = (id, km) => {
   const v = AIRLINES[id],
     stops = Math.floor(km / v.range);
   return {kind: 'air', v, km, stops, h: km / v.kmh + stops * 1.5 + 4, cost: v.cost};
@@ -184,8 +185,8 @@ const flyKm = b => {
   const ap = b && APC.get(b.ap);
   return ap ? KM(ap, MCO) : 0;
 };
-const modes = b => (b ? [b.road ? 'road' : '', flyKm(b) > 300 ? 'air' : ''].filter(Boolean) : []);
-const legsOf = (b, mode) =>
+export const modes = b => (b ? [b.road ? 'road' : '', flyKm(b) > 300 ? 'air' : ''].filter(Boolean) : []);
+export const legsOf = (b, mode) =>
   mode === 'road'
     ? [[`${b.n} → Sebring`, 'road', b.road]] // [label, kind, km] of each leg to hire
     : [
@@ -193,7 +194,7 @@ const legsOf = (b, mode) =>
         [`${b.ap} → ${MCO.code} · 4 h of customs`, 'air', flyKm(b)],
         [`${MCO.code} → Sebring`, 'road', CITIES.mco]
       ];
-function plan() {
+export function plan() {
   // the hired transport, or null while a leg is missing
   const b = save.base;
   if (!b || !modes(b).includes(G.mode)) return null;
@@ -214,7 +215,7 @@ function plan() {
     delay: Math.max(...legs.map(l => l.v.delay))
   };
 }
-const STEPS = [
+export const STEPS = [
   ['team', 'Team'],
   ['base', 'Base'],
   ['class', 'Class'],
@@ -223,12 +224,12 @@ const STEPS = [
   ['kit', 'Kit'],
   ['transport', 'Transport']
 ];
-const KITS = [
+export const KITS = [
   {id: 'S', n: 'Small kit', cost: 5000, rep: 1},
   {id: 'M', n: 'Medium kit', cost: 10000, rep: 2},
   {id: 'L', n: 'Large kit', cost: 18000, rep: 4}
 ];
-const TEAMS = [
+export const TEAMS = [
   'Arrow',
   'Coral',
   'Delta',
@@ -255,11 +256,11 @@ const TEAMS = [
   'Zephyr'
 ];
 /** @type {(id: string) => any} */
-const $ = id => document.getElementById(id);
-const fmt = n => (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US') + ' cr';
-const esc = s =>
+export const $ = id => document.getElementById(id);
+export const fmt = n => (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US') + ' cr';
+export const esc = s =>
   String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
-const ICON = {
+export const ICON = {
   plane:
     '<path fill="currentColor" d="M19 10l-3-1.3h-4L7.5 2.5H5.6l2.2 6.2H4.4L2.8 6.7H1.6l.9 3.3-.9 3.3h1.2l1.6-2h3.4l-2.2 6.2h1.9l4.5-6.2h4z"/>',
   truck:

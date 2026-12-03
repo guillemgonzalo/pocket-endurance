@@ -1,6 +1,5 @@
 // Types only, for `npm run check`: never loaded by the game.
-// Globals from the data scripts loaded before web/js/ (see index.html).
-declare const THREE: typeof import('three');
+// Globals from the data scripts in web/public/, loaded before the game (see index.html).
 declare const WORLD: {borders: [number, number][][]};
 declare const AIRPORTS: {ap: [number, number, string, number][]; key: Record<string, {lat: number; lon: number}>};
 declare const TERRAIN: any;

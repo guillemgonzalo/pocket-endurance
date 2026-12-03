@@ -1,5 +1,25 @@
+import {$, CLASSES, DRIVERS, LAST, LIC, PRESETS, RACE, RAT, TEAMS, esc, fmt} from './data';
+import {
+  CATCHUP,
+  G,
+  MULT,
+  R,
+  isNight,
+  kitObj,
+  licLevel,
+  persist,
+  persistState,
+  raceMs,
+  save,
+  sebClock,
+  setR,
+  shipCost
+} from './save';
+import {header, renderRaceUI, rowHTML} from './ui';
+import {buildCars} from './track';
+import {renderAll} from './main';
 /* ================= logistics ================= */
-function sendCargo() {
+export function sendCargo() {
   save.money -= shipCost();
   G.extra = 0;
   persist();
@@ -10,13 +30,13 @@ function sendCargo() {
   persistState();
   renderAll();
 }
-function jumpTrip() {
+export function jumpTrip() {
   G.trip.jump = true;
   tickTrip(0);
   persistState();
   renderAll();
 }
-function tickTrip(dt) {
+export function tickTrip(dt) {
   const t = G.trip;
   if (!t || G.phase !== 'trip') return;
   if (t.jump) t.startMs = Date.now() - (t.hours * 3600000) / MULT(); // skip: the trip counts as done (also if an alert adds hours)
@@ -67,7 +87,7 @@ function aiLineup(cls) {
   return ['Bronze', pick(['Platinum', 'Gold', 'Silver']), pick(['Gold', 'Silver'])];
 }
 const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
-function makeCars() {
+export function makeCars() {
   const cars = [];
   let num = 1,
     team = 0,
@@ -106,9 +126,9 @@ function makeCars() {
     }
   return cars;
 }
-const FORM = 240,
+export const FORM = 240,
   GRID_WAIT = 30; // formation lap ≈ 4 min (≈ 90 km/h behind the safety car), after 30 s on the grid; then a rolling start
-function startRace() {
+export function startRace() {
   const cars = makeCars(),
     rain = [],
     warns = [],
@@ -125,7 +145,7 @@ function startRace() {
     caut.push([t, t + d]);
     t += d - (Math.log(1 - Math.random()) / 0.7) * 3600;
   }
-  R = {
+  setR({
     t: -FORM - GRID_WAIT,
     startMs: Date.now() + ((FORM + GRID_WAIT) * 1000) / MULT(),
     cars,
@@ -137,7 +157,7 @@ function startRace() {
     asked: {},
     kit: kitObj().rep,
     done: false
-  };
+  });
   R.me = cars.find(c => c.me);
   G.phase = 'race';
   G.view = 'track';
@@ -149,11 +169,11 @@ function startRace() {
   persistState();
   renderAll();
 }
-const raining = t => R.rain.some(([a, b]) => t >= a && t < b);
-const cautionAt = t => R.caut.findIndex(([a, b]) => t >= a && t < b);
-const tankOf = c => Math.floor(CLASSES[c.cls].tank / PRESETS[c.preset].fuel);
-const lifeOf = c => 45 / PRESETS[c.preset].tyre;
-const drv = c => c.lineup[c.driver];
+export const raining = t => R.rain.some(([a, b]) => t >= a && t < b);
+export const cautionAt = t => R.caut.findIndex(([a, b]) => t >= a && t < b);
+export const tankOf = c => Math.floor(CLASSES[c.cls].tank / PRESETS[c.preset].fuel);
+export const lifeOf = c => 45 / PRESETS[c.preset].tyre;
+export const drv = c => c.lineup[c.driver];
 function lapTime(c) {
   const k = CLASSES[c.cls],
     p = PRESETS[c.preset],
@@ -381,7 +401,7 @@ function globalEvents(prev) {
       }
     );
 }
-function step(dt) {
+export function step(dt) {
   if (R.t < 0) {
     // grid and formation lap: no racing or events, but the formation lap burns fuel and tyres
     if (R.t < -FORM && R.t + dt >= -FORM) addLog('Formation lap behind the safety car.');
@@ -415,9 +435,9 @@ function step(dt) {
   globalEvents(prev);
   if (R.t >= RACE) finish();
 }
-const standings = cls =>
+export const standings = cls =>
   R.cars.filter(c => c.cls === cls).sort((a, b) => a.dnf - b.dnf || b.laps + b.dist - (a.laps + a.dist));
-function prizeFor(pos, dnf, cls) {
+export function prizeFor(pos, dnf, cls) {
   if (dnf) return [0, 0];
   const t =
     [
@@ -451,7 +471,7 @@ function finish() {
   persistState();
   if (!CATCHUP) renderAll();
 }
-function renderResults() {
+export function renderResults() {
   const c = R.me,
     r = R.result,
     st = standings(c.cls),
@@ -483,8 +503,8 @@ function renderResults() {
     <div class="ft"><button class="cta" id="cta">Back to the paddock<small>money ${fmt(save.money)}</small></button></div>`;
   $('cta').onclick = toPaddock;
 }
-function toPaddock() {
-  R = null;
+export function toPaddock() {
+  setR(null);
   G.phase = 'paddock';
   G.extra = 0;
   G.entered = false;
@@ -503,7 +523,7 @@ function toPaddock() {
 }
 
 /* ================= alerts ================= */
-const queue = [];
+export const queue = [];
 let pT0 = 0;
 function ask(q, cb) {
   if (CATCHUP) {
@@ -538,7 +558,7 @@ function answer(ch) {
   if (queue.length) showAsk();
   if (R && !R.done) renderRaceUI();
 }
-function tickPrompt() {
+export function tickPrompt() {
   if (!queue.length) return;
   const T = ASK_MS(),
     f = 1 - (performance.now() - pT0) / T,
