@@ -1,0 +1,97 @@
+/* ================= loop ================= */
+const skyK = new THREE.Color(255 / 0x8f, 255 / 0xc3, 255 / 0xe8), skyDay = new THREE.Color(0x8fc3e8), skyDusk = new THREE.Color(0xf09a5a), skyNight = new THREE.Color(0x0c1330), skyRain = new THREE.Color(0x7b8794), tmpC = new THREE.Color();
+const VC = {tv: 0, tvYaw: 0, tvPitch: 0, fov: 30, yaw: 0, pitch: .32, dist: 20, ax: 0, az: 0, ah: 1150, ayaw: Math.PI / 2, apitch: .95, cx: 0, cz: 0}, tmpV = new THREE.Vector3(); let planT = 0; // circuit camera
+{ let sx = 0, sz = 0; for (const p of PTS) { sx += p.x; sz += p.z; } VC.ax = VC.cx = sx / N; VC.az = VC.cz = sz / N; }
+let lastF = performance.now(), uiT = 0, saveT = 0;
+function lighting(ms, rain) {
+  const h = sebHour(ms), night = Math.min(1, Math.max(0, nightF(h))), dusk = Math.min(1, Math.max(0, duskF(h)));
+  tmpC.copy(skyDay).lerp(skyDusk, dusk).lerp(skyNight, night); if (rain) tmpC.lerp(skyRain, .55 * (1 - night));
+  renderer.setClearColor(tmpC); track.fog.color.copy(tmpC); sky.material.color.copy(tmpC).multiply(skyK); const fk = G.cam === 'aerial' ? Math.max(1, VC.ah / 350) : 1; track.fog.near = (rain ? 120 : 350) * fk; track.fog.far = (rain ? 700 : 1500 - night * 500) * fk;
+  sun.intensity = 1 - night * .85 - (rain ? .4 : 0); hemi.intensity = .65 - night * .3; sun.color.set(dusk > .2 && night < .8 ? 0xffc08a : 0xffffff);
+  for (const m of Object.values(classMat)) m.emissive.set(m.color).multiplyScalar(night * .5);
+  playerMat.emissive.set(playerMat.color).multiplyScalar(night * .5);
+  $('rain').style.opacity = rain ? 1 : 0;
+}
+function fitSun() { // the shadow covers what the camera sees: centred where the view hits the ground, sized by distance
+  const d = cam.getWorldDirection(tmpV0), t = Math.min(d.y < -.05 ? -cam.position.y / d.y : 300, 900), S = Math.min(Math.max(t * .7, 80), 700);
+  sun.target.position.copy(cam.position).addScaledVector(d, t * .8); sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 1500);
+  const sc = sun.shadow.camera; if (sc.right !== S) { sc.left = sc.bottom = -S; sc.right = sc.top = S; sc.near = 500; sc.far = 2600; sc.updateProjectionMatrix(); }
+  sky.position.copy(cam.position);
+}
+function viewOffset(c) { const side = $('side'), open = !side.hidden, wide = innerWidth > 760; const ox = open && wide ? side.offsetWidth / 2 : 0, oy = open && !wide ? side.offsetHeight / 2 : 0; if (ox || oy) c.setViewOffset(innerWidth, innerHeight, ox, oy, innerWidth, innerHeight); else c.clearViewOffset(); }
+function frame(now) {
+  const dt = Math.min(.1, (now - lastF) / 1000); lastF = now;
+  if (G.phase === 'race' && R && !R.done) { const target = Math.min(RACE, (Date.now() - R.startMs) / 1000 * MULT()); let n = 0; while (R.t < target - 1e-6 && !R.done && n++ < 400) step(Math.min(10, target - R.t)); }
+  if (now - saveT > 5000 && (G.phase === 'race' || G.phase === 'trip')) { saveT = now; persistState(); }
+  if (G.phase === 'trip') tickTrip(dt);
+  tickPrompt();
+  if (G.view === 'globe') {
+    frameGlobe(dt);
+  } else {
+    $('tags').innerHTML = ''; drawRoute();
+    lighting(R ? raceMs(R.t) : Date.now(), R ? raining(R.t) : false);
+    let me = null;
+    carObjs.forEach(({g, c}, i) => { g.visible = !c.me || (G.phase !== 'paddock' && G.phase !== 'trip'); const w = carWorld(c, i); g.position.set(w.x, 0, w.z); g.rotation.y = -w.h; if (c.me) me = w; });
+    const carS = G.cam === 'aerial' ? Math.max(CAR_S, VC.ah / 2500) : CAR_S; carObjs.forEach(({g}) => g.scale.setScalar(carS));
+    if (G.cam === 'aerial' || !me) { // orbit around the circuit centre: left = rotate, right = pan, wheel = distance
+      const a = VC.ayaw, tB = clampN((VC.ah - 1200) / (AMAX - 1200), 0, 1), p = VC.apitch + (1.5 - VC.apitch) * tB * tB * (3 - 2 * tB), d = VC.ah, want = tmpV.set(VC.ax + Math.cos(a) * Math.cos(p) * d, Math.sin(p) * d, VC.az + Math.sin(a) * Math.cos(p) * d);
+      if (VC.snap || cam.position.distanceTo(want) > 3000) { cam.position.copy(want); VC.snap = false; } else cam.position.lerp(want, drag ? .5 : .2); cam.lookAt(VC.ax, 0, VC.az);
+    } else if (G.cam === 'tv') { // fixed camera on a tower outside the corner; left = turn the camera, wheel = zoom
+      const s = TVS[VC.tv % TVS.length], a = s.yaw + VC.tvYaw, p = s.pitch + VC.tvPitch;
+      cam.position.set(s.x, s.y, s.z); cam.lookAt(s.x + Math.cos(p) * Math.cos(a), s.y + Math.sin(p), s.z + Math.cos(p) * Math.sin(a));
+    }
+    else { // chase: behind the car; drag = orbit, wheel = distance. In the paddock it rotates by itself
+      if (G.phase !== 'race' && !drag) VC.yaw += dt * .05;
+      const a = me.h + Math.PI + VC.yaw, d = VC.dist, want = tmpV.set(me.x + Math.cos(a) * Math.cos(VC.pitch) * d, groundY(me.x, me.z) + 1 + Math.sin(VC.pitch) * d, me.z + Math.sin(a) * Math.cos(VC.pitch) * d);
+      if (cam.position.distanceTo(want) > 160) cam.position.copy(want); else cam.position.lerp(want, drag ? .5 : .15); cam.lookAt(me.x, groundY(me.x, me.z) + 1, me.z);
+    }
+    if (G.cam === 'map') { if (now - planT > 120) { planT = now; $('plan').innerHTML = miniSVG(R ? R.cars : preview, true); } }
+    else { cam.fov = G.cam === 'tv' ? VC.fov : 55; viewOffset(cam); fitSun(); GROUND.update(cam.position); renderer.render(track, cam); }
+  }
+  if (now - uiT > 300) { uiT = now; if (G.phase === 'race' && R && !R.done) { renderRaceUI(); } else if (G.phase === 'trip') { renderTL(); renderSide(); } }
+  requestAnimationFrame(frame);
+}
+function renderVM() { // view menu at the bottom centre of the 3D area
+  const vm = $('vmenu'), side = $('side'), wide = innerWidth > 760;
+  vm.hidden = G.view !== 'track';
+  const sw = !side.hidden && wide ? side.offsetWidth : 0; vm.style.left = `calc((100% - ${sw}px) / 2)`; $('plan').style.paddingRight = sw + 30 + 'px';
+  vm.innerHTML = [['map', 'MAP'], ['aerial', 'AERIAL'], ['chase', 'CHASE'], ['tv', G.cam === 'tv' ? `TV ${VC.tv % TVS.length + 1}/${TVS.length}` : 'TV']].map(([k, t]) => `<button data-vm="${k}" class="${G.cam === k ? 'on' : ''}">${t}</button>`).join('') +
+    (G.cam === 'map' ? '' : `<button class="rs" data-reset aria-label="Reset camera" title="Reset camera">${ICON.reset}</button>`);
+  const rs = vm.querySelector('[data-reset]'); if (rs) rs.onclick = () => // puts the current camera back to its initial framing
+    Object.assign(VC, G.cam === 'aerial' ? {ax: VC.cx, az: VC.cz, ah: 1150, ayaw: Math.PI / 2, apitch: .95} : G.cam === 'tv' ? {tvYaw: 0, tvPitch: 0, fov: 30} : {yaw: 0, pitch: .32, dist: 20});
+  vm.querySelectorAll('[data-vm]').forEach(b => b.onclick = () => { // AERIAL re-centres the circuit; TV again = next camera
+    const k = b.dataset.vm; if (k === 'tv') { if (G.cam === 'tv') VC.tv++; Object.assign(VC, {tvYaw: 0, tvPitch: 0, fov: 30}); }
+    G.cam = k; if (k === 'aerial') { VC.ax = VC.cx; VC.az = VC.cz; } renderVM();
+  });
+  $('plan').hidden = G.view !== 'track' || G.cam !== 'map';
+}
+function renderAll() {
+  renderIcons(); renderSide(); renderMapUI(); renderVM();
+  if (G.phase === 'race' && R) renderRaceUI(); else { $('hud').hidden = true; renderTL(); }
+}
+function restore() {
+  let st = null; try { st = JSON.parse(localStorage.getItem('pe-state') || 'null'); } catch (e) {}
+  if (!st || !st.G) return;
+  const g = st.G;
+  Object.assign(G, {dev: !!g.dev, cls: g.cls || 'GTD', picks: g.picks || [2, 4, 6], livery: g.livery || 0, kit: g.kit || 'M', preset: PRESETS[g.preset] ? g.preset : 'Balanced', arrival: g.arrival || 0, extra: g.extra || 0,
+    step: STEPS.some(x => x[0] === g.step) ? g.step : !save.team ? 'team' : save.base ? 'class' : 'base', entered: !!g.entered, mode: g.mode || '', co: g.co || []});
+  const OLDT = {volvo: ['road', ['ridge']], actros: ['road', ['north']], a330f: ['air', ['ridge', 'skyvault', 'ridge']], a300f: ['air', ['ridge', 'meridian', 'ridge']]}; // saves from before the transport companies
+  if (g.trans && OLDT[g.trans]) [G.mode, G.co] = OLDT[g.trans];
+  G.trans = plan();
+  const OLD = {Velocidad: 'Speed', Equilibrado: 'Balanced', Resistencia: 'Endurance'}; // presets of saves from before the English translation
+  if (st.R) for (const c of st.R.cars) c.preset = PRESETS[c.preset] ? c.preset : OLD[c.preset] || 'Balanced';
+  if (g.phase === 'race' && st.R) {
+    R = st.R; R.me = R.cars.find(c => c.me); G.phase = 'race'; G.view = 'track';
+    CATCHUP = true; const target = Math.min(RACE, (Date.now() - R.startMs) / 1000 * MULT()); while (R.t < target - 1e-6 && !R.done) step(Math.min(10, target - R.t)); CATCHUP = false;
+    if (R.done) { G.phase = 'results'; G.cam = 'aerial'; }
+  } else if (g.phase === 'results' && st.R) { R = st.R; R.me = R.cars.find(c => c.me); G.phase = 'results'; G.cam = 'aerial'; }
+  else if ((g.phase === 'trip' || g.phase === 'arrived') && g.trip && G.trans) {
+    G.trip = g.trip; G.phase = g.phase; G.view = g.phase === 'trip' ? 'globe' : 'track';
+    if (G.phase === 'trip') { CATCHUP = true; tickTrip(0); tickTrip(0); CATCHUP = false; }
+  }
+}
+$('tags').addEventListener('pointerdown', e => { const t = e.target.closest('[data-ci]'); if (t) setBase(CITIES.c[+t.dataset.ci], false); });
+addEventListener('pagehide', persistState);
+document.addEventListener('visibilitychange', () => { if (document.hidden) persistState(); });
+resize(); paintEarth(); buildMap(); restore(); if (G.phase === 'paddock' || G.phase === 'trip') G.view = 'globe'; buildCars(); renderAll(); requestAnimationFrame(frame);
+window.PE = {G, VC, TVS, startRace, renderAll, setBase, get R() { return R; }}; // for tests (tests/smoke.py) and the console
