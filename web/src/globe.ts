@@ -156,7 +156,7 @@ export function paintEarth() {
 }
 /* detail when zooming in: 22.5° tiles from the 21600 px Blue Marble (web/public/earth/<row>_<col>.jpg), only the visible ones */
 const DET = 22.5,
-  detail = /** @type {Map<string, any>} */ (new Map());
+  detail = new Map<string, any>();
 function tileMesh(r, c, tex) {
   const d = (DET * Math.PI) / 180;
   const g =
@@ -180,8 +180,7 @@ function dropTile(k) {
   }
 }
 function updateDetail() {
-  /** @type {[number, string][]} */
-  const want = [];
+  const want: [number, string][] = [];
   if (mapView.zoom >= 1.8) {
     const [la, lo] = centerLatLon(),
       rad = 150 / mapView.zoom + 16,
@@ -492,7 +491,7 @@ function faceGlobe(lat, lon) {
   const q = new THREE.Quaternion().setFromUnitVectors(ll(0, lon).normalize(), new THREE.Vector3(0, 0, 1));
   gGroup.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), (clampN(lat, -80, 80) * Math.PI) / 180).multiply(q);
 }
-function centerLatLon() {
+function centerLatLon(): [number, number] {
   if (MAP.view === 'flat') return [mapView.panY / FS, mapView.panX / FS];
   const v = new THREE.Vector3(0, 0, 1).applyQuaternion(gGroup.quaternion.clone().invert());
   return [

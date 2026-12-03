@@ -174,12 +174,20 @@ const restH = (km, drivers) => (drivers > 1 ? 0 : Math.floor(km / 80 / 11) * 10)
 export const truckLeg = (id, km) => {
   const v = TRUCKS[id],
     rest = restH(km, v.drivers);
-  return {kind: 'road', v, km, rest, h: km / 80 + rest, cost: Math.round(Math.max(v.min, km * v.perKm) / 100) * 100};
+  return {
+    kind: 'road',
+    v,
+    km,
+    rest,
+    stops: 0,
+    h: km / 80 + rest,
+    cost: Math.round(Math.max(v.min, km * v.perKm) / 100) * 100
+  };
 };
 export const airLeg = (id, km) => {
   const v = AIRLINES[id],
     stops = Math.floor(km / v.range);
-  return {kind: 'air', v, km, stops, h: km / v.kmh + stops * 1.5 + 4, cost: v.cost};
+  return {kind: 'air', v, km, rest: 0, stops, h: km / v.kmh + stops * 1.5 + 4, cost: v.cost};
 };
 const flyKm = b => {
   const ap = b && APC.get(b.ap);
@@ -255,8 +263,7 @@ export const TEAMS = [
   'Yucca',
   'Zephyr'
 ];
-/** @type {(id: string) => any} */
-export const $ = id => document.getElementById(id);
+export const $ = (id: string): any => document.getElementById(id);
 export const fmt = n => (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US') + ' cr';
 export const esc = s =>
   String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);

@@ -132,8 +132,7 @@ function frame(now) {
     $('tags').innerHTML = '';
     drawRoute();
     lighting(R ? raceMs(R.t) : Date.now(), R ? raining(R.t) : false);
-    /** @type {any} */
-    let me = null;
+    let me: any = null;
     carObjs.forEach(({g, c}, i) => {
       g.visible = !c.me || (G.phase !== 'paddock' && G.phase !== 'trip');
       const w = carWorld(c, i);
@@ -150,10 +149,8 @@ function frame(now) {
         p = VC.apitch + (1.5 - VC.apitch) * tB * tB * (3 - 2 * tB),
         d = VC.ah,
         want = tmpV.set(VC.ax + Math.cos(a) * Math.cos(p) * d, Math.sin(p) * d, VC.az + Math.sin(a) * Math.cos(p) * d);
-      if (VC.snap || cam.position.distanceTo(want) > 3000) {
-        cam.position.copy(want);
-        VC.snap = false;
-      } else cam.position.lerp(want, drag ? 0.5 : 0.2);
+      if (cam.position.distanceTo(want) > 3000) cam.position.copy(want);
+      else cam.position.lerp(want, drag ? 0.5 : 0.2);
       cam.lookAt(VC.ax, 0, VC.az);
     } else if (G.cam === 'tv') {
       // fixed camera on a tower outside the corner; left = turn the camera, wheel = zoom
@@ -325,7 +322,7 @@ function restore() {
   }
 }
 $('tags').addEventListener('pointerdown', e => {
-  const t = /** @type {Element} */ (e.target).closest('[data-ci]');
+  const t = (e.target as Element).closest('[data-ci]');
   if (t) setBase(CITIES.c[+t.dataset.ci], false);
 });
 addEventListener('pagehide', persistState);

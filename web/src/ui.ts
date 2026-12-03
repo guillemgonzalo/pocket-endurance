@@ -100,7 +100,7 @@ function renderMenu() {
   const m = $('menu');
   m.hidden = !G.menu;
   if (!G.menu) return;
-  const top = (t, back) =>
+  const top = (t, back?) =>
     `<div class="top">${back ? `<button class="x" data-m="menu" aria-label="Back">${ICON.back}</button>` : ''}<b id="mT">${t}</b><button class="x" data-m="" aria-label="Close">${ICON.close}</button></div>`;
   let h;
   if (G.menu === 'team') {
@@ -124,7 +124,7 @@ function renderMenu() {
   } else {
     const pad = G.phase !== 'paddock',
       trip = G.phase === 'trip' && G.trip ? Math.round(G.trip.p * 100) + '%' : '';
-    const tile = (k, ic, n, dis, badge) =>
+    const tile = (k, ic, n, dis?, badge?) =>
       `<button class="mt" data-mt="${k}" ${dis ? 'disabled' : ''}>${badge ? `<i>${badge}</i>` : ''}${ICON[ic]}<span>${n}</span></button>`;
     h =
       top('Menu') +
@@ -723,7 +723,7 @@ export function renderRaceUI() {
   };
   if (G.showBoard) renderBoard();
 }
-export function miniSVG(cars = R.cars, big) {
+export function miniSVG(cars = R.cars, big?) {
   const me = cars.find(c => c.me),
     dots = cars
       .filter(c => !c.dnf)

@@ -101,7 +101,7 @@ export const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x3a5a2a, 0.65);
 track.add(hemi);
 export const fog = new THREE.Fog(0x8fc3e8, 350, 1500);
 track.fog = fog;
-function canvasTex(w, h, draw, rep) {
+function canvasTex(w, h, draw, rep?) {
   const cv = document.createElement('canvas');
   cv.width = w;
   cv.height = h;
@@ -473,7 +473,7 @@ export const CAR_S = 0.29; // real scale: 10×5 units ×0.29 ×1.607 m ≈ 4.7 �
 const carGeo = new THREE.BoxGeometry(10, 3, 5),
   cabGeo = new THREE.BoxGeometry(4.5, 2.2, 4),
   cabMat = new THREE.MeshLambertMaterial({color: 0x15181d});
-export const classMat = {};
+export const classMat: Record<string, THREE.MeshLambertMaterial> = {};
 for (const [k, c] of Object.entries(CLASSES))
   classMat[k] = new THREE.MeshLambertMaterial({color: c.col, emissive: 0x000000});
 export const playerMat = new THREE.MeshLambertMaterial({color: LIVERIES[0].c});

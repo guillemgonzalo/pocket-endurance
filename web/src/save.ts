@@ -36,11 +36,12 @@ export const G = {
   late: false,
   extra: 0,
   menu: '',
+  q: '', // base city search text
+  armReset: 0, // time of the first restart tap (0 = not armed)
   showBoard: false,
   showMini: innerWidth > 760
 };
-/** @type {any} */
-export let R = null;
+export let R: any = null;
 export const MULT = () => (G.dev ? 60 : 1);
 const TZ = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York',
@@ -50,7 +51,7 @@ const TZ = new Intl.DateTimeFormat('en-US', {
   timeZoneName: 'short'
 });
 const sebParts = ms => {
-  const o = {};
+  const o: Record<string, string> = {};
   for (const p of TZ.formatToParts(new Date(ms))) o[p.type] = p.value;
   return o;
 };

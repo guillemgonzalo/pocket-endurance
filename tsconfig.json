@@ -1,7 +1,5 @@
 {
   "compilerOptions": {
-    "allowJs": true,
-    "checkJs": true,
     "noEmit": true,
     "target": "es2022",
     "module": "esnext",
@@ -10,5 +8,5 @@
     "types": [],
     "skipLibCheck": true
   },
-  "include": ["web/src/*.js", "globals.d.ts"]
+  "include": ["web/src/*.ts", "globals.d.ts"]
 }
