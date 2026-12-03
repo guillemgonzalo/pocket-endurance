@@ -1206,7 +1206,6 @@ function frameGlobe(dt) {
   if (flat) { gcam.position.set(mapView.panX, mapView.panY, 2.2 * base / mapView.zoom); gcam.lookAt(mapView.panX, mapView.panY, 0); }
   else { const d = (base - GR) / Math.pow(mapView.zoom, 1.15); gcam.position.set(0, 0, GR + d); gcam.up.set(0, 1, 0); gcam.lookAt(0, 0, GR); gcam.near = Math.min(.5, d * .5); } // always straight down
   if (flat) gcam.near = 1; gcam.updateProjectionMatrix(); viewOffset(gcam);
-  if (!flat && !drag && G.phase !== 'trip' && mapView.zoom < 1.3) gGroup.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), dt * .03);
   tierPts.forEach((p, t) => { p.visible = !picking() && MAP.ap !== 'none' && mapView.zoom >= TIER_ZOOM[t] && !(MAP.ap === 'big' && t); });
   updateDetail();
   apDot.size = Math.min(5, 2.5 + mapView.zoom * .3);
