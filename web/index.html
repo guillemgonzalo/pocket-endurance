@@ -1097,8 +1097,24 @@ const TEXEL_PX = 64, AMAX = 2600, globeBase = () => 330 * Math.max(1, .95 / (inn
 const zMax = () => MAP.view === 'flat' ? 9 : Math.pow((globeBase() - GR) / (innerHeight * FS / 60 / (2 * TEXEL_PX * Math.tan(20 * Math.PI / 180))), 1 / 1.15);
 const setZoom = z => { mapView.zoom = Math.min(zMax(), Math.max(1, z)); };
 const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
-function zoomBy(f) {
-  if (G.view === 'globe') setZoom(mapView.zoom * f);
+function placeGcam() {
+  const flat = MAP.view === 'flat', base = globeBase();
+  if (flat) { gcam.position.set(mapView.panX, mapView.panY, 2.2 * base / mapView.zoom); gcam.lookAt(mapView.panX, mapView.panY, 0); }
+  else { const d = (base - GR) / Math.pow(mapView.zoom, 1.15); gcam.position.set(0, 0, GR + d); gcam.up.set(0, 1, 0); gcam.lookAt(0, 0, GR); gcam.near = Math.min(.5, d * .5); } // always straight down
+  if (flat) gcam.near = 1; gcam.updateProjectionMatrix(); viewOffset(gcam); gcam.updateMatrixWorld(); gGroup.updateMatrixWorld();
+}
+function mapHit(x, y) { // the map point under the screen point (x, y): [lat, lon], or null off the globe
+  const r = new THREE.Raycaster(), v = new THREE.Vector3(); placeGcam(); r.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2), gcam);
+  if (MAP.view === 'flat') return r.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), v) && [v.y / FS, v.x / FS];
+  if (!r.ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(), GR), v)) return null;
+  gGroup.worldToLocal(v).normalize(); return [90 - Math.acos(clampN(v.y, -1, 1)) * 180 / Math.PI, Math.atan2(v.z, -v.x) * 180 / Math.PI];
+}
+function zoomBy(f, x, y) { // x, y: zoom towards that screen point (mouse pointer), it stays under the pointer
+  if (G.view === 'globe') {
+    const a = x != null && mapHit(x, y); setZoom(mapView.zoom * f); const b = a && mapHit(x, y); if (!b) return;
+    if (MAP.view === 'flat') { mapView.panX += (a[1] - b[1]) * FS; mapView.panY = clampN(mapView.panY + (a[0] - b[0]) * FS, -90 * FS, 90 * FS); return; }
+    const [la, lo] = centerLatLon(); faceGlobe(la + a[0] - b[0], lo + ((a[1] - b[1] + 540) % 360) - 180);
+  }
   else if (G.cam === 'aerial') { VC.ah = clampN(VC.ah / f, 60, AMAX); } else if (G.cam === 'tv') VC.fov = clampN(VC.fov / f, 8, 60); else VC.dist = clampN(VC.dist / f, 8, 400);
 }
 $('gl').addEventListener('pointerdown', e => { touches.set(e.pointerId, {x: e.clientX, y: e.clientY}); drag = {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey}; });
@@ -1109,7 +1125,7 @@ addEventListener('pointermove', e => {
   if (!drag) return;
   if (touches.has(e.pointerId) && touches.size === 2) { // pinch
     const [a, b] = [...touches.values()], d0 = Math.hypot(a.x - b.x, a.y - b.y); touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
-    const [c, d] = [...touches.values()]; zoomBy(Math.hypot(c.x - d.x, c.y - d.y) / (d0 || 1)); return;
+    const [c, d] = [...touches.values()]; zoomBy(Math.hypot(c.x - d.x, c.y - d.y) / (d0 || 1), (c.x + d.x) / 2, (c.y + d.y) / 2); return;
   }
   touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y, k = 1 / mapView.zoom; drag = {x: e.clientX, y: e.clientY, pan: drag.pan};
@@ -1125,7 +1141,7 @@ addEventListener('pointermove', e => {
   if (MAP.view === 'globe') { gGroup.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), dx * .006 * k); gGroup.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), dy * .006 * k); faceGlobe(...centerLatLon()); }
   else { const s = (gcam.position.z * 2 * Math.tan(gcam.fov * Math.PI / 360)) / innerHeight; mapView.panX -= dx * s; mapView.panY = Math.max(-90 * FS, Math.min(90 * FS, mapView.panY + dy * s)); }
 });
-[$('gl'), $('tags')].forEach(el => el.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * .0015)); }, {passive: false})); // also over the city tags
+[$('gl'), $('tags')].forEach(el => el.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * .0015), e.clientX, e.clientY); }, {passive: false})); // also over the city tags
 function faceGlobe(lat, lon) { // (lat, lon) in the middle with north always up: dragging in circles never tilts the axis
   const q = new THREE.Quaternion().setFromUnitVectors(ll(0, lon).normalize(), new THREE.Vector3(0, 0, 1));
   gGroup.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), clampN(lat, -80, 80) * Math.PI / 180).multiply(q);
@@ -1202,10 +1218,7 @@ function globeTags() {
   if (c) c.textContent = `${Math.abs(la).toFixed(3)}${la < 0 ? 'S' : 'N'} ${Math.abs(lo).toFixed(3)}${lo < 0 ? 'W' : 'E'}`;
 }
 function frameGlobe(dt) {
-  const flat = MAP.view === 'flat', base = globeBase();
-  if (flat) { gcam.position.set(mapView.panX, mapView.panY, 2.2 * base / mapView.zoom); gcam.lookAt(mapView.panX, mapView.panY, 0); }
-  else { const d = (base - GR) / Math.pow(mapView.zoom, 1.15); gcam.position.set(0, 0, GR + d); gcam.up.set(0, 1, 0); gcam.lookAt(0, 0, GR); gcam.near = Math.min(.5, d * .5); } // always straight down
-  if (flat) gcam.near = 1; gcam.updateProjectionMatrix(); viewOffset(gcam);
+  const flat = MAP.view === 'flat'; placeGcam();
   tierPts.forEach((p, t) => { p.visible = !picking() && MAP.ap !== 'none' && mapView.zoom >= TIER_ZOOM[t] && !(MAP.ap === 'big' && t); });
   updateDetail();
   apDot.size = Math.min(5, 2.5 + mapView.zoom * .3);
