@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-04.1", "changes": [
+    "Dragging left or right in the AERIAL and CHASE cameras now turns the view the way you drag."
+  ]},
   {"v": "2026-12-03.1", "changes": [
     "The ground around Sebring no longer has dark and pale blotches over it."
   ]},
