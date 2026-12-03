@@ -1,0 +1,13 @@
+{
+  "private": true,
+  "scripts": {
+    "check": "tsc -p .",
+    "format": "prettier --write web/index.html web/style.css web/js globals.d.ts",
+    "format:check": "prettier --check web/index.html web/style.css web/js globals.d.ts"
+  },
+  "devDependencies": {
+    "@types/three": "0.128.0",
+    "prettier": "3.10.2",
+    "typescript": "5.9.3"
+  }
+}

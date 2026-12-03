@@ -254,6 +254,7 @@ const TEAMS = [
   'Yucca',
   'Zephyr'
 ];
+/** @type {(id: string) => any} */
 const $ = id => document.getElementById(id);
 const fmt = n => (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US') + ' cr';
 const esc = s =>

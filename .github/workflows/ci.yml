@@ -27,12 +27,19 @@ jobs:
         run: uv run pe-sim --runs 30 --seed 1
 
   web:
-    name: Game code format
+    name: Game code format and types
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - name: Prettier
-        run: npx -y prettier@3.10.2 --check web/index.html web/style.css web/js
+        run: npm run format:check
+      - name: Types (tsc, JSDoc)
+        run: npm run check
 
   game:
     name: Game starts without crashing (Chromium)
