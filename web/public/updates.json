@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-03.1", "changes": [
+    "The ground around Sebring is drawn in clean, flat colours, without grainy noise or dark and pale blotches."
+  ]},
   {"v": "2026-12-01.6", "changes": [
     "The globe is now pixel art: zooming in shows sharp map squares instead of a blurry photo.",
     "Borders are drawn as map squares too; zooming out, squares group together so the map stays pixel art.",
