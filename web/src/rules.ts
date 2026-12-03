@@ -1,0 +1,115 @@
+/* Race rules and balance numbers, shared by the game and the balance simulator (scripts/sim.ts).
+   No imports and no DOM here: Node runs this file as is. Keep the numbers in sync with the design document. */
+/** A table looked up by any string key (class, rating, preset, company id…). */
+export const table = <T>(o: Record<string, T>) => o;
+export const RACE = 12 * 3600,
+  LAST = 11 * 3600;
+export const CLASSES = table({
+  GTP: {
+    base: 108.5,
+    tank: 28,
+    cars: 11,
+    fee: 90000,
+    lic: 2,
+    mult: 2.5,
+    tag: 't-red',
+    col: '#ff5a5f',
+    short: 'GTP',
+    desc: 'Hybrid prototype · 11 cars'
+  },
+  LMP2: {
+    base: 111.5,
+    tank: 30,
+    cars: 12,
+    fee: 50000,
+    lic: 1,
+    mult: 1.5,
+    tag: 't-blue',
+    col: '#5aa9ff',
+    short: 'LMP2',
+    desc: 'Privateer ORECA · 12 cars'
+  },
+  'GTD PRO': {
+    base: 121.5,
+    tank: 26,
+    cars: 13,
+    fee: 50000,
+    lic: 1,
+    mult: 1.5,
+    tag: 't-amber',
+    col: '#ffb340',
+    short: 'PRO',
+    desc: 'All-pro GT3 · 13 cars'
+  },
+  GTD: {
+    base: 122.0,
+    tank: 26,
+    cars: 19,
+    fee: 20000,
+    lic: 0,
+    mult: 1,
+    tag: 't-green',
+    col: '#4fd17a',
+    short: 'GTD',
+    desc: 'Pro-am GT3 · 19 cars'
+  }
+});
+export const RAT = table({
+  Platinum: {pace: 0.992, err: 0.0008, cost: 15000, tag: 't-grey', s: 'PLAT'},
+  Gold: {pace: 0.996, err: 0.0012, cost: 9000, tag: 't-amber', s: 'GOLD'},
+  Silver: {pace: 1, err: 0.002, cost: 5000, tag: 't-blue', s: 'SILV'},
+  Bronze: {pace: 1.015, err: 0.004, cost: -3000, tag: 't-red', s: 'BRNZ'}
+});
+export const PRESETS = table({
+  Speed: {
+    pace: 0.995,
+    tyre: 1.3,
+    fuel: 1.08,
+    fail: 2,
+    tag: 't-red',
+    s: 'SPD',
+    txt: '+0.5% pace · tyres ×1.3 · fuel ×1.08',
+    ch: [
+      ['r', 'Failures ×2'],
+      ['r', 'Suspension over bumps']
+    ]
+  },
+  Balanced: {
+    pace: 1,
+    tyre: 1,
+    fuel: 1,
+    fail: 1,
+    tag: 't-grey',
+    s: 'BAL',
+    txt: 'No extra advantages or risks',
+    ch: [] as string[][]
+  },
+  Endurance: {
+    pace: 1.003,
+    tyre: 0.8,
+    fuel: 0.9,
+    fail: 0.4,
+    tag: 't-green',
+    s: 'END',
+    txt: '−0.3% pace · tyres ×0.8 · fuel ×0.9',
+    ch: [['g', 'Failures ×0.4']]
+  }
+});
+export const TYRE_LIFE = 45, // laps of a set of slicks with the Balanced preset
+  TYRE_DEG = 0.0006, // pace loss per lap of tyre use
+  FAIL_PER_LAP = 0.0002, // terminal failure per lap (Balanced)
+  CAUTION_PACE = 1.7; // lap time behind the safety car, × class base
+/** Seconds lost in a stop: pit lane (cheaper under yellow) + fuel, and tyres, driver change and repairs if done. */
+export const pitTime = (yellow: boolean, tyres: boolean, change: boolean, repair: boolean) =>
+  65 * (yellow ? 0.35 : 1) + 30 + (tyres ? 15 : 0) + (change ? 5 : 0) + (repair ? 90 : 0);
+/** [credits, licence points] for a class position. */
+export function prizeFor(pos: number, dnf: boolean, cls: string) {
+  if (dnf) return [0, 0];
+  const t =
+    [
+      [150000, 250],
+      [110000, 220],
+      [85000, 200]
+    ][pos - 1] || (pos <= 6 ? [60000, 80] : pos <= 10 ? [45000, 80] : [20000, 30]);
+  return [Math.round(t[0] * CLASSES[cls].mult), t[1]];
+}

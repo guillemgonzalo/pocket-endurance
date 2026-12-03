@@ -1,4 +1,6 @@
 import {$, CLASSES, DRIVERS, LAST, LIC, PRESETS, RACE, RAT, TEAMS, esc, fmt} from './data';
+import {CAUTION_PACE, FAIL_PER_LAP, TYRE_DEG, TYRE_LIFE, pitTime, prizeFor} from './rules';
+export {prizeFor};
 import {
   CATCHUP,
   G,
@@ -175,14 +177,14 @@ export function startRace() {
 export const raining = (t: number) => R.rain.some(([a, b]: number[]) => t >= a && t < b);
 export const cautionAt = (t: number) => R.caut.findIndex(([a, b]: number[]) => t >= a && t < b);
 export const tankOf = (c: Car) => Math.floor(CLASSES[c.cls].tank / PRESETS[c.preset].fuel);
-export const lifeOf = (c: Car) => 45 / PRESETS[c.preset].tyre;
+export const lifeOf = (c: Car) => TYRE_LIFE / PRESETS[c.preset].tyre;
 export const drv = (c: Car) => c.lineup[c.driver];
 function lapTime(c: Car) {
   const k = CLASSES[c.cls],
     p = PRESETS[c.preset],
     rain = raining(R.t);
-  if (cautionAt(R.t) >= 0) return k.base * 1.7;
-  let l = k.base * RAT[drv(c).r].pace * p.pace * (1 + c.q) * (1 + 0.0006 * c.tyre * p.tyre);
+  if (cautionAt(R.t) >= 0) return k.base * CAUTION_PACE;
+  let l = k.base * RAT[drv(c).r].pace * p.pace * (1 + c.q) * (1 + TYRE_DEG * c.tyre * p.tyre);
   if (c.tyre > lifeOf(c)) l *= 1.03;
   if (rain && !c.wets) l *= 1.25;
   if (c.wets && !rain) l *= 1.03;
@@ -201,7 +203,7 @@ function doPit(c: Car, opts: {tyres?: boolean; change?: boolean; wets?: boolean}
   const tyres = opts.tyres || (c.wets !== rain && R.t > c.holdWets) || c.tyre + tankOf(c) > lifeOf(c) || c.forceStop;
   const repair = c.damage && (!c.me || R.kit > 0);
   const change = opts.change !== undefined ? opts.change : c.stint % 2 === 1;
-  c.pit = 65 * (y ? 0.35 : 1) + 30 + (tyres ? 15 : 0) + (change ? 5 : 0) + (repair ? 90 : 0);
+  c.pit = pitTime(y, tyres, change, repair);
   if (tyres) {
     c.tyre = 0;
     c.wets = opts.wets !== undefined ? opts.wets : rain;
@@ -246,7 +248,7 @@ function onLap(c: Car) {
     c.tyre = 0;
     if (c.me) addLog('Puncture: slow lap back to the pits.');
   }
-  if (Math.random() < 0.0002 * p.fail) {
+  if (Math.random() < FAIL_PER_LAP * p.fail) {
     c.dnf = true;
     if (c.me) addLog('Major failure: retired.');
     else if (Math.random() < 0.5) addLog(`#${c.num} (${c.cls}) retires.`);
@@ -442,16 +444,6 @@ export const standings = (cls: string): Car[] =>
   R.cars
     .filter((c: Car) => c.cls === cls)
     .sort((a: Car, b: Car) => +a.dnf - +b.dnf || b.laps + b.dist - (a.laps + a.dist));
-export function prizeFor(pos: number, dnf: boolean, cls: string) {
-  if (dnf) return [0, 0];
-  const t =
-    [
-      [150000, 250],
-      [110000, 220],
-      [85000, 200]
-    ][pos - 1] || (pos <= 6 ? [60000, 80] : pos <= 10 ? [45000, 80] : [20000, 30]);
-  return [Math.round(t[0] * CLASSES[cls].mult), t[1]];
-}
 function finish() {
   R.done = true;
   queue.length = 0;

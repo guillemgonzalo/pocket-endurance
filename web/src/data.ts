@@ -1,7 +1,7 @@
 import {G, save} from './save';
+import {table} from './rules';
+export * from './rules';
 /* ================= data ================= */
-/** A table looked up by any string key (class, rating, preset, company id…). */
-const table = <T>(o: Record<string, T>) => o;
 export type LatLon = {lat: number; lon: number};
 /** The team base: a city (CITIES row) with its road km to Sebring and its airport. */
 export type Base = LatLon & {
@@ -25,58 +25,6 @@ export type Trans = {
   risk: number;
   delay: number;
 };
-export const RACE = 12 * 3600,
-  LAST = 11 * 3600;
-export const CLASSES = table({
-  GTP: {
-    base: 108.5,
-    tank: 28,
-    cars: 11,
-    fee: 90000,
-    lic: 2,
-    mult: 2.5,
-    tag: 't-red',
-    col: '#ff5a5f',
-    short: 'GTP',
-    desc: 'Hybrid prototype · 11 cars'
-  },
-  LMP2: {
-    base: 111.5,
-    tank: 30,
-    cars: 12,
-    fee: 50000,
-    lic: 1,
-    mult: 1.5,
-    tag: 't-blue',
-    col: '#5aa9ff',
-    short: 'LMP2',
-    desc: 'Privateer ORECA · 12 cars'
-  },
-  'GTD PRO': {
-    base: 121.5,
-    tank: 26,
-    cars: 13,
-    fee: 50000,
-    lic: 1,
-    mult: 1.5,
-    tag: 't-amber',
-    col: '#ffb340',
-    short: 'PRO',
-    desc: 'All-pro GT3 · 13 cars'
-  },
-  GTD: {
-    base: 122.0,
-    tank: 26,
-    cars: 19,
-    fee: 20000,
-    lic: 0,
-    mult: 1,
-    tag: 't-green',
-    col: '#4fd17a',
-    short: 'GTD',
-    desc: 'Pro-am GT3 · 19 cars'
-  }
-});
 export const RULES: Record<string, string> = {
   GTP: 'Three drivers of any rating',
   LMP2: 'At least one Bronze, 3 h minimum',
@@ -88,47 +36,6 @@ export const LIC = [
   {name: 'National', pts: 300},
   {name: 'International', pts: 800}
 ];
-export const RAT = table({
-  Platinum: {pace: 0.992, err: 0.0008, cost: 15000, tag: 't-grey', s: 'PLAT'},
-  Gold: {pace: 0.996, err: 0.0012, cost: 9000, tag: 't-amber', s: 'GOLD'},
-  Silver: {pace: 1, err: 0.002, cost: 5000, tag: 't-blue', s: 'SILV'},
-  Bronze: {pace: 1.015, err: 0.004, cost: -3000, tag: 't-red', s: 'BRNZ'}
-});
-export const PRESETS = table({
-  Speed: {
-    pace: 0.995,
-    tyre: 1.3,
-    fuel: 1.08,
-    fail: 2,
-    tag: 't-red',
-    s: 'SPD',
-    txt: '+0.5% pace · tyres ×1.3 · fuel ×1.08',
-    ch: [
-      ['r', 'Failures ×2'],
-      ['r', 'Suspension over bumps']
-    ]
-  },
-  Balanced: {
-    pace: 1,
-    tyre: 1,
-    fuel: 1,
-    fail: 1,
-    tag: 't-grey',
-    s: 'BAL',
-    txt: 'No extra advantages or risks',
-    ch: [] as string[][]
-  },
-  Endurance: {
-    pace: 1.003,
-    tyre: 0.8,
-    fuel: 0.9,
-    fail: 0.4,
-    tag: 't-green',
-    s: 'END',
-    txt: '−0.3% pace · tyres ×0.8 · fuel ×0.9',
-    ch: [['g', 'Failures ×0.4']]
-  }
-});
 export const DRIVERS = [
   {n: 'Lena Kraus', r: 'Platinum', from: 'Germany'},
   {n: 'Tomás Reyes', r: 'Platinum', from: 'Mexico'},
