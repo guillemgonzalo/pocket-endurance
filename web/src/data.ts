@@ -1,8 +1,33 @@
 import {G, save} from './save';
 /* ================= data ================= */
+/** A table looked up by any string key (class, rating, preset, company id…). */
+const table = <T>(o: Record<string, T>) => o;
+export type LatLon = {lat: number; lon: number};
+/** The team base: a city (CITIES row) with its road km to Sebring and its airport. */
+export type Base = LatLon & {
+  n: string;
+  cc: string;
+  road: number;
+  ap: string;
+  apKm: number;
+  code: string;
+  geom?: number[][];
+}; // geom: OSRM road [lat, lon] points
+export type Leg = ReturnType<typeof truckLeg> | ReturnType<typeof airLeg>;
+/** The hired transport: mode, its legs, total hours, cost and delay risk. */
+export type Trans = {
+  kind: string;
+  tg: string;
+  n: string;
+  legs: Leg[];
+  h: number;
+  cost: number;
+  risk: number;
+  delay: number;
+};
 export const RACE = 12 * 3600,
   LAST = 11 * 3600;
-export const CLASSES = {
+export const CLASSES = table({
   GTP: {
     base: 108.5,
     tank: 28,
@@ -51,8 +76,8 @@ export const CLASSES = {
     short: 'GTD',
     desc: 'Pro-am GT3 · 19 cars'
   }
-};
-export const RULES = {
+});
+export const RULES: Record<string, string> = {
   GTP: 'Three drivers of any rating',
   LMP2: 'At least one Bronze, 3 h minimum',
   'GTD PRO': 'Gold and Platinum only',
@@ -63,13 +88,13 @@ export const LIC = [
   {name: 'National', pts: 300},
   {name: 'International', pts: 800}
 ];
-export const RAT = {
+export const RAT = table({
   Platinum: {pace: 0.992, err: 0.0008, cost: 15000, tag: 't-grey', s: 'PLAT'},
   Gold: {pace: 0.996, err: 0.0012, cost: 9000, tag: 't-amber', s: 'GOLD'},
   Silver: {pace: 1, err: 0.002, cost: 5000, tag: 't-blue', s: 'SILV'},
   Bronze: {pace: 1.015, err: 0.004, cost: -3000, tag: 't-red', s: 'BRNZ'}
-};
-export const PRESETS = {
+});
+export const PRESETS = table({
   Speed: {
     pace: 0.995,
     tyre: 1.3,
@@ -83,7 +108,16 @@ export const PRESETS = {
       ['r', 'Suspension over bumps']
     ]
   },
-  Balanced: {pace: 1, tyre: 1, fuel: 1, fail: 1, tag: 't-grey', s: 'BAL', txt: 'No extra advantages or risks', ch: []},
+  Balanced: {
+    pace: 1,
+    tyre: 1,
+    fuel: 1,
+    fail: 1,
+    tag: 't-grey',
+    s: 'BAL',
+    txt: 'No extra advantages or risks',
+    ch: [] as string[][]
+  },
   Endurance: {
     pace: 1.003,
     tyre: 0.8,
@@ -94,7 +128,7 @@ export const PRESETS = {
     txt: '−0.3% pace · tyres ×0.8 · fuel ×0.9',
     ch: [['g', 'Failures ×0.4']]
   }
-};
+});
 export const DRIVERS = [
   {n: 'Lena Kraus', r: 'Platinum', from: 'Germany'},
   {n: 'Tomás Reyes', r: 'Platinum', from: 'Mexico'},
@@ -115,16 +149,16 @@ export const AP = AIRPORTS.key,
   SEB = {lat: AP.KSEF.lat, lon: AP.KSEF.lon},
   MCO = {code: 'KMCO', lat: AP.KMCO.lat, lon: AP.KMCO.lon};
 const APC = new Map(AIRPORTS.ap.map(a => [a[2], {lat: a[0], lon: a[1]}]));
-export const KM = (a, b) => {
+export const KM = (a: LatLon, b: LatLon) => {
   const r = Math.PI / 180,
     dl = (b.lat - a.lat) * r,
     dn = (b.lon - a.lon) * r,
     x = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2;
   return 12742 * Math.asin(Math.sqrt(x));
 };
-export const km0 = n => Math.round(n).toLocaleString('en-US') + ' km';
+export const km0 = (n: number) => Math.round(n).toLocaleString('en-US') + ' km';
 /* Transport companies (fictional): each leg of the trip is hired from one company. */
-export const TRUCKS = {
+export const TRUCKS = table({
   ridge: {
     n: 'Ridgeline Haulage',
     v: 'Volvo FH16',
@@ -145,8 +179,8 @@ export const TRUCKS = {
     risk: 0.06,
     delay: 2
   }
-};
-export const AIRLINES = {
+});
+export const AIRLINES = table({
   skyvault: {
     n: 'Skyvault Cargo',
     v: 'Airbus A330-200F',
@@ -167,15 +201,15 @@ export const AIRLINES = {
     risk: 0.08,
     delay: 3
   }
-};
-const restH = (km, drivers) => (drivers > 1 ? 0 : Math.floor(km / 80 / 11) * 10); // 1 driver: 10 h rest every 11 h at the wheel
+});
+const restH = (km: number, drivers: number) => (drivers > 1 ? 0 : Math.floor(km / 80 / 11) * 10); // 1 driver: 10 h rest every 11 h at the wheel
 /* Road: one truck company for the whole trip (real OSRM km), if there is an overland route to Sebring.
    Air: three companies: truck to the large airport + flight to Orlando (+ 4 h of customs) + truck Orlando → Sebring. */
-export const truckLeg = (id, km) => {
+export const truckLeg = (id: string, km: number) => {
   const v = TRUCKS[id],
     rest = restH(km, v.drivers);
   return {
-    kind: 'road',
+    kind: 'road' as const,
     v,
     km,
     rest,
@@ -184,17 +218,17 @@ export const truckLeg = (id, km) => {
     cost: Math.round(Math.max(v.min, km * v.perKm) / 100) * 100
   };
 };
-export const airLeg = (id, km) => {
+export const airLeg = (id: string, km: number) => {
   const v = AIRLINES[id],
     stops = Math.floor(km / v.range);
-  return {kind: 'air', v, km, rest: 0, stops, h: km / v.kmh + stops * 1.5 + 4, cost: v.cost};
+  return {kind: 'air' as const, v, km, rest: 0, stops, h: km / v.kmh + stops * 1.5 + 4, cost: v.cost};
 };
-const flyKm = b => {
+const flyKm = (b: Base | null) => {
   const ap = b && APC.get(b.ap);
   return ap ? KM(ap, MCO) : 0;
 };
-export const modes = b => (b ? [b.road ? 'road' : '', flyKm(b) > 300 ? 'air' : ''].filter(Boolean) : []);
-export const legsOf = (b, mode) =>
+export const modes = (b: Base | null) => (b ? [b.road ? 'road' : '', flyKm(b) > 300 ? 'air' : ''].filter(Boolean) : []);
+export const legsOf = (b: Base, mode: string): [string, 'road' | 'air', number][] =>
   mode === 'road'
     ? [[`${b.n} → Sebring`, 'road', b.road]] // [label, kind, km] of each leg to hire
     : [
@@ -202,16 +236,20 @@ export const legsOf = (b, mode) =>
         [`${b.ap} → ${MCO.code} · 4 h of customs`, 'air', flyKm(b)],
         [`${MCO.code} → Sebring`, 'road', CITIES.mco]
       ];
-export function plan() {
+export function plan(): Trans | null {
   // the hired transport, or null while a leg is missing
   const b = save.base;
   if (!b || !modes(b).includes(G.mode)) return null;
-  const legs = legsOf(b, G.mode).map(([, kind, km], i) => {
-    const id = G.co[i],
-      set = kind === 'road' ? TRUCKS : AIRLINES;
-    return set[id] ? (kind === 'road' ? truckLeg : airLeg)(id, km) : null;
-  });
-  if (legs.includes(null)) return null;
+  const want = legsOf(b, G.mode),
+    legs = want
+      .map(([, kind, km], i) => {
+        const id = G.co[i];
+        return Object.hasOwn(kind === 'road' ? TRUCKS : AIRLINES, id)
+          ? (kind === 'road' ? truckLeg : airLeg)(id, km)
+          : null;
+      })
+      .filter((l): l is Leg => !!l);
+  if (legs.length < want.length) return null;
   return {
     kind: G.mode,
     tg: G.mode === 'air' ? 'AIR' : 'ROAD',
@@ -264,10 +302,13 @@ export const TEAMS = [
   'Zephyr'
 ];
 export const $ = (id: string): any => document.getElementById(id);
-export const fmt = n => (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US') + ' cr';
-export const esc = s =>
-  String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
-export const ICON = {
+export const fmt = (n: number) => (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US') + ' cr';
+export const esc = (s: unknown) =>
+  String(s).replace(
+    /[&<>"']/g,
+    c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c] as string
+  );
+export const ICON: Record<string, string> = {
   plane:
     '<path fill="currentColor" d="M19 10l-3-1.3h-4L7.5 2.5H5.6l2.2 6.2H4.4L2.8 6.7H1.6l.9 3.3-.9 3.3h1.2l1.6-2h3.4l-2.2 6.2h1.9l4.5-6.2h4z"/>',
   truck:

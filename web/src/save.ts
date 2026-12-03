@@ -1,6 +1,7 @@
-import {CLASSES, DRIVERS, KITS, RAT} from './data';
+import {CLASSES, DRIVERS, KITS, RAT, type Base, type Trans} from './data';
 /* ================= save and state ================= */
-export let save = {money: 150000, points: 0, base: null, team: '', boss: ''}; // team name, team principal; base: chosen city {n, cc, lat, lon, road, ap, apKm, code}
+export type Save = {money: number; points: number; base: Base | null; team: string; boss: string}; // team name, team principal
+export let save: Save = {money: 150000, points: 0, base: null, team: '', boss: ''};
 try {
   const s = JSON.parse(localStorage.getItem('pe-save') || 'null');
   if (s && typeof s.money === 'number' && (s.base ? typeof s.base === 'object' : s.team)) save = Object.assign(save, s);
@@ -15,23 +16,33 @@ export const persist = () => {
   } catch (e) {}
 };
 export const licLevel = () => (save.points >= 800 ? 2 : save.points >= 300 ? 1 : 0);
+/** The cargo on its way: progress 0-1, length, start; event = a travel incident will be offered. */
+export type Trip = {
+  p: number;
+  hours: number;
+  startMs: number;
+  event: boolean;
+  asked: boolean;
+  road: boolean;
+  jump?: boolean;
+};
 export const G = {
   dev: false,
   phase: 'paddock',
   step: !save.team ? 'team' : save.base ? 'class' : 'base',
   entered: false,
   mode: '',
-  co: [],
+  co: [] as string[], // hired company of each leg
   cls: 'GTD',
   picks: [2, 4, 6],
   livery: 0,
-  trans: null,
+  trans: null as Trans | null,
   kit: 'M',
   preset: 'Balanced',
   unlock: false,
   view: 'track',
   cam: 'chase',
-  trip: null,
+  trip: null as Trip | null,
   arrival: 0,
   late: false,
   extra: 0,
@@ -41,7 +52,7 @@ export const G = {
   showBoard: false,
   showMini: innerWidth > 760
 };
-export let R: any = null;
+export let R: any = null; // ponytail: the race state is untyped (built in sim.ts startRace); type it if it keeps growing
 export const MULT = () => (G.dev ? 60 : 1);
 const TZ = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York',
@@ -50,32 +61,32 @@ const TZ = new Intl.DateTimeFormat('en-US', {
   hourCycle: 'h23',
   timeZoneName: 'short'
 });
-const sebParts = ms => {
+const sebParts = (ms: number) => {
   const o: Record<string, string> = {};
   for (const p of TZ.formatToParts(new Date(ms))) o[p.type] = p.value;
   return o;
 };
-export const sebClock = ms => {
+export const sebClock = (ms: number) => {
   const o = sebParts(ms);
   return `${o.hour}:${o.minute} ${o.timeZoneName}`;
 };
-export const sebHour = ms => {
+export const sebHour = (ms: number) => {
   const o = sebParts(ms);
   return (+o.hour % 24) + +o.minute / 60;
 };
-export const nightF = h => (h >= 18.6 || h < 6.3 ? 1 : h > 17.4 ? (h - 17.4) / 1.2 : h < 7.3 ? 7.3 - h : 0);
-export const duskF = h =>
+export const nightF = (h: number) => (h >= 18.6 || h < 6.3 ? 1 : h > 17.4 ? (h - 17.4) / 1.2 : h < 7.3 ? 7.3 - h : 0);
+export const duskF = (h: number) =>
   h > 16.8 && h < 18.8 ? 1 - Math.abs(h - 17.8) : h > 6 && h < 7.8 ? 0.6 - Math.abs(h - 6.9) * 0.6 : 0;
-export const raceMs = t => R.startMs + t * 1000;
-export const isNight = t => nightF(sebHour(raceMs(t))) > 0.5;
-export const hm = sec =>
+export const raceMs = (t: number) => R.startMs + t * 1000;
+export const isNight = (t: number) => nightF(sebHour(raceMs(t))) > 0.5;
+export const hm = (sec: number) =>
   sec >= 48 * 3600
     ? `${Math.floor(sec / 86400)} d ${Math.floor((sec % 86400) / 3600)} h`
     : `${Math.floor(sec / 3600)}h ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')}m`;
 export let CATCHUP = false;
-export const setCatchup = v => (CATCHUP = v);
-export const setR = v => (R = v);
-export const setSave = v => (save = v);
+export const setCatchup = (v: boolean) => (CATCHUP = v);
+export const setR = (v: any) => (R = v);
+export const setSave = (v: Save) => (save = v);
 export function persistState() {
   try {
     localStorage.setItem(
@@ -104,19 +115,19 @@ export function persistState() {
 }
 
 /* ================= rules and costs ================= */
-export function lineupError(cls, rs) {
+export function lineupError(cls: string, rs: string[]) {
   if (rs.length !== 3) return `Pick ${3 - rs.length} more driver${3 - rs.length === 1 ? '' : 's'}`;
-  const c = r => rs.filter(x => x === r).length;
+  const c = (r: string) => rs.filter(x => x === r).length;
   if (cls === 'GTD PRO' && (c('Silver') || c('Bronze'))) return 'GTD PRO: Gold and Platinum only';
   if ((cls === 'LMP2' || cls === 'GTD') && !c('Bronze')) return cls + ': a Bronze driver is missing';
   if (cls === 'GTD' && c('Platinum') > 1) return 'GTD: one Platinum at most';
   return '';
 }
 const driverCost = () => G.picks.reduce((s, i) => s + RAT[DRIVERS[i].r].cost, 0);
-export const kitObj = () => KITS.find(k => k.id === G.kit);
+export const kitObj = () => KITS.find(k => k.id === G.kit) || KITS[1];
 export const entryCost = () => CLASSES[G.cls].fee + driverCost(); // paid when entering the race
 export const shipCost = () => kitObj().cost + (G.trans ? G.trans.cost : 0); // paid when shipping
-export const canStep = k => {
+export const canStep = (k: string) => {
   const b = !!save.base,
     ok =
       b &&
@@ -124,13 +135,15 @@ export const canStep = k => {
         G.cls,
         G.picks.map(i => DRIVERS[i].r)
       );
-  return {
-    team: !G.entered,
-    base: !!save.team && !G.entered,
-    class: b && !G.entered,
-    drivers: b && !G.entered,
-    entry: ok,
-    kit: G.entered,
-    transport: G.entered
-  }[k];
+  return (
+    {
+      team: !G.entered,
+      base: !!save.team && !G.entered,
+      class: b && !G.entered,
+      drivers: b && !G.entered,
+      entry: ok,
+      kit: G.entered,
+      transport: G.entered
+    } as Record<string, boolean>
+  )[k];
 };
