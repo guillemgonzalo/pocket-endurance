@@ -22,7 +22,6 @@ import {
   prizeFor
 } from '../web/src/rules.ts';
 
-declare const process: {argv: string[]};
 const NIGHT_FROM = 9.3 * 3600, // start 10:10 -> dark around 19:30
   CAUTION_RATE_H = 0.7; // safety cars per hour
 

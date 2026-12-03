@@ -8,12 +8,15 @@
     "serve": "vite",
     "smoke": "vite build && node tests/smoke.mjs",
     "build": "vite build",
-    "sim": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/sim.ts"
+    "sim": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/sim.ts",
+    "data": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/data.ts"
   },
   "devDependencies": {
+    "@types/node": "22.20.7",
     "@types/three": "0.128.0",
     "playwright": "1.65.2",
     "prettier": "3.10.2",
+    "sharp": "0.35.6",
     "typescript": "5.9.3",
     "vite": "8.4.1"
   },

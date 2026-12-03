@@ -10,20 +10,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  python:
-    name: Python lint and types
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-      - run: uv sync --group dev
-      - name: ruff
-        run: uv run ruff check src
-      - name: ty
-        run: uv run ty check src
-
   web:
     name: Game code format, types and simulator
     # On the team Mac too (same runner and fork rule as the smoke test below).
