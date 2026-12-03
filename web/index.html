@@ -980,13 +980,18 @@ function pixTex(img, lon0, lat1, degW, degH) { // img covers lon0 → lon0 + deg
     }
     g.putImageData(d, 0, 0); g.fillStyle = BORDER;
     const cell = (x, y) => { if (y < 0 || y >= h) return; const n = nw[y], b = Math.floor(x * n / w), x0 = Math.floor(b * w / n); g.fillRect(x0, y, Math.floor((b + 1) * w / n) - x0, 1); };
-    for (const line of lines) for (let i = 1; i < line.length; i++) {
+    for (const full of lines) { // per level: no islands smaller than 8 cells, points at least 2 cells apart (no green blobs when zoomed out)
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const [x, y] of full) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      if ((x1 - x0) * kx < 8 && (y1 - y0) * ky < 8) continue;
+      const line = [full[0]]; for (const q of full) { const l = line[line.length - 1]; if (Math.abs(q[0] - l[0]) * kx >= 2 || Math.abs(q[1] - l[1]) * ky >= 2) line.push(q); }
+      if (line[line.length - 1] !== full[full.length - 1]) line.push(full[full.length - 1]);
+      for (let i = 1; i < line.length; i++) {
       const [ax, ay] = line[i - 1], [bx, by] = line[i]; if (Math.abs(ax - bx) > 180) continue;
       const x0 = (ax - lon0) * kx, y0 = (lat1 - ay) * ky, x1 = (bx - lon0) * kx, y1 = (lat1 - by) * ky;
       if (Math.max(x0, x1) < 0 || Math.min(x0, x1) >= w || Math.max(y0, y1) < 0 || Math.min(y0, y1) >= h) continue;
       const n = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))) || 1; // one cell per step, no antialiasing
       for (let j = 0; j <= n; j++) cell(Math.floor(x0 + (x1 - x0) * j / n), Math.floor(y0 + (y1 - y0) * j / n));
-    }
+    } }
     tex.mipmaps.push(out); if (w === 1 && h === 1) break; w = Math.max(1, w >> 1); h = Math.max(1, h >> 1);
   }
   tex.image = tex.mipmaps[0]; tex.generateMipmaps = false; tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestMipmapNearestFilter; tex.needsUpdate = true;
