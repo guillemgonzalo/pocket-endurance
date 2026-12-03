@@ -1156,13 +1156,14 @@ function globeTags() {
   const place = (v, cls, text) => { const s = screen(v); if (s) out.push(`<div class="gtag ${cls}" style="left:${s[0]}px;top:${s[1]}px">${text}</div>`); };
   if (picking()) { // tap a city to make it your base: the biggest first, without overlapping
     if (cityView !== MAP.view) { cityPos = CITIES.c.map(c => P(c[2], c[3])); cityView = MAP.view; } // on the ground: no drift when the camera tilts
-    const used = new Set(), lim = mapView.zoom < 2.2 ? 300 : mapView.zoom < 4 ? 2000 : CITIES.c.length, mine = b ? CITIES.c.findIndex(c => c[2] === b.lat && c[3] === b.lon) : -1; let n = 0;
+    const used = [], lim = mapView.zoom < 2.2 ? 300 : mapView.zoom < 4 ? 2000 : CITIES.c.length, mine = b ? CITIES.c.findIndex(c => c[2] === b.lat && c[3] === b.lon) : -1; let n = 0;
+    const free = (x, y, w, h) => !used.some(r => Math.abs(r[0] - x) * 2 < r[2] + w && Math.abs(r[1] - y) * 2 < r[3] + h); // boxes centred on (x, y), 4 px apart
     for (let j = -1; j < lim && n < 120; j++) { // your base first, with room below it for your car
       const i = j < 0 ? mine : j; if (i < 0 || (j >= 0 && i === mine)) continue;
       const s = screen(cityPos[i]); if (!s) continue;
-      const k = Math.round(s[0] / 90) + ',' + Math.round(s[1] / 24); if (used.has(k)) continue; used.add(k); n++;
-      if (i === mine) for (let dx = -1; dx <= 1; dx++) used.add(Math.round(s[0] / 90) + dx + ',' + Math.round((s[1] + 24) / 24));
-      const c = CITIES.c[i];
+      const c = CITIES.c[i], w = c[0].length * 6.7 + 29; // the tag's width: 11 px monospace + square + padding
+      if (!free(s[0], s[1], w, 24)) continue; used.push([s[0], s[1], w, 24]); n++;
+      if (i === mine) used.push([s[0], s[1] + 26, 120, 26]); // room below for your car
       out.push(`<button class="ctag${b && b.lat === c[2] && b.lon === c[3] ? ' on' : ''}" data-ci="${i}" style="left:${s[0]}px;top:${s[1]}px">${esc(c[0])}</button>`);
     }
   } else if (MAP.names && MAP.ap !== 'none') { // non-overlapping ICAO labels: large airports first

@@ -6,7 +6,8 @@
     "Circuits no longer appear on the globe.",
     "The route to Sebring is drawn in thick map pixels and flights lie flat on the map.",
     "Spinning the globe keeps north up, however you drag it.",
-    "Map squares stay square near the poles, without stretched stripes."
+    "Map squares stay square near the poles, without stretched stripes.",
+    "City names on the globe never overlap."
   ]},
   {"v": "2026-12-01.5", "changes": [
     "New career flow in seven steps: team, base, class, drivers, entry, kit and transport.",
