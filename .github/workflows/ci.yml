@@ -28,7 +28,10 @@ jobs:
 
   web:
     name: Game code format and types
-    runs-on: ubuntu-latest
+    # On the team Mac too (same runner and fork rule as the smoke test below).
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, gpu]
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
