@@ -26,6 +26,14 @@ jobs:
       - name: Balance simulator
         run: uv run pe-sim --runs 30 --seed 1
 
+  web:
+    name: Game code format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Prettier
+        run: npx -y prettier@3.10.2 --check web/index.html web/style.css web/js
+
   game:
     name: Game starts without crashing (Chromium)
     # On the team Mac (self-hosted runner labelled gpu): Chromium renders with Metal, ≈ 20 s instead of ≈ 4 min on CPU.
