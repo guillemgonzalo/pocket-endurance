@@ -705,13 +705,6 @@ async function buildTerrain() {
     return out;
   }
 
-  const noise = (w: number, sd: number) => {
-    const o = img(w, w, 1);
-    for (let p = 0; p < o.d.length; p++)
-      o.d[p] = 128 + sd * Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
-    return o;
-  };
-
   async function paint(half: number, px: number, ph: Img, gain: number[]) {
     // real colours: grass and forest are tinted with the gain that matches them to the surrounding Blue Marble (the globe);
     // sand is only darkened, so it doesn't turn pink
@@ -769,13 +762,6 @@ async function buildTerrain() {
           )
           .join('')
     );
-    // fine grain + big patches, like mown grass
-    const fine = noise(px, 5),
-      big = await load(toSharp(noise(Math.floor(px / 48), 10)).resize(px, px, {kernel: 'cubic'}), 1);
-    for (let p = 0; p < px * px; p++) {
-      const n = Math.max(0, Math.min(255, fine.d[p] + big.d[p] - 128)) - 128;
-      for (let k = 0; k < 3; k++) im.d[p * 3 + k] = Math.max(0, Math.min(255, im.d[p * 3 + k] + n));
-    }
     const dash = 30 * km; // dashed white runway centreline
     await draw(
       lines
