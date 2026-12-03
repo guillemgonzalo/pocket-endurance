@@ -1,42 +1,45 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pocket Endurance Sebring</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
-</head>
-<body>
-<canvas id="gl" aria-label="3D view of the Sebring circuit or the globe"></canvas>
-<div id="rain"></div>
-<div id="tl">
-  <div class="ibs" id="ibs"></div>
-  <div id="tlBody"></div>
-</div>
-<div id="menu" hidden></div>
-<aside id="side"></aside>
-<div class="pn" id="hud" hidden></div>
-<div class="pn" id="prompt" hidden role="dialog" aria-modal="false" aria-labelledby="pTitle"></div>
-<canvas id="route" aria-hidden="true"></canvas>
-<div id="tags"></div>
-<div id="mapui" hidden></div>
-<div id="plan" hidden></div>
-<div class="pn" id="upd" hidden role="alertdialog" aria-labelledby="updT"></div>
-<div class="pn" id="vmenu" role="group" aria-label="Circuit view"></div>
-<script src="three.min.js"></script>
-<script src="world.js"></script>
-<script src="airports.js"></script>
-<script src="terrain.js"></script>
-<script src="cities.js"></script>
-<script src="js/data.js"></script>
-<script src="js/save.js"></script>
-<script src="js/ui.js"></script>
-<script src="js/sim.js"></script>
-<script src="js/track.js"></script>
-<script src="js/globe.js"></script>
-<script src="js/main.js"></script>
-<script src="js/update.js"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pocket Endurance Sebring</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <canvas id="gl" aria-label="3D view of the Sebring circuit or the globe"></canvas>
+    <div id="rain"></div>
+    <div id="tl">
+      <div class="ibs" id="ibs"></div>
+      <div id="tlBody"></div>
+    </div>
+    <div id="menu" hidden></div>
+    <aside id="side"></aside>
+    <div class="pn" id="hud" hidden></div>
+    <div class="pn" id="prompt" hidden role="dialog" aria-modal="false" aria-labelledby="pTitle"></div>
+    <canvas id="route" aria-hidden="true"></canvas>
+    <div id="tags"></div>
+    <div id="mapui" hidden></div>
+    <div id="plan" hidden></div>
+    <div class="pn" id="upd" hidden role="alertdialog" aria-labelledby="updT"></div>
+    <div class="pn" id="vmenu" role="group" aria-label="Circuit view"></div>
+    <script src="three.min.js"></script>
+    <script src="world.js"></script>
+    <script src="airports.js"></script>
+    <script src="terrain.js"></script>
+    <script src="cities.js"></script>
+    <script src="js/data.js"></script>
+    <script src="js/save.js"></script>
+    <script src="js/ui.js"></script>
+    <script src="js/sim.js"></script>
+    <script src="js/track.js"></script>
+    <script src="js/globe.js"></script>
+    <script src="js/main.js"></script>
+    <script src="js/update.js"></script>
+  </body>
 </html>
