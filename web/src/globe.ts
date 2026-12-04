@@ -140,13 +140,21 @@ function pixMat(tex: THREE.Texture | null, lat0 = -90, degH = 180) {
   return m;
 }
 const earthMat = pixMat(null);
+let earthFailed = false;
+// the globe is white until the first texture is painted; detail tiles: null while loading. A failed download doesn't block the game
+export const earthReady = () => (!!earthMat.map || earthFailed) && ![...detail.values()].includes(null);
 export function paintEarth() {
   // whole-planet texture (background) and detail tiles, again (borders on/off)
-  imgLoader.load('earth.jpg', img => {
-    if (earthMat.map) earthMat.map.dispose();
-    earthMat.map = pixTex(img, -180, 90, 360, 180);
-    earthMat.needsUpdate = true;
-  });
+  imgLoader.load(
+    'earth.jpg',
+    img => {
+      if (earthMat.map) earthMat.map.dispose();
+      earthMat.map = pixTex(img, -180, 90, 360, 180);
+      earthMat.needsUpdate = true;
+    },
+    undefined,
+    () => (earthFailed = true)
+  );
   [...detail.keys()].forEach(dropTile);
 }
 /* detail when zooming in: 22.5° tiles from the 21600 px Blue Marble (web/public/earth/<row>_<col>.jpg), only the visible ones */
@@ -190,13 +198,18 @@ function updateDetail() {
   for (const k of keep)
     if (!detail.has(k)) {
       detail.set(k, null);
-      imgLoader.load(`earth/${k}.jpg`, img => {
-        if (!detail.has(k) || detail.get(k)) return; // no longer needed
-        const [r, c] = k.split('_').map(Number),
-          m = tileMesh(r, c, pixTex(img, -180 + c * DET, 90 - r * DET, DET, DET));
-        detail.set(k, m);
-        gGroup.add(m);
-      });
+      imgLoader.load(
+        `earth/${k}.jpg`,
+        img => {
+          if (!detail.has(k) || detail.get(k)) return; // no longer needed
+          const [r, c] = k.split('_').map(Number),
+            m = tileMesh(r, c, pixTex(img, -180 + c * DET, 90 - r * DET, DET, DET));
+          detail.set(k, m);
+          gGroup.add(m);
+        },
+        undefined,
+        () => detail.get(k) === null && detail.set(k, false)
+      ); // failed: not loading any more, no retry
     }
 }
 const glowMat = new THREE.ShaderMaterial({

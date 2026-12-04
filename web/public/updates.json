@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-04.4", "changes": [
+    "A loading screen covers the game until the globe or Sebring is ready, so the globe no longer shows up white."
+  ]},
   {"v": "2026-12-04.3", "changes": [
     "The world map is always the globe: the flat map is gone from Map layers."
   ]},
