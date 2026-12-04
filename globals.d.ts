@@ -3,7 +3,7 @@
 declare const WORLD: {borders: [number, number][][]};
 declare const AIRPORTS: {ap: [number, number, string, number][]; key: Record<string, {lat: number; lon: number}>};
 declare const TERRAIN: any;
-declare const CITIES: {c: [string, string, number, number, number, string, number][]; mco: number};
+declare const CITIES: {c: [string, string, number, number, number, string, number, number][]; mco: number}; // last: capital 2 country, 1 state, 0 none
 interface Window {
   BUILD: string;
   PE: any;

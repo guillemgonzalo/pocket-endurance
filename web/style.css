@@ -706,35 +706,67 @@ button:focus-visible,
   border-color: #cfd6df;
   color: #e6e8eb;
 }
+/* city on the globe (Base step): square marker on the city + name, no box; picked: amber corner brackets and name */
 .ctag {
   position: fixed;
   z-index: 0;
-  transform: translate(-50%, -50%);
+  transform: translate(-7px, -50%);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: none;
   font-family: inherit;
-  font-size: 11px;
-  padding: 2px 6px;
-  border: 1px solid #3a4452;
-  color: #e6e8eb;
-  background: rgba(5, 10, 8, 0.78);
+  font-size: 13px;
+  font-weight: 700;
+  color: #f2f4f7;
   white-space: nowrap;
   cursor: pointer;
+  text-shadow:
+    0 0 3px #000,
+    1px 1px 0 #000;
 }
 .ctag::before {
   content: '';
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  background: var(--green);
-  margin-right: 5px;
-  vertical-align: middle;
+  flex: none;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #f2f4f7;
+  outline: 1px solid #e07a8c;
+  background: #2c3128 center / 8px 8px no-repeat; /* plain city: empty square */
 }
-.ctag:hover {
-  border-color: var(--green);
+.ctag.k1::before {
+  background-image: linear-gradient(#f2f4f7, #f2f4f7); /* state or province capital: dot */
+  background-size: 4px 4px;
 }
+.ctag.k2::before {
+  background-image: linear-gradient(#f2f4f7, #f2f4f7); /* country capital: full square */
+}
+.ctag:hover,
 .ctag.on {
-  border-color: var(--amber);
-  color: #16130b;
-  background: var(--amber);
+  color: var(--amber);
+}
+.ctag.on::after {
+  content: '';
+  position: absolute;
+  left: -7px;
+  top: 50%;
+  width: 28px;
+  height: 28px;
+  margin-top: -14px;
+  --k: linear-gradient(var(--amber), var(--amber));
+  background:
+    var(--k) 0 0 / 8px 3px,
+    var(--k) 0 0 / 3px 8px,
+    var(--k) 100% 0 / 8px 3px,
+    var(--k) 100% 0 / 3px 8px,
+    var(--k) 0 100% / 8px 3px,
+    var(--k) 0 100% / 3px 8px,
+    var(--k) 100% 100% / 8px 3px,
+    var(--k) 100% 100% / 3px 8px;
+  background-repeat: no-repeat;
 }
 #mapui {
   position: fixed;
@@ -903,10 +935,9 @@ button:focus-visible,
   height: 24px;
   margin: -12px 0 0 -12px;
   padding: 3px;
-  background: #131a14;
-  border: 1px solid #2c3a2e;
   color: #f2d23a;
   pointer-events: none;
+  filter: drop-shadow(1px 1px 0 #000) drop-shadow(0 0 2px #000);
 }
 .gmark svg {
   display: block;
