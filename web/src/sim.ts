@@ -17,7 +17,7 @@ import {
   setR,
   shipCost
 } from './save';
-import {header, renderRaceUI, rowHTML} from './ui';
+import {header, renderRaceUI, rowHTML, setSide} from './ui';
 import {buildCars} from './track';
 import {renderAll} from './main';
 /* ================= logistics ================= */
@@ -474,14 +474,14 @@ export function renderResults() {
     st = standings(c.cls),
     k = CLASSES[c.cls];
   const rows = st.slice(0, 10).concat(st.indexOf(c) >= 10 ? [c] : []);
-  $('side').innerHTML =
+  setSide(
     header(
       c.dnf ? 'DNF' : 'P' + r.pos,
       `${esc(c.cls)} · ${c.laps} laps`,
       '+' + fmt(r.money),
       `${r.pts} licence points${r.up ? ' · new licence ' + LIC[licLevel()].name : ''}${R.penalty ? ' · −2 laps: the Bronze did not reach 3 h' : ''}`
     ) +
-    `<div class="list"><div class="grp">${esc(c.cls)} standings</div>${rows.map(x => rowHTML({static: true, tag: k.tag, tg: 'P' + (st.indexOf(x) + 1), t: '#' + x.num + ' ' + esc(x.name), s: x.preset + (x.dnf ? ' · retired' : ''), p: x.laps + ' L', ps: x.me ? fmt(r.money) : '', sel: x.me})).join('')}
+      `<div class="list"><div class="grp">${esc(c.cls)} standings</div>${rows.map(x => rowHTML({static: true, tag: k.tag, tg: 'P' + (st.indexOf(x) + 1), t: '#' + x.num + ' ' + esc(x.name), s: x.preset + (x.dnf ? ' · retired' : ''), p: x.laps + ' L', ps: x.me ? fmt(r.money) : '', sel: x.me})).join('')}
     <div class="grp">Class winners</div>${Object.keys(CLASSES)
       .map(n => {
         const w = standings(n)[0];
@@ -497,7 +497,8 @@ export function renderResults() {
       .join('')}
     <div class="grp">Your race</div>${c.lineup.map((d: Car['lineup'][number], i: number) => rowHTML({static: true, tag: RAT[d.r].tag, tg: RAT[d.r].s, t: esc(d.n), s: 'at the wheel', p: (c.driveT[i] / 3600).toFixed(1) + ' h'})).join('')}
     ${rowHTML({static: true, tag: 't-grey', tg: 'INFO', t: `${c.stint} stops`, s: `${R.caut.length} safety cars · ${R.rain.length ? 'there was rain' : 'dry race'}`})}</div>
-    <div class="ft"><button class="cta" id="cta">Back to the paddock<small>money ${fmt(save.money)}</small></button></div>`;
+    <div class="ft"><button class="cta" id="cta">Back to the paddock<small>money ${fmt(save.money)}</small></button></div>`
+  );
   $('cta').onclick = toPaddock;
 }
 export function toPaddock() {
