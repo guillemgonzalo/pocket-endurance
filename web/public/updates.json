@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-04.3", "changes": [
+    "The world map is always the globe: the flat map is gone from Map layers."
+  ]},
   {"v": "2026-12-04.2", "changes": [
     "Picking a city or an option no longer scrolls the side list back to the top, and the city search keeps its text."
   ]},

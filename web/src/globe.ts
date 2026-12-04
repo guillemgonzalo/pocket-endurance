@@ -3,26 +3,25 @@ import {$, ICON, KM, SEB, esc, fmt, type Base, type LatLon} from './data';
 import {G, hm, persist, save} from './save';
 import {TER, cam, gcam, globe, renderer, rnd} from './track';
 import {VC, viewOffset} from './main';
-/* ================= 3D: world map (globe or flat) =================
+/* ================= 3D: world map (globe) =================
    Imagery: NASA Blue Marble (web/public/earth.jpg + tiles web/public/earth/). Coastlines and borders: Natural Earth 1:50m (web/public/world.js). Airports: OurAirports (web/public/airports.js).
    Level of detail: as you zoom in, tier 1 and 2 airports and more labels appear (those that don't overlap). */
 const GR = 100,
   FS = (GR * Math.PI) / 180,
   gGroup = new THREE.Group();
-globe.add(gGroup); // FS: units per degree on the flat map
+globe.add(gGroup); // FS: units per degree on the globe surface
 const MAP = Object.assign(
-  {view: 'globe', ap: 'all', borders: true, names: true, route: true},
+  {ap: 'all', borders: true, names: true, route: true},
   JSON.parse(localStorage.getItem('pe-map') || '{}')
 );
-const mapView = {zoom: 1, panX: -40 * FS, panY: 30 * FS, open: false};
+const mapView = {zoom: 1, open: false};
 const TIER_ZOOM = [1, 2.2, 4]; // zoom from which each airport tier shows
 const ll = (lat: number, lon: number, r = GR) => {
   const phi = ((90 - lat) * Math.PI) / 180,
     th = ((lon + 180) * Math.PI) / 180;
   return new THREE.Vector3(-r * Math.sin(phi) * Math.cos(th), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(th));
 };
-const P = (lat: number, lon: number, alt = 0) =>
-  MAP.view === 'globe' ? ll(lat, lon, GR * (1 + alt)) : new THREE.Vector3(lon * FS, lat * FS, alt * GR);
+const P = (lat: number, lon: number, alt = 0) => ll(lat, lon, GR * (1 + alt));
 /* pixel-art map: each Blue Marble cell is a sharp square. Zooming out, cells group 2×2 per level (own mipmap chain, nearest filtering);
    borders are drawn one cell wide on every level, so they are as chunky as the map. MIP_BIAS: a cell is ≥ 2^MIP_BIAS render pixels */
 const MIP_BIAS = 1,
@@ -45,11 +44,10 @@ function pixTex(img: HTMLImageElement | HTMLCanvasElement, lon0: number, lat1: n
     const g = out.getContext('2d')!,
       kx = w / degW,
       ky = h / degH,
-      globe = MAP.view === 'globe',
       d = clean.getContext('2d')!.getImageData(0, 0, w, h),
       px = d.data;
     const nw = Array.from({length: h}, (_, y) =>
-      globe ? Math.max(1, Math.round(w * Math.cos(((lat1 - (y + 0.5) / ky) * Math.PI) / 180))) : w
+      Math.max(1, Math.round(w * Math.cos(((lat1 - (y + 0.5) / ky) * Math.PI) / 180)))
     ); // cells per row: on the globe a cell is as wide as it is tall, also near the poles
     for (let y = 0; y < h; y++)
       if (nw[y] < w)
@@ -127,17 +125,14 @@ function pixMat(tex: THREE.Texture | null, lat0 = -90, degH = 180) {
   const m = new THREE.MeshBasicMaterial({map: tex});
   m.onBeforeCompile = sh => {
     // detail level from the size of a cell (merged near the poles, see pixTex), not of a texel squeezed by the projection
-    Object.assign(sh.uniforms, {
-      pLat: {value: new THREE.Vector2(lat0, degH)},
-      pCos: {value: MAP.view === 'globe' ? 1 : 0}
-    });
+    sh.uniforms.pLat = {value: new THREE.Vector2(lat0, degH)};
     sh.fragmentShader =
-      'uniform vec2 pLat;\nuniform float pCos;\n' +
+      'uniform vec2 pLat;\n' +
       sh.fragmentShader.replace(
         '#include <map_fragment>',
         THREE.ShaderChunk.map_fragment.replace(
           'texture2D( map, vUv )',
-          `textureLod( map, vUv, log2( max( 1e-4, max( length( vec2( dFdx( vUv.x ), dFdy( vUv.x ) ) * float( textureSize( map, 0 ).x ) * mix( 1.0, cos( radians( pLat.x + vUv.y * pLat.y ) ), pCos ) ),
+          `textureLod( map, vUv, log2( max( 1e-4, max( length( vec2( dFdx( vUv.x ), dFdy( vUv.x ) ) * float( textureSize( map, 0 ).x ) * cos( radians( pLat.x + vUv.y * pLat.y ) ) ),
         length( vec2( dFdx( vUv.y ), dFdy( vUv.y ) ) * float( textureSize( map, 0 ).y ) ) ) ) ) + ${MIP_BIAS.toFixed(1)} )`
         )
       );
@@ -159,14 +154,7 @@ const DET = 22.5,
   detail = new Map<string, any>();
 function tileMesh(r: number, c: number, tex: THREE.Texture) {
   const d = (DET * Math.PI) / 180;
-  const g =
-    MAP.view === 'flat'
-      ? new THREE.PlaneGeometry(DET * FS, DET * FS).translate(
-          (-180 + (c + 0.5) * DET) * FS,
-          (90 - (r + 0.5) * DET) * FS,
-          0.02
-        )
-      : new THREE.SphereGeometry(GR * 1.0004, 24, 24, c * d, d, r * d, d); // phi = lon + 180°, theta = 90° − lat, like ll()
+  const g = new THREE.SphereGeometry(GR * 1.0004, 24, 24, c * d, d, r * d, d); // phi = lon + 180°, theta = 90° − lat, like ll()
   return new THREE.Mesh(g, pixMat(tex, 90 - (r + 1) * DET, DET));
 }
 function dropTile(k: string) {
@@ -183,15 +171,12 @@ function updateDetail() {
   const want: [number, string][] = [];
   if (mapView.zoom >= 1.8) {
     const [la, lo] = centerLatLon(),
-      rad = 150 / mapView.zoom + 16,
-      flat = MAP.view === 'flat';
+      rad = 150 / mapView.zoom + 16;
     for (let r = 0; r < 8; r++)
       for (let c = 0; c < 16; c++) {
         const tla = 90 - (r + 0.5) * DET,
           tlo = -180 + (c + 0.5) * DET;
-        const dist = flat
-          ? Math.max(Math.abs(tla - la), Math.abs(tlo - lo))
-          : KM({lat: la, lon: lo}, {lat: tla, lon: tlo}) / 111.2;
+        const dist = KM({lat: la, lon: lo}, {lat: tla, lon: tlo}) / 111.2;
         if (dist < rad) want.push([dist, r + '_' + c]);
       }
   }
@@ -249,21 +234,14 @@ let apPos: THREE.Vector3[] = [],
   tierPts: THREE.Points[] = [],
   routePts: THREE.Vector3[] = [];
 export function buildMap() {
-  // (re)builds the content for the view: globe or flat
   gGroup.clear();
   gGroup.quaternion.identity();
-  const flat = MAP.view === 'flat',
-    W = 360 * FS,
-    H = 180 * FS;
   gGroup.add(
-    new THREE.Mesh(flat ? new THREE.PlaneGeometry(W, H) : new THREE.SphereGeometry(GR * 0.998, 96, 64), earthMat)
-  ); // on the globe: background (poles and tiles not loaded yet)
+    new THREE.Mesh(new THREE.SphereGeometry(GR * 0.998, 96, 64), earthMat), // background (poles and tiles not loaded yet)
+    new THREE.Mesh(new THREE.SphereGeometry(GR * 1.06, 64, 48), glowMat),
+    new THREE.Mesh(new THREE.SphereGeometry(GR * 1.001, 64, 48), hazeMat)
+  );
   [...detail.keys()].forEach(dropTile);
-  if (!flat)
-    gGroup.add(
-      new THREE.Mesh(new THREE.SphereGeometry(GR * 1.06, 64, 48), glowMat),
-      new THREE.Mesh(new THREE.SphereGeometry(GR * 1.001, 64, 48), hazeMat)
-    );
   apPos = APS.map(([la, lo]) => P(la, lo, 0.0006));
   tierPts = [0, 1, 2].map(t => {
     const g = new THREE.BufferGeometry().setFromPoints(apPos.filter((_, i) => APS[i][3] === t));
@@ -324,12 +302,7 @@ export function buildRoute(recenter = true) {
   const mid = v1.clone().add(v2).normalize(),
     mlat = 90 - (Math.acos(mid.y) * 180) / Math.PI,
     mlon = (((Math.atan2(mid.z, -mid.x) * 180) / Math.PI + 360) % 360) - 180;
-  if (MAP.view === 'globe')
-    faceGlobe(mlat - 11, mlon); // route a bit above the middle
-  else {
-    mapView.panX = mlon * FS;
-    mapView.panY = mlat * FS;
-  }
+  faceGlobe(mlat - 11, mlon); // route a bit above the middle
 }
 const roadMode = () => !!(save.base && (G.trans ? G.trans.kind : G.mode) === 'road');
 export const raceOn = () => G.phase !== 'paddock' || G.entered || G.step === 'entry'; // Sebring shows up once you choose the race
@@ -344,13 +317,12 @@ const legNow = () => {
   }
   return T.legs[T.legs.length - 1].kind;
 };
-let cityPos: THREE.Vector3[] | null = null,
-  cityView = '';
+let cityPos: THREE.Vector3[] | null = null;
 const cargoP = () => (G.phase === 'trip' && G.trip ? G.trip.p : G.phase === 'arrived' ? 1 : 0);
 function saveMap() {
   localStorage.setItem('pe-map', JSON.stringify(MAP));
 }
-/* drag to rotate (globe) or pan (flat); wheel or pinch to zoom */
+/* drag to rotate the globe; wheel or pinch to zoom */
 export let drag: {x: number; y: number; pan: boolean} | null = null;
 const touches = new Map<number, {x: number; y: number}>();
 /* zoom stops when each Blue Marble cell (21600 px: 1/60°, ≈ 1.85 km) is TEXEL_PX on screen: past that there is no more detail */
@@ -358,30 +330,17 @@ export const TEXEL_PX = 64,
   AMAX = 2600,
   globeBase = () => 330 * Math.max(1, 0.95 / (innerWidth / innerHeight));
 const zMax = () =>
-  MAP.view === 'flat'
-    ? 9
-    : Math.pow(
-        (globeBase() - GR) / ((innerHeight * FS) / 60 / (2 * TEXEL_PX * Math.tan((20 * Math.PI) / 180))),
-        1 / 1.15
-      );
+  Math.pow((globeBase() - GR) / ((innerHeight * FS) / 60 / (2 * TEXEL_PX * Math.tan((20 * Math.PI) / 180))), 1 / 1.15);
 const setZoom = (z: number) => {
   mapView.zoom = Math.min(zMax(), Math.max(1, z));
 };
 export const clampN = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 function placeGcam() {
-  const flat = MAP.view === 'flat',
-    base = globeBase();
-  if (flat) {
-    gcam.position.set(mapView.panX, mapView.panY, (2.2 * base) / mapView.zoom);
-    gcam.lookAt(mapView.panX, mapView.panY, 0);
-  } else {
-    const d = (base - GR) / Math.pow(mapView.zoom, 1.15);
-    gcam.position.set(0, 0, GR + d);
-    gcam.up.set(0, 1, 0);
-    gcam.lookAt(0, 0, GR);
-    gcam.near = Math.min(0.5, d * 0.5);
-  } // always straight down
-  if (flat) gcam.near = 1;
+  const d = (globeBase() - GR) / Math.pow(mapView.zoom, 1.15);
+  gcam.position.set(0, 0, GR + d);
+  gcam.up.set(0, 1, 0);
+  gcam.lookAt(0, 0, GR); // always straight down
+  gcam.near = Math.min(0.5, d * 0.5);
   gcam.updateProjectionMatrix();
   viewOffset(gcam);
   gcam.updateMatrixWorld();
@@ -393,8 +352,6 @@ function mapHit(x: number, y: number) {
     v = new THREE.Vector3();
   placeGcam();
   r.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), gcam);
-  if (MAP.view === 'flat')
-    return r.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), v) && [v.y / FS, v.x / FS];
   if (!r.ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(), GR), v)) return null;
   gGroup.worldToLocal(v).normalize();
   return [90 - (Math.acos(clampN(v.y, -1, 1)) * 180) / Math.PI, (Math.atan2(v.z, -v.x) * 180) / Math.PI];
@@ -406,11 +363,6 @@ function zoomBy(f: number, x: number, y: number) {
     setZoom(mapView.zoom * f);
     const b = a && mapHit(x, y);
     if (!b) return;
-    if (MAP.view === 'flat') {
-      mapView.panX += (a[1] - b[1]) * FS;
-      mapView.panY = clampN(mapView.panY + (a[0] - b[0]) * FS, -90 * FS, 90 * FS);
-      return;
-    }
     const [la, lo] = centerLatLon();
     faceGlobe(la + a[0] - b[0], lo + ((a[1] - b[1] + 540) % 360) - 180);
   } else if (G.cam === 'aerial') {
@@ -468,15 +420,9 @@ addEventListener('pointermove', e => {
     }
     return;
   }
-  if (MAP.view === 'globe') {
-    gGroup.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), dx * 0.006 * k);
-    gGroup.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), dy * 0.006 * k);
-    faceGlobe(...centerLatLon());
-  } else {
-    const s = (gcam.position.z * 2 * Math.tan((gcam.fov * Math.PI) / 360)) / innerHeight;
-    mapView.panX -= dx * s;
-    mapView.panY = Math.max(-90 * FS, Math.min(90 * FS, mapView.panY + dy * s));
-  }
+  gGroup.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), dx * 0.006 * k);
+  gGroup.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), dy * 0.006 * k);
+  faceGlobe(...centerLatLon());
 });
 [$('gl'), $('tags')].forEach(el =>
   el.addEventListener(
@@ -494,7 +440,6 @@ function faceGlobe(lat: number, lon: number) {
   gGroup.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), (clampN(lat, -80, 80) * Math.PI) / 180).multiply(q);
 }
 function centerLatLon(): [number, number] {
-  if (MAP.view === 'flat') return [mapView.panY / FS, mapView.panX / FS];
   const v = new THREE.Vector3(0, 0, 1).applyQuaternion(gGroup.quaternion.clone().invert());
   return [
     90 - (Math.acos(Math.max(-1, Math.min(1, v.y))) * 180) / Math.PI,
@@ -514,10 +459,6 @@ export function renderMapUI() {
     (mapView.open
       ? `<div class="pn layers" role="dialog" aria-label="Map layers">
       <div class="lhd"><span>MAP LAYERS</span><button data-close aria-label="Close">✕</button></div>
-      <div class="grp">VIEW</div>${seg('view', [
-        ['globe', 'Globe'],
-        ['flat', 'Flat']
-      ])}
       <div class="grp">AIRPORTS</div>${seg('ap', [
         ['all', 'All'],
         ['big', 'Large'],
@@ -535,10 +476,6 @@ export function renderMapUI() {
         if (MAP[k] === b.dataset.v) return;
         MAP[k] = b.dataset.v;
         saveMap();
-        if (k === 'view') {
-          paintEarth();
-          buildMap();
-        }
         renderMapUI();
       })
   );
@@ -570,12 +507,11 @@ function globeTags() {
   const b = save.base,
     out: string[] = [],
     camPos = gcam.position,
-    tmp = new THREE.Vector3(),
-    flat = MAP.view === 'flat';
+    tmp = new THREE.Vector3();
   const screen = (v: THREE.Vector3) => {
     // screen position, or null if behind the globe or off-screen
     tmp.copy(v).applyMatrix4(gGroup.matrixWorld);
-    if (!flat && tmp.clone().normalize().dot(camPos.clone().sub(tmp).normalize()) < 0.12) return null;
+    if (tmp.clone().normalize().dot(camPos.clone().sub(tmp).normalize()) < 0.12) return null;
     const s = tmp.project(gcam),
       x = ((s.x + 1) / 2) * innerWidth,
       y = ((1 - s.y) / 2) * innerHeight;
@@ -587,10 +523,7 @@ function globeTags() {
   };
   if (picking()) {
     // tap a city to make it your base: the biggest first, without overlapping
-    if (cityView !== MAP.view) {
-      cityPos = CITIES.c.map(c => P(c[2], c[3]));
-      cityView = MAP.view;
-    } // on the ground: no drift when the camera tilts
+    cityPos ||= CITIES.c.map(c => P(c[2], c[3])); // on the ground: no drift when the camera tilts
     const used: number[][] = [],
       lim = mapView.zoom < 2.2 ? 300 : mapView.zoom < 4 ? 2000 : CITIES.c.length,
       mine = b ? CITIES.c.findIndex(c => c[2] === b.lat && c[3] === b.lon) : -1;
@@ -662,7 +595,6 @@ function globeTags() {
     c.textContent = `${Math.abs(la).toFixed(3)}${la < 0 ? 'S' : 'N'} ${Math.abs(lo).toFixed(3)}${lo < 0 ? 'W' : 'E'}`;
 }
 export function frameGlobe(dt: number) {
-  const flat = MAP.view === 'flat';
   placeGcam();
   tierPts.forEach((p, t) => {
     p.visible = !picking() && MAP.ap !== 'none' && mapView.zoom >= TIER_ZOOM[t] && !(MAP.ap === 'big' && t);
@@ -690,11 +622,10 @@ export function drawRoute() {
   if (G.view !== 'globe' || !MAP.route || !raceOn()) return;
   const v = new THREE.Vector3(),
     cp = gcam.position,
-    flat = MAP.view === 'flat',
     k = Math.round(cargoP() * (routePts.length - 1));
   const pts = routePts.map(p => {
     v.copy(p).applyMatrix4(gGroup.matrixWorld);
-    if (!flat && v.dot(cp.clone().sub(v)) < 0) return null;
+    if (v.dot(cp.clone().sub(v)) < 0) return null;
     v.project(gcam);
     return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h];
   }); // null: behind the globe
