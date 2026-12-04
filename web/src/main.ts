@@ -28,7 +28,7 @@ import {
   tmpV0,
   track
 } from './track';
-import {AMAX, buildMap, clampN, drag, drawRoute, frameGlobe, paintEarth, renderMapUI} from './globe';
+import {AMAX, buildMap, clampN, drag, drawRoute, earthReady, frameGlobe, paintEarth, renderMapUI} from './globe';
 /* ================= loop ================= */
 const skyK = new THREE.Color(255 / 0x8f, 255 / 0xc3, 255 / 0xe8),
   skyDay = new THREE.Color(0x8fc3e8),
@@ -112,6 +112,10 @@ export function viewOffset(c: THREE.PerspectiveCamera) {
   if (ox || oy) c.setViewOffset(innerWidth, innerHeight, ox, oy, innerWidth, innerHeight);
   else c.clearViewOffset();
 }
+const LOAD_MS = 1000,
+  LOAD_MAX = 8000;
+let loadKey = '',
+  loadT = 0; // loadT: when the loading screen came up, 0 = hidden
 function frame(now: number) {
   const dt = Math.min(0.1, (now - lastF) / 1000);
   lastF = now;
@@ -186,6 +190,17 @@ function frame(now: number) {
       renderer.render(track, cam);
     }
   }
+  // loading screen when entering a view whose imagery is not there yet (globe, or the circuit's ground; MAP needs none),
+  // at least LOAD_MS so it doesn't flicker, at most LOAD_MAX on a slow network (the rest streams in while playing);
+  // not while moving the camera inside the view (tiles stream in then)
+  const key = G.view === 'globe' ? 'globe' : G.cam === 'map' ? 'map' : 'track',
+    ready = key === 'globe' ? earthReady() : key === 'map' || GROUND.ready();
+  if (key !== loadKey) {
+    loadKey = key;
+    loadT = ready ? 0 : now;
+    $('loadT').textContent = key === 'globe' ? 'LOADING THE WORLD' : 'LOADING SEBRING';
+  } else if (loadT && now - loadT > (ready ? LOAD_MS : LOAD_MAX)) loadT = 0;
+  if ($('load').hidden !== !loadT) $('load').hidden = !loadT;
   if (now - uiT > 300) {
     uiT = now;
     if (G.phase === 'race' && R && !R.done) {

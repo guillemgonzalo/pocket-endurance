@@ -226,9 +226,12 @@ export const GROUND = (() => {
   }
   function load(n: Tile) {
     if (n.mesh) return;
-    const t = new THREE.TextureLoader().load('ground/' + n.k + '.jpg', () => {
-      n.ready = true;
-    });
+    const t = new THREE.TextureLoader().load(
+      'ground/' + n.k + '.jpg',
+      () => (n.ready = true),
+      undefined,
+      () => (n.ready = true)
+    ); // failed: blank tile, never stuck loading
     t.magFilter = THREE.NearestFilter;
     t.anisotropy = 4;
     n.mesh = new THREE.Mesh(
@@ -239,7 +242,8 @@ export const GROUND = (() => {
     n.mesh.visible = false;
     grp.add(n.mesh);
   }
-  let tick = 0;
+  let tick = 0,
+    sharp = false; // false: a tile wants more detail and its children are still loading
   function sel(n: Tile, p: THREE.Vector3) {
     // more detail if the camera is closer than SPLIT × the tile side (≈ 1.5 px per tile pixel)
     load(n);
@@ -252,13 +256,18 @@ export const GROUND = (() => {
         c.used = tick;
       }
       if (ch.every(c => c.ready)) return ch.forEach(c => sel(c, p));
+      sharp = false;
     }
     if (n.ready) n.mesh!.visible = true;
+    else sharp = false;
   }
   return {
+    /** The ground under the camera has all its detail (as of the last update). */
+    ready: () => sharp,
     update(p: THREE.Vector3) {
       tick++;
       for (const n of nodes.values()) if (n.mesh) n.mesh.visible = false;
+      sharp = true;
       sel(node(0, 0, 0), p);
       if (tick % 300 === 0)
         for (const n of [...nodes.values()])
