@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-04.2", "changes": [
+    "Picking a city or an option no longer scrolls the side list back to the top, and the city search keeps its text."
+  ]},
   {"v": "2026-12-04.1", "changes": [
     "Dragging left or right in the AERIAL and CHASE cameras now turns the view the way you drag."
   ]},

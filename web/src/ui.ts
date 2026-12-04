@@ -240,6 +240,19 @@ export function rowHTML(o: Row) {
     <span class="jp">${o.p || ''}${o.ps ? `<small>${o.ps}</small>` : ''}</span>
     ${o.ch && o.ch.length ? `<span class="chips">${o.ch.map(([k, x]) => `<span class="ch ${k}">${x}</span>`).join('')}</span>` : ''}</button>`;
 }
+/** Redraws the side panel keeping the list's scroll, unless the phase or the tab (step, class) changed. */
+export function setSide(html: string) {
+  const side = $('side'),
+    key = () => G.phase + (side.querySelector('.tabs .on')?.textContent || ''),
+    k0 = key(),
+    y = side.querySelector('.list')?.scrollTop || 0;
+  side.innerHTML = html;
+  queueMicrotask(() => {
+    // after the caller fills the list (the city search fills it after this)
+    const l = side.querySelector('.list');
+    if (l && key() === k0) l.scrollTop = y;
+  });
+}
 export function renderSide() {
   const side = $('side');
   if (G.phase === 'race') {
@@ -426,7 +439,7 @@ export function renderSide() {
           ).join(''));
   }
   const cta = ctaState();
-  side.innerHTML =
+  setSide(
     (raceOn()
       ? header('SEB', 'Sebring', fmt(save.money), `12 h · 6.02 km · 17 turns · now ${sebClock(Date.now())}`)
       : header(
@@ -435,9 +448,10 @@ export function renderSide() {
           fmt(save.money),
           base ? `Base in ${esc(base.n)}, ${esc(base.cc)}` : 'No base yet'
         )) +
-    tabs +
-    `<div class="list">${list}</div>
-    <div class="ft"><button class="cta" id="cta" ${cta.dis ? 'disabled' : ''}>${cta.t}<small>${cta.s}</small></button></div>`;
+      tabs +
+      `<div class="list">${list}</div>
+    <div class="ft"><button class="cta" id="cta" ${cta.dis ? 'disabled' : ''}>${cta.t}<small>${cta.s}</small></button></div>`
+  );
   const pick = () => {
     G.trans = plan();
     renderAll();
@@ -579,7 +593,6 @@ export function setBase(c: (typeof CITIES.c)[number], recenter = true) {
   G.trans = null;
   G.mode = '';
   G.co = [];
-  G.q = '';
   persist();
   buildRoute(recenter);
   renderAll();
@@ -759,16 +772,16 @@ function renderBoard() {
     k = CLASSES[view];
   const rows = vs.slice(0, 12);
   if (R.me.cls === view && !rows.includes(R.me)) rows.push(R.me);
-  side.innerHTML =
+  setSide(
     header(
       'P' + (standings(R.me.cls).indexOf(R.me) + 1),
       'Standings',
       R.me.laps + ' L',
       `Hour ${(Math.max(0, R.t) / 3600).toFixed(1)} of 12`
     ) +
-    `<div class="tabs">${Object.keys(CLASSES)
-      .map(c => `<button data-v="${c}" class="${view === c ? 'on' : ''}">${c}</button>`)
-      .join('')}</div>
+      `<div class="tabs">${Object.keys(CLASSES)
+        .map(c => `<button data-v="${c}" class="${view === c ? 'on' : ''}">${c}</button>`)
+        .join('')}</div>
     <div class="list">${rows
       .map((x: any) => {
         const gapL = lead.laps + lead.dist - (x.laps + x.dist);
@@ -784,7 +797,8 @@ function renderBoard() {
           sel: x.me
         });
       })
-      .join('')}</div>`;
+      .join('')}</div>`
+  );
   side.querySelector('.sub').textContent = `Hour ${(Math.max(0, R.t) / 3600).toFixed(1)} of 12`;
   side.querySelectorAll('[data-v]').forEach(
     (b: HTMLElement) =>
