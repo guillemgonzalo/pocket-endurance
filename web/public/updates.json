@@ -1,4 +1,8 @@
 [
+  {"v": "2026-12-04.5", "changes": [
+    "City markers on the globe: an empty square for a city, a dot for a state or province capital, a full square for a country capital.",
+    "Your pick gets amber corners, and your car shows without a box."
+  ]},
   {"v": "2026-12-04.4", "changes": [
     "A loading screen covers the game until the globe or Sebring is ready, so the globe no longer shows up white."
   ]},

@@ -313,10 +313,10 @@ async function osrmKm(srcs: LL[], dsts: LL[]): Promise<(number | null)[][]> {
 }
 
 /** web/public/cities.js: c = [name, country, lat, lon, road km to Sebring (0 = no road),
-    departure airport (ICAO), road km to it]; mco = km Orlando → Sebring.
+    departure airport (ICAO), road km to it, capital: 2 country, 1 state or province, 0 none]; mco = km Orlando → Sebring.
     Routes come from OSRM (OpenStreetMap) and are cached in data/raw/routes.json so they are not repeated. */
 async function buildCities() {
-  type City = [string, string, number, number, number];
+  type City = [string, string, number, number, number, number];
   const seen = new Map<string, City>();
   for (const {properties: p} of json(join(RAW, 'places.geojson')).features) {
     // country as ISO (the game names it with Intl.DisplayNames)
@@ -325,7 +325,8 @@ async function buildCities() {
       /^\p{L}+$/u.test(p.ISO_A2) ? p.ISO_A2 : p.ADM0NAME,
       rd(p.LATITUDE, 3),
       rd(p.LONGITUDE, 3),
-      p.POP_MAX
+      p.POP_MAX,
+      /^Admin-0 capital/.test(p.FEATURECLA) ? 2 : /capital/.test(p.FEATURECLA) ? 1 : 0
     ];
     seen.set(JSON.stringify(c), c);
   }
@@ -363,7 +364,7 @@ async function buildCities() {
       const d = gcKm([c[2], c[3]], [a[0], a[1]]);
       if (d < km) ((best = a), (km = d));
     }
-    return [c[0], c[1], c[2], c[3], cache[key(c)] || 0, best[2], Math.round(km * 1.3)];
+    return [c[0], c[1], c[2], c[3], cache[key(c)] || 0, best[2], Math.round(km * 1.3), c[5]];
   });
   const out = join(WEB, 'cities.js');
   write(out, 'CITIES', {c: rows, mco: cache.mco});

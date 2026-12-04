@@ -550,13 +550,14 @@ function globeTags() {
       const s = screen(cityPos![i]);
       if (!s) continue;
       const c = CITIES.c[i],
-        w = c[0].length * 6.7 + 29; // the tag's width: 11 px monospace + square + padding
-      if (!free(s[0], s[1], w, 24)) continue;
-      used.push([s[0], s[1], w, 24]);
+        w = c[0].length * 7.9 + 21, // the tag's width: 13 px monospace + marker + gap
+        cx = s[0] - 7 + w / 2; // the marker sits on the city, the name to its right
+      if (!free(cx, s[1], w, 24)) continue;
+      used.push([cx, s[1], w, 24]);
       n++;
-      if (i === mine) used.push([s[0], s[1] + 26, 120, 26]); // room below for your car
+      if (i === mine) used.push([s[0], s[1] + 26, 28, 26]); // room below for your car
       out.push(
-        `<button class="ctag${b && b.lat === c[2] && b.lon === c[3] ? ' on' : ''}" data-ci="${i}" style="left:${s[0]}px;top:${s[1]}px">${esc(c[0])}</button>`
+        `<button class="ctag k${c[7]}${b && b.lat === c[2] && b.lon === c[3] ? ' on' : ''}" data-ci="${i}" style="left:${s[0]}px;top:${s[1]}px">${esc(c[0])}</button>`
       );
     }
   } else if (MAP.names && MAP.ap !== 'none') {
@@ -594,7 +595,6 @@ function globeTags() {
     out.push(
       `<div class="gmark" style="left:${here[0]}px;top:${y}px"><svg viewBox="0 0 20 20" style="transform:${legNow() === 'air' ? `rotate(${ang}deg)">${ICON.plane}` : legNow() ? `rotate(${ang}deg)">${ICON.truck}` : `none">${ICON.car}`}</svg></div>`
     );
-    if (G.phase === 'paddock') out.push(`<div class="alab gml" style="left:${here[0]}px;top:${y}px">YOUR CAR</div>`);
     if (G.phase === 'trip' && G.trip)
       out.push(
         `<div class="alab gml" style="left:${here[0]}px;top:${here[1]}px">CARGO ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))}</div>`
