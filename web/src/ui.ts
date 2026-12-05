@@ -261,6 +261,8 @@ export function renderSide() {
     return;
   }
   side.hidden = false;
+  const intro = G.phase === 'paddock' && G.step === 'team'; // new game: a card in the middle over the globe, then the side panel
+  side.classList.toggle('intro', intro);
   if (G.phase === 'results') return renderResults();
   const lv = G.unlock ? 2 : licLevel(),
     base = save.base!; // ponytail: only read in the steps that need a base (canStep)
@@ -440,15 +442,17 @@ export function renderSide() {
   }
   const cta = ctaState();
   setSide(
-    (raceOn()
-      ? header('SEB', 'Sebring', fmt(save.money), `12 h · 6.02 km · 17 turns · now ${sebClock(Date.now())}`)
-      : header(
-          base ? esc(base.code) : '—',
-          esc(save.team || 'New team'),
-          fmt(save.money),
-          base ? `Base in ${esc(base.n)}, ${esc(base.cc)}` : 'No base yet'
-        )) +
-      tabs +
+    (intro
+      ? '<div class="introT">NEW TEAM<span>Name your endurance team and who runs it</span></div>'
+      : raceOn()
+        ? header('SEB', 'Sebring', fmt(save.money), `12 h · 6.02 km · 17 turns · now ${sebClock(Date.now())}`)
+        : header(
+            base ? esc(base.code) : '—',
+            esc(save.team || 'New team'),
+            fmt(save.money),
+            base ? `Base in ${esc(base.n)}, ${esc(base.cc)}` : 'No base yet'
+          )) +
+      (intro ? '' : tabs) +
       `<div class="list">${list}</div>
     <div class="ft"><button class="cta" id="cta" ${cta.dis ? 'disabled' : ''}>${cta.t}<small>${cta.s}</small></button></div>`
   );
@@ -674,7 +678,7 @@ function tripRows() {
 /* ================= interface: top left ================= */
 export function renderTL() {
   let h = '';
-  if (G.phase === 'paddock') {
+  if (G.phase === 'paddock' && G.step !== 'team') {
     const HINT: Record<string, string> = {
       team: 'Name your team and its team principal',
       base: 'Pick your base city: search it or tap it on the map',

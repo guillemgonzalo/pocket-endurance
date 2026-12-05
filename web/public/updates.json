@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-05.3", "changes": [
+    "A new game starts with a card in the middle of the screen to name your team, over the globe; the side panel comes in when you pick your base."
+  ]},
   {"v": "2026-12-05.2", "changes": [
     "Turning the globe while zoomed in no longer stutters: detail tiles build about 3 times faster and one per frame."
   ]},
