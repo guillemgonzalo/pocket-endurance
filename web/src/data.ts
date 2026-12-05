@@ -177,6 +177,11 @@ export const STEPS = [
   ['kit', 'Kit'],
   ['transport', 'Transport']
 ];
+// two screens: setting up the team (Base, Class, Drivers) and RACES (Entry, Kit, Transport); each numbers its own steps
+const RACE_STEPS = ['entry', 'kit', 'transport'];
+export const isRaceStep = (k: string) => RACE_STEPS.includes(k);
+export const stepsOf = (k: string) => STEPS.filter(([s]) => s !== 'team' && isRaceStep(s) === isRaceStep(k));
+export const stepNo = (k: string) => stepsOf(k).findIndex(([s]) => s === k) + 1;
 export const KITS = [
   {id: 'S', n: 'Small kit', cost: 5000, rep: 1},
   {id: 'M', n: 'Medium kit', cost: 10000, rep: 2},
