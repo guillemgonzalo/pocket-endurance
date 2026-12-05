@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-05.1", "changes": [
+    "Picking your base: from far away the globe shows country capitals, zooming in adds state and province capitals, then every other city."
+  ]},
   {"v": "2026-12-04.5", "changes": [
     "City markers on the globe: an empty square for a city, a dot for a state or province capital, a full square for a country capital.",
     "Your pick gets amber corners, and your car shows without a box."
