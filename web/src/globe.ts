@@ -15,7 +15,7 @@ const MAP = Object.assign(
   JSON.parse(localStorage.getItem('pe-map') || '{}')
 );
 const mapView = {zoom: 1, open: false};
-const TIER_ZOOM = [1, 2.2, 4]; // zoom from which each airport tier shows
+const TIER_ZOOM = [1, 2.2, 4]; // zoom from which each airport tier (and city kind: country capital, state capital, rest) shows
 const ll = (lat: number, lon: number, r = GR) => {
   const phi = ((90 - lat) * Math.PI) / 180,
     th = ((lon + 180) * Math.PI) / 180;
@@ -331,6 +331,7 @@ const legNow = () => {
   return T.legs[T.legs.length - 1].kind;
 };
 let cityPos: THREE.Vector3[] | null = null;
+let cityOrder: number[] | null = null; // city indexes: country capitals, state capitals, the rest
 const cargoP = () => (G.phase === 'trip' && G.trip ? G.trip.p : G.phase === 'arrived' ? 1 : 0);
 function saveMap() {
   localStorage.setItem('pe-map', JSON.stringify(MAP));
@@ -535,18 +536,19 @@ function globeTags() {
     if (s) out.push(`<div class="gtag ${cls}" style="left:${s[0]}px;top:${s[1]}px">${text}</div>`);
   };
   if (picking()) {
-    // tap a city to make it your base: the biggest first, without overlapping
+    // tap a city to make it your base: country capitals, then state capitals, then the rest (each from its
+    // TIER_ZOOM, like airports), the biggest first, without overlapping
     cityPos ||= CITIES.c.map(c => P(c[2], c[3])); // on the ground: no drift when the camera tilts
+    cityOrder ||= CITIES.c.map((_, i) => i).sort((a, b) => CITIES.c[b][7] - CITIES.c[a][7] || a - b);
     const used: number[][] = [],
-      lim = mapView.zoom < 2.2 ? 300 : mapView.zoom < 4 ? 2000 : CITIES.c.length,
       mine = b ? CITIES.c.findIndex(c => c[2] === b.lat && c[3] === b.lon) : -1;
     let n = 0;
     const free = (x: number, y: number, w: number, h: number) =>
       !used.some(r => Math.abs(r[0] - x) * 2 < r[2] + w && Math.abs(r[1] - y) * 2 < r[3] + h); // boxes centred on (x, y), 4 px apart
-    for (let j = -1; j < lim && n < 120; j++) {
+    for (let j = -1; j < cityOrder.length && n < 120; j++) {
       // your base first, with room below it for your car
-      const i = j < 0 ? mine : j;
-      if (i < 0 || (j >= 0 && i === mine)) continue;
+      const i = j < 0 ? mine : cityOrder[j];
+      if (i < 0 || (j >= 0 && (i === mine || mapView.zoom < TIER_ZOOM[2 - CITIES.c[i][7]]))) continue;
       const s = screen(cityPos![i]);
       if (!s) continue;
       const c = CITIES.c[i],
