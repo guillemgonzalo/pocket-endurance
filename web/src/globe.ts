@@ -330,6 +330,7 @@ export function buildRoute(recenter = true) {
       routePts.push(P(lat, lon, 0.0015)); // flat on the ground, like the borders: no drift with the straight-down camera
     }
   if (!recenter) return;
+  if (!raceOn()) return faceGlobe(b.lat, b.lon); // picking the base: no route yet, the city in the middle
   const mid = v1.clone().add(v2).normalize(),
     mlat = 90 - (Math.acos(mid.y) * 180) / Math.PI,
     mlon = (((Math.atan2(mid.z, -mid.x) * 180) / Math.PI + 360) % 360) - 180;
