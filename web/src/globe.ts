@@ -27,10 +27,28 @@ const P = (lat: number, lon: number, alt = 0) => ll(lat, lon, GR * (1 + alt));
 const MIP_BIAS = 1,
   BORDER = '#46f07a',
   imgLoader = new THREE.ImageLoader();
+let borderBox: number[][] | null = null; // [lon min, lon max, lat min, lat max] of each border line
 function pixTex(img: HTMLImageElement | HTMLCanvasElement, lon0: number, lat1: number, degW: number, degH: number) {
   // img covers lon0 → lon0 + degW, lat1 → lat1 − degH
-  const tex = new THREE.Texture(),
-    lines = MAP.borders ? WORLD.borders : [];
+  const tex = new THREE.Texture();
+  borderBox ||= WORLD.borders.map(l => {
+    let x0 = 1e9,
+      x1 = -1e9,
+      y0 = 1e9,
+      y1 = -1e9;
+    for (const [x, y] of l) {
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+    return [x0, x1, y0, y1];
+  });
+  const lines = MAP.borders
+    ? WORLD.borders
+        .map((l, i) => [l, borderBox![i]] as const)
+        .filter(([, b]) => b[1] >= lon0 && b[0] <= lon0 + degW && b[3] >= lat1 - degH && b[2] <= lat1) // only lines on this image
+    : [];
   let src = img,
     w = img.width,
     h = img.height;
@@ -39,7 +57,7 @@ function pixTex(img: HTMLImageElement | HTMLCanvasElement, lon0: number, lat1: n
       out = document.createElement('canvas');
     clean.width = out.width = w;
     clean.height = out.height = h;
-    clean.getContext('2d')!.drawImage(src, 0, 0, w, h);
+    clean.getContext('2d', {willReadFrequently: true})!.drawImage(src, 0, 0, w, h); // CPU canvas: fast getImageData
     src = clean; // each level from the one above, without borders (≈ 2×2 average)
     const g = out.getContext('2d')!,
       kx = w / degW,
@@ -54,17 +72,24 @@ function pixTex(img: HTMLImageElement | HTMLCanvasElement, lon0: number, lat1: n
         for (let b = 0; b < nw[y]; b++) {
           // merge each row into those cells (average colour)
           const a = (y * w + Math.floor((b * w) / nw[y])) * 4,
-            z = (y * w + Math.floor(((b + 1) * w) / nw[y])) * 4,
-            rgb = [0, 0, 0];
+            z = (y * w + Math.floor(((b + 1) * w) / nw[y])) * 4;
+          if (z - a === 4) continue; // one pixel: nothing to merge
+          let r = 0,
+            gr = 0,
+            bl = 0;
           for (let i = a; i < z; i += 4) {
-            rgb[0] += px[i];
-            rgb[1] += px[i + 1];
-            rgb[2] += px[i + 2];
+            r += px[i];
+            gr += px[i + 1];
+            bl += px[i + 2];
           }
-          for (let i = a, n = (z - a) / 4; i < z; i += 4) {
-            px[i] = rgb[0] / n;
-            px[i + 1] = rgb[1] / n;
-            px[i + 2] = rgb[2] / n;
+          const n = (z - a) / 4;
+          r /= n;
+          gr /= n;
+          bl /= n;
+          for (let i = a; i < z; i += 4) {
+            px[i] = r;
+            px[i + 1] = gr;
+            px[i + 2] = bl;
           }
         }
     g.putImageData(d, 0, 0);
@@ -76,18 +101,8 @@ function pixTex(img: HTMLImageElement | HTMLCanvasElement, lon0: number, lat1: n
         x0 = Math.floor((b * w) / n);
       g.fillRect(x0, y, Math.floor(((b + 1) * w) / n) - x0, 1);
     };
-    for (const full of lines) {
+    for (const [full, [x0, x1, y0, y1]] of lines) {
       // per level: no islands smaller than 8 cells, points at least 2 cells apart (no green blobs when zoomed out)
-      let x0 = 1e9,
-        x1 = -1e9,
-        y0 = 1e9,
-        y1 = -1e9;
-      for (const [x, y] of full) {
-        x0 = Math.min(x0, x);
-        x1 = Math.max(x1, x);
-        y0 = Math.min(y0, y);
-        y1 = Math.max(y1, y);
-      }
       if ((x1 - x0) * kx < 8 && (y1 - y0) * ky < 8) continue;
       const line = [full[0]];
       for (const q of full) {
@@ -175,6 +190,7 @@ function dropTile(k: string) {
     m.material.dispose();
   }
 }
+let tileQ: [string, HTMLImageElement][] = []; // downloaded tiles, built one per frame (pixTex takes a few tens of ms)
 function updateDetail() {
   const want: [number, string][] = [];
   if (mapView.zoom >= 1.8) {
@@ -188,25 +204,27 @@ function updateDetail() {
         if (dist < rad) want.push([dist, r + '_' + c]);
       }
   }
-  const keep = new Set(
-    want
-      .sort((x, y) => x[0] - y[0])
-      .slice(0, 20)
-      .map(w => w[1])
-  ); // ponytail: max. 20 tiles in memory (≈ 150 MB of GPU)
-  for (const k of [...detail.keys()]) if (!keep.has(k)) dropTile(k);
+  want.sort((x, y) => x[0] - y[0]);
+  const keep = new Set(want.slice(0, 20).map(w => w[1])),
+    near = new Set(want.slice(0, 28).map(w => w[1]));
+  // load the 20 nearest, drop past the 28 nearest: turning back and forth doesn't rebuild the same tiles.
+  // ponytail: max. 28 tiles in memory (≈ 270 MB of GPU)
+  for (const k of [...detail.keys()]) if (!near.has(k) || (!keep.has(k) && !detail.get(k))) dropTile(k);
+  tileQ = tileQ.filter(([k]) => detail.get(k) === null);
+  const q = tileQ.shift();
+  if (q) {
+    const [k, img] = q,
+      [r, c] = k.split('_').map(Number),
+      m = tileMesh(r, c, pixTex(img, -180 + c * DET, 90 - r * DET, DET, DET));
+    detail.set(k, m);
+    gGroup.add(m);
+  }
   for (const k of keep)
     if (!detail.has(k)) {
       detail.set(k, null);
       imgLoader.load(
         `earth/${k}.jpg`,
-        img => {
-          if (!detail.has(k) || detail.get(k)) return; // no longer needed
-          const [r, c] = k.split('_').map(Number),
-            m = tileMesh(r, c, pixTex(img, -180 + c * DET, 90 - r * DET, DET, DET));
-          detail.set(k, m);
-          gGroup.add(m);
-        },
+        img => detail.get(k) === null && tileQ.push([k, img]),
         undefined,
         () => detail.get(k) === null && detail.set(k, false)
       ); // failed: not loading any more, no retry

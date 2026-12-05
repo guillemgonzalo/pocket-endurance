@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-05.2", "changes": [
+    "Turning the globe while zoomed in no longer stutters: detail tiles build about 3 times faster and one per frame."
+  ]},
   {"v": "2026-12-05.1", "changes": [
     "Picking your base: from far away the globe shows country capitals, zooming in adds state and province capitals, then every other city."
   ]},
