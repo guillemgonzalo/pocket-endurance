@@ -61,6 +61,7 @@ import {
 import {PTS, TRACK, paintPlayer, trackPoint2D} from './track';
 import {buildRoute, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
+import {intro as isIntro} from './save';
 /* ================= interface: top-left buttons ================= */
 export function renderIcons() {
   const btn = (id: string, ic: string, label: string, on: boolean) =>
@@ -261,7 +262,7 @@ export function renderSide() {
     return;
   }
   side.hidden = false;
-  const intro = G.phase === 'paddock' && G.step === 'team'; // new game: a card in the middle over the globe, then the side panel
+  const intro = isIntro(); // new game: a card over the turning car, then the side panel over the globe
   side.classList.toggle('intro', intro);
   if (G.phase === 'results') return renderResults();
   const lv = G.unlock ? 2 : licLevel(),

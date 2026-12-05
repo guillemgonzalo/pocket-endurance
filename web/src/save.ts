@@ -26,6 +26,7 @@ export type Trip = {
   road: boolean;
   jump?: boolean;
 };
+export const intro = () => G.phase === 'paddock' && G.step === 'team'; // new game: the car under the "New team" card, no globe
 export const G = {
   dev: false,
   phase: 'paddock',
