@@ -1,4 +1,9 @@
 [
+  {"v": "2026-12-05.4", "changes": [
+    "The side panel shows your base city's name next to your team name, instead of the airport code.",
+    "The team and its principal are named once, on the first card: the Team step is no longer in the side panel, and the steps now count from Base (1 of 6).",
+    "Picking a city from the list centres it on the globe."
+  ]},
   {"v": "2026-12-05.3", "changes": [
     "A new game starts with a card in the middle of the screen to name your team, over the globe; the side panel comes in when you pick your base."
   ]},

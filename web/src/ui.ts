@@ -90,7 +90,7 @@ function menuStatus() {
   if (G.phase === 'arrived') return 'Car at Sebring · ready to race';
   if (G.phase === 'results') return 'Race finished · results in the side panel';
   return save.base
-    ? `At your base in ${esc(save.base.n)} · step ${STEPS.findIndex(x => x[0] === G.step) + 1} of ${STEPS.length}: ${STEPS.find(x => x[0] === G.step)?.[1]}`
+    ? `At your base in ${esc(save.base.n)} · step ${STEPS.findIndex(x => x[0] === G.step)} of ${STEPS.length - 1}: ${STEPS.find(x => x[0] === G.step)?.[1]}`
     : save.team
       ? 'New team · pick your base on the map'
       : 'New game · found your team';
@@ -108,7 +108,7 @@ function renderMenu() {
       next = LIC[lv + 1];
     h =
       top('Team', true) +
-      `<div class="hd"><span class="code">${save.base ? esc(save.base.code) : '—'}</span><span class="nm">${esc(save.team || 'Your team')}</span><span class="money">${fmt(save.money)}</span></div>
+      `<div class="hd"><span class="code">${save.base ? esc(save.base.n) : '—'}</span><span class="nm">${esc(save.team || 'Your team')}</span><span class="money">${fmt(save.money)}</span></div>
       ${save.boss ? `<div class="rl"><span>Team principal</span><b>${esc(save.boss)}</b></div>` : ''}<div class="rl"><span>Licence</span><b>${LIC[lv].name}</b></div><div class="rl"><span>Points</span><b>${save.points}</b></div>
       ${next ? `<div class="prog"><i style="width:${Math.min(100, (save.points / next.pts) * 100)}%"></i></div><div class="js">${next.pts - save.points} points to the ${next.name} licence</div>` : '<div class="js">Top licence: you can race in GTP.</div>'}`;
   } else if (G.menu === 'options') {
@@ -269,7 +269,8 @@ export function renderSide() {
   let list = '',
     tabs = '';
   if (G.phase === 'paddock') {
-    tabs = `<div class="tabs steps">${STEPS.map(([k, n], i) => `<button data-step="${k}" class="${G.step === k ? 'on' : ''}" ${canStep(k) ? '' : 'disabled'}>${i + 1} ${n}</button>`).join('')}</div>`;
+    // no going back to Team: the team and its principal are named once, on the intro card; Base is step 1
+    tabs = `<div class="tabs steps">${STEPS.map(([k, n], i) => (k === 'team' ? '' : `<button data-step="${k}" class="${G.step === k ? 'on' : ''}" ${canStep(k) ? '' : 'disabled'}>${i} ${n}</button>`)).join('')}</div>`;
     if (G.step === 'team')
       list = `<div class="grp">Team principal · first name and surname</div><input id="tBoss" class="bq" maxlength="40" autocomplete="off" placeholder="e.g. Alex Morgan" value="${esc(save.boss)}">
       <div class="grp">Team name</div><input id="tName" class="bq" maxlength="30" autocomplete="off" placeholder="e.g. Morgan Motorsport" value="${esc(save.team)}">`;
@@ -447,10 +448,10 @@ export function renderSide() {
       : raceOn()
         ? header('SEB', 'Sebring', fmt(save.money), `12 h · 6.02 km · 17 turns · now ${sebClock(Date.now())}`)
         : header(
-            base ? esc(base.code) : '—',
+            base ? esc(base.n) : '—',
             esc(save.team || 'New team'),
             fmt(save.money),
-            base ? `Base in ${esc(base.n)}, ${esc(base.cc)}` : 'No base yet'
+            base ? `Base in ${esc(base.n)}, ${esc(base.cc)} · airport ${esc(base.code)}` : 'No base yet'
           )) +
       (intro ? '' : tabs) +
       `<div class="list">${list}</div>
@@ -688,7 +689,7 @@ export function renderTL() {
       kit: 'Choose what you take to the circuit',
       transport: 'Hire the transport to Sebring'
     };
-    h = `<div class="pn hint"><b>STEP ${STEPS.findIndex(x => x[0] === G.step) + 1}/${STEPS.length}</b>${HINT[G.step]}<span>${raceOn() ? 'The car stays at your base until it reaches Sebring' : 'Then choose the race you will go to'}</span></div>`;
+    h = `<div class="pn hint"><b>STEP ${STEPS.findIndex(x => x[0] === G.step)}/${STEPS.length - 1}</b>${HINT[G.step]}<span>${raceOn() ? 'The car stays at your base until it reaches Sebring' : 'Then choose the race you will go to'}</span></div>`;
   } else if (G.phase === 'trip') {
     const t = G.trip!;
     h = `<div class="pn" id="race"><div class="rl"><b>${esc(save.base!.code)} → SEB · ${esc(G.trans!.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">Car · gear · ${esc(kitObj().n.toLowerCase())}</span><span class="mu">arrives ${sebClock(t.startMs + (t.hours * 3600000) / MULT())}</span></div></div>`;

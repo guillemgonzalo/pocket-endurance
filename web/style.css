@@ -169,7 +169,11 @@ button:focus-visible,
   gap: 10px;
 }
 .code {
-  font-size: 22px;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 18px;
   font-weight: 700;
   padding: 4px 10px;
   background: #29313c;
