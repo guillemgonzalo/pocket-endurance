@@ -101,6 +101,9 @@ button {
   color: var(--amber);
 }
 button:focus-visible,
+.jr.notg {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 .jr:focus-visible {
   outline: 2px solid var(--amber);
   outline-offset: 1px;

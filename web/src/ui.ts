@@ -220,8 +220,8 @@ export function header(code: string, name: string, money: string, sub: string) {
 }
 /** A job-list row: tag + title (em) + subtitle, price, chips; sel/dis/static change the look, data = attributes. */
 export type Row = {
-  tag: string;
-  tg: string;
+  tag?: string;
+  tg?: string; // no tg: no tag box on the left
   t: string;
   em?: string;
   s?: string;
@@ -234,8 +234,8 @@ export type Row = {
   data?: string;
 };
 export function rowHTML(o: Row) {
-  return `<button class="jr ${o.sel ? 'sel' : ''} ${o.static ? 'static' : ''}" ${o.data || ''} ${o.dis ? 'disabled' : ''}>
-    <span class="tg ${o.tag}">${o.tg}</span>
+  return `<button class="jr ${o.sel ? 'sel' : ''} ${o.static ? 'static' : ''} ${o.tg ? '' : 'notg'}" ${o.data || ''} ${o.dis ? 'disabled' : ''}>
+    ${o.tg ? `<span class="tg ${o.tag}">${o.tg}</span>` : ''}
     <span><span class="jt">${o.t}${o.em ? `<em>${o.em}</em>` : ''}</span><br><span class="js">${o.s || ''}</span></span>
     <span class="jp">${o.p || ''}${o.ps ? `<small>${o.ps}</small>` : ''}</span>
     ${o.ch && o.ch.length ? `<span class="chips">${o.ch.map(([k, x]) => `<span class="ch ${k}">${x}</span>`).join('')}</span>` : ''}</button>`;
@@ -574,8 +574,6 @@ function bindPicker() {
           .map(i => {
             const c = CITIES.c[i];
             return rowHTML({
-              tag: 't-grey',
-              tg: esc(c[5]),
               t: esc(c[0]),
               em: esc(c[1]),
               s: `nearest large airport ${esc(c[5])} · ${km0(c[6])} by truck`,
