@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-05.6", "changes": [
+    "Setting up the team is Base, Class and Drivers; then the new Races screen (from the menu too) has Entry, Kit and Transport."
+  ]},
   {"v": "2026-12-05.5", "changes": [
     "A new game opens in the garage: name your team under the top class car (GTP) turning on its stand, then the world loads to pick your base."
   ]},
