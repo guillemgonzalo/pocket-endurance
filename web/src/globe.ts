@@ -554,7 +554,7 @@ function globeTags() {
     if (s) out.push(`<div class="gtag ${cls}" style="left:${s[0]}px;top:${s[1]}px">${text}</div>`);
   };
   if (picking()) {
-    // tap a city to make it your base: country capitals, then state capitals, then the rest (each from its
+    // tap a city (step Team: plain globe under the intro card) to make it your base: country capitals, then state capitals, then the rest (each from its
     // TIER_ZOOM, like airports), the biggest first, without overlapping
     cityPos ||= CITIES.c.map(c => P(c[2], c[3])); // on the ground: no drift when the camera tilts
     cityOrder ||= CITIES.c.map((_, i) => i).sort((a, b) => CITIES.c[b][7] - CITIES.c[a][7] || a - b);
@@ -563,7 +563,7 @@ function globeTags() {
     let n = 0;
     const free = (x: number, y: number, w: number, h: number) =>
       !used.some(r => Math.abs(r[0] - x) * 2 < r[2] + w && Math.abs(r[1] - y) * 2 < r[3] + h); // boxes centred on (x, y), 4 px apart
-    for (let j = -1; j < cityOrder.length && n < 120; j++) {
+    for (let j = -1; G.step === 'base' && j < cityOrder.length && n < 120; j++) {
       // your base first, with room below it for your car
       const i = j < 0 ? mine : cityOrder[j];
       if (i < 0 || (j >= 0 && (i === mine || mapView.zoom < TIER_ZOOM[2 - CITIES.c[i][7]]))) continue;

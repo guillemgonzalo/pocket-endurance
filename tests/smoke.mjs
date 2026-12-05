@@ -77,12 +77,12 @@ try {
     if (r.url().startsWith(base) && r.status() >= 400) errs.push(`HTTP ${r.status()} ${r.url().slice(base.length)}`);
   });
 
-  await pg.goto(base); // new game: step 1, name the team over the globe
+  await pg.goto(base); // new game: step 1, name the team on a card over the globe
   await pg.waitForFunction('window.PE', null, {timeout: 20000});
   await pg.waitForTimeout(2500);
   await shot(pg, '1-new');
-  if ((await pg.evaluate('PE.G.step')) !== 'team' || !(await pg.locator('.ctag').count()))
-    errs.push('a new game does not start by naming the team over the map of cities');
+  if ((await pg.evaluate('PE.G.step')) !== 'team' || !(await pg.locator('#side.intro #tName').count()))
+    errs.push('a new game does not start with the team card over the globe');
 
   await pg.evaluate(s => localStorage.setItem('pe-save', JSON.stringify(s)), SAVE);
   await pg.reload();

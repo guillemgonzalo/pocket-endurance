@@ -105,7 +105,7 @@ function fitSun() {
 }
 export function viewOffset(c: THREE.PerspectiveCamera) {
   const side = $('side'),
-    open = !side.hidden,
+    open = !side.hidden && !side.classList.contains('intro'), // the intro card floats over the middle
     wide = innerWidth > 760;
   const ox = open && wide ? side.offsetWidth / 2 : 0,
     oy = open && !wide ? side.offsetHeight / 2 : 0;
