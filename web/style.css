@@ -139,14 +139,14 @@ button:focus-visible,
   display: none;
 }
 #side.intro {
-  /* new game: a floating card in the middle, the globe below */
-  top: 50%;
+  /* new game: a floating card in the lower half, the turning car above it */
+  top: auto;
   left: 50%;
   right: auto;
-  bottom: auto;
+  bottom: max(12px, 6vh);
   width: min(420px, calc(100vw - 24px));
   height: auto;
-  transform: translate(-50%, -50%);
+  transform: translateX(-50%);
   padding: 20px;
   border: 1px solid var(--line);
   box-shadow: 0 12px 40px #000a;

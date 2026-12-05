@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-05.5", "changes": [
+    "A new game opens in the garage: name your team under the top class car (GTP) turning on its stand, then the world loads to pick your base."
+  ]},
   {"v": "2026-12-05.4", "changes": [
     "The side panel shows your base city's name next to your team name, instead of the airport code.",
     "The team and its principal are named once, on the first card: the Team step is no longer in the side panel, and the steps now count from Base (1 of 6).",
