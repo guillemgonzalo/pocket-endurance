@@ -29,7 +29,7 @@ import {
   track
 } from './track';
 import {AMAX, buildMap, clampN, drag, drawRoute, earthReady, frameGlobe, paintEarth, renderMapUI} from './globe';
-import {frameGarage} from './garage'; // after track and globe: it uses their renderer
+import {frameGarage, garageReady} from './garage'; // after track and globe: it uses their renderer
 /* ================= loop ================= */
 const skyK = new THREE.Color(255 / 0x8f, 255 / 0xc3, 255 / 0xe8),
   skyDay = new THREE.Color(0x8fc3e8),
@@ -199,7 +199,7 @@ function frame(now: number) {
   // not while moving the camera inside the view (tiles stream in then)
   // the garage (new game) always has one before and after: the car, then the globe
   const key = intro() ? 'garage' : G.view === 'globe' ? 'globe' : G.cam === 'map' ? 'map' : 'track',
-    ready = key === 'globe' ? earthReady() : key === 'map' || key === 'garage' || GROUND.ready();
+    ready = key === 'globe' ? earthReady() : key === 'garage' ? garageReady() : key === 'map' || GROUND.ready();
   if (key !== loadKey) {
     loadT = ready && key !== 'garage' && loadKey !== 'garage' ? 0 : now;
     loadKey = key;
