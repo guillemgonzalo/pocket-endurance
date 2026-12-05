@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-05.7", "changes": [
+    "Only the MENU button stays at the top left (Team is in the menu), and it shows once your team is named."
+  ]},
   {"v": "2026-12-05.6", "changes": [
     "Setting up the team is Base, Class and Drivers; then the new Races screen (from the menu too) has Entry, Kit and Transport."
   ]},

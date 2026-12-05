@@ -297,7 +297,14 @@ function restore() {
     preset: PRESETS[g.preset] ? g.preset : 'Balanced',
     arrival: g.arrival || 0,
     extra: g.extra || 0,
-    step: STEPS.some(x => x[0] === g.step) ? g.step : !save.team ? 'team' : save.base ? 'class' : 'base',
+    step:
+      g.step !== 'team' && STEPS.some(x => x[0] === g.step)
+        ? g.step
+        : !save.team
+          ? 'team'
+          : save.base
+            ? 'class'
+            : 'base',
     entered: !!g.entered,
     mode: g.mode || '',
     co: g.co || []

@@ -70,8 +70,7 @@ export function renderIcons() {
   const btn = (id: string, ic: string, label: string, on: boolean) =>
     `<button class="ib ${on ? 'on' : ''}" data-ib="${id}" aria-label="${label}">${ICON[ic]}<span>${label}</span></button>`;
   $('ibs').innerHTML =
-    btn('menu', 'menu', 'MENU', G.menu === 'menu') +
-    btn('team', 'team', 'TEAM', G.menu === 'team') +
+    (isIntro() ? '' : btn('menu', 'menu', 'MENU', G.menu === 'menu')) + // no TEAM button: it is a tile in the menu
     (G.phase === 'arrived' || G.phase === 'results' ? btn('world', 'world', 'WORLD', G.view === 'globe') : ''); // the circuit only once the car is there; no world during a race
   document.querySelectorAll<HTMLElement>('[data-ib]').forEach(
     (b: HTMLElement) =>
