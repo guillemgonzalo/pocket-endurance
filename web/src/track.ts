@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {$, CLASSES, LIVERIES} from './data';
 import {G, R} from './save';
 import {FORM, makeCars, type Car} from './sim';
@@ -510,6 +511,33 @@ export let carObjs: {g: THREE.Group; c: any}[] = [],
 export function paintPlayer() {
   playerMat.color.set(LIVERIES[G.livery].c);
 }
+// glTF models in metres (front towards −x, wheels on y 0), same files as the garage: real size, so a GTP is longer
+// than an LMP2; "body" takes the class or livery material, unlit lights stay, the rest goes flat Lambert.
+// The box stays as a fallback while a model loads
+const M_UNIT = 1.607, // metres per scene unit (the track fit onto OSM)
+  MODELS: Record<string, THREE.Object3D> = {};
+for (const [cls, file] of [
+  ['GTP', 'gtp'],
+  ['LMP2', 'lmp2'],
+  ['GTD PRO', 'gt3'],
+  ['GTD', 'gt3']
+])
+  new GLTFLoader().load(`models/${file}.glb`, gl => {
+    const m = gl.scene;
+    m.traverse(o => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const t = o.material as THREE.MeshStandardMaterial;
+      if (t.name === 'body') o.userData.body = true;
+      else if (!(t instanceof THREE.MeshBasicMaterial))
+        o.material = new THREE.MeshLambertMaterial({color: t.color, side: t.side});
+      o.castShadow = true;
+    });
+    m.scale.setScalar(1 / (CAR_S * M_UNIT)); // the car group is scaled by CAR_S
+    m.rotation.y = Math.PI; // the group drives towards +x
+    m.position.y = 0.5; // as the box: just above the asphalt
+    MODELS[cls] = m;
+    buildCars();
+  });
 export function buildCars() {
   carObjs.forEach(o => track.remove(o.g));
   carObjs = [];
@@ -517,12 +545,20 @@ export function buildCars() {
   preview = list;
   for (const c of list) {
     const g = new THREE.Group(),
-      b = new THREE.Mesh(carGeo, c.me ? playerMat : classMat[c.cls]),
-      cab = new THREE.Mesh(cabGeo, cabMat);
-    b.position.y = 2;
-    cab.position.set(-0.8, 4.6, 0);
-    b.castShadow = cab.castShadow = true;
-    g.add(b, cab);
+      mat = c.me ? playerMat : classMat[c.cls],
+      model = MODELS[c.cls];
+    if (model) {
+      const m = model.clone();
+      m.traverse(o => o.userData.body && ((o as THREE.Mesh).material = mat));
+      g.add(m);
+    } else {
+      const b = new THREE.Mesh(carGeo, mat),
+        cab = new THREE.Mesh(cabGeo, cabMat);
+      b.position.y = 2;
+      cab.position.set(-0.8, 4.6, 0);
+      b.castShadow = cab.castShadow = true;
+      g.add(b, cab);
+    }
     track.add(g);
     carObjs.push({g, c});
   }
