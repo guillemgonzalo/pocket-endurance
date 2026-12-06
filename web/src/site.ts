@@ -1,8 +1,10 @@
 /* Base site: a 3D map of the base city and its airport, the second part of the Base step. Built in the browser for
-   any city: AWS Terrain Tiles elevation, and from the Overture Maps tiles (the open map Pocket Pilots credits): land
-   and sea, land cover, land use, rivers and lakes, the airport layout, roads and every building with its footprint
-   and height. Ground painted with its own palette (it does not try to match the globe). Lit by the city's real
-   local time: at night, window, street and runway lights. Camera: an orbit like the circuit's AERIAL. */
+   any city, streamed in chunks (one web-mercator tile at zoom 13, ≈ 4 km) around where the camera looks, nearest
+   first, and dropped when far: AWS Terrain Tiles elevation, and from the Overture Maps tiles (the open map Pocket
+   Pilots credits): land and sea, land cover, land use, rivers and lakes, the airport layout, roads and every
+   building with its footprint and height. Ground painted with its own palette (it does not try to match the globe).
+   Lit by the city's real local time: at night, window, street and runway lights. Camera: an orbit like the
+   circuit's AERIAL. */
 import * as THREE from 'three';
 import {PMTiles} from 'pmtiles';
 import {VectorTile} from '@mapbox/vector-tile';
@@ -15,11 +17,15 @@ import {skyDay, skyDusk, skyK, skyNight, viewOffset} from './main';
 const M = 10, // metres per scene unit
   RELIEF = 1.5,
   RAD = Math.PI / 180,
+  Z = 13, // chunk zoom
+  NZ = 2 ** Z,
+  SEG = 32, // chunk mesh cells per side
+  TEXC = 512, // chunk ground texture, px
+  LOADS = 6, // chunks loading at once
+  PAN = 6000, // how far the camera may wander from the centre, units
   TER = (z: number, x: number, y: number) =>
     `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`,
   OVERTURE = 'https://tiles.overturemaps.org/2026-11-18.0/', // PMTiles, one file per theme, read by HTTP range
-  N = 257, // elevation grid and mesh vertices per side
-  TEX = 4096,
   SKY = 0x8fc3e8,
   GRASS = ['#5f9a3c', '#6aa443', '#7aa94a', '#8fae58'],
   FOREST = '#3f7535',
@@ -68,7 +74,39 @@ const M = 10, // metres per scene unit
     landfill: BARE,
     resource_extraction: BARE
   },
-  ROADW: Record<string, number> = {motorway: 30, trunk: 26, primary: 20, secondary: 15, tertiary: 11}; // metres
+  // road width in metres; drawn a little wider than real so the street grid reads from above
+  ROADW: Record<string, number> = {
+    motorway: 30,
+    trunk: 26,
+    primary: 22,
+    secondary: 18,
+    tertiary: 15,
+    residential: 11,
+    unclassified: 10,
+    living_street: 9,
+    unknown: 9,
+    service: 6
+  },
+  MAIN = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'], // streetlights
+  HIGHWAY = '#6e6a62',
+  // traffic: one car per this many metres of road, each way
+  CARS: Record<string, number> = {
+    motorway: 45,
+    trunk: 55,
+    primary: 70,
+    secondary: 100,
+    tertiary: 150,
+    residential: 300,
+    unclassified: 300,
+    unknown: 400
+  },
+  CARC = [0xe4e4e4, 0x2a2c30, 0xb83a32, 0x3a64b0, 0xa0a6ae, 0xe2c044, 0x4a7a4a, 0xf2f2ee],
+  // countries that drive on the left
+  LEFT = new Set(
+    'JP GB IE AU NZ IN ZA HK MO SG MY TH ID PK BD LK NP BT KE TZ UG MZ MW ZM ZW BW NA LS SZ MU JM TT BS BB GY SR CY MT FJ PG TL BN'.split(
+      ' '
+    )
+  );
 
 export const siteView = () => G.phase === 'paddock' && G.step === 'base' && G.site && !!save.base;
 
@@ -78,164 +116,42 @@ const scene = new THREE.Scene(),
   hemi = new THREE.HemisphereLight(0xcfe6ff, 0x3a5a2a, 0.6),
   fog = new THREE.Fog(SKY, 3000, 9000),
   dome = new THREE.Mesh(sky.geometry, (sky.material as THREE.MeshBasicMaterial).clone()), // the circuit's sky
+  // under everything, so the ground not loaded yet is haze and not sky
+  floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(4e5, 4e5).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({color: SKY})
+  ),
   glowMat = new THREE.PointsMaterial({size: 1.6, sizeAttenuation: false, vertexColors: true, transparent: true}),
   // buildings: light baked into the vertex colours (a sun from the south-west), dimmed as a whole at night
   buildMat = new THREE.MeshBasicMaterial({vertexColors: true}),
+  // roads: ribbons just over the ground (a depth offset would also hide the cars on them)
+  roadMat = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide}),
+  carGeo = new THREE.BoxGeometry(0.46, 0.15, 0.19).translate(0, 0.075, 0), // 4.6 × 1.9 m, x = forward
+  carMat = new THREE.MeshLambertMaterial(),
   skyC = new THREE.Color();
 dome.renderOrder = -1;
-scene.add(sun, sun.target, hemi, dome);
+floor.position.y = -2;
+scene.add(sun, sun.target, hemi, dome, floor);
 scene.fog = fog;
 
-let built = '',
+let city = '', // the city the chunks belong to
+  starting = false,
   ready = false,
-  H = 800, // half side of the map, units
+  low = 0, // lowest land height at the centre, m (inland cities: Denver is at 1,600 m)
+  span = 1200, // what the first view frames, units
   ctr = {lat: 0, lon: 0},
-  ap = {code: '', lat: 0, lon: 0, km: 0};
+  ap = {code: '', lat: 0, lon: 0, km: 0, far: false};
 const O = {x: 0, z: 0, d: 1000, yaw: Math.PI / 2, pitch: 0.45}; // orbit: centre, distance, angles
-export const siteReady = () => ready && built === `${save.base!.lat},${save.base!.lon}`;
-const Y = new Float32Array(N * N); // ground height of each vertex, units
-/** Ground height under a point of the map (nearest vertex). */
-const yAt = (x: number, z: number) => {
-  const k = (N - 1) / (2 * H);
-  return Y[clamp(Math.round((z + H) * k), 0, N - 1) * N + clamp(Math.round((x + H) * k), 0, N - 1)];
-};
-
-const toXZ = (lat: number, lon: number) => [
-  ((lon - ctr.lon) * 111320 * Math.cos(ctr.lat * RAD)) / M,
-  (-(lat - ctr.lat) * 110574) / M
-];
+export const siteReady = () => ready && city === `${save.base!.lat},${save.base!.lon}`;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
-const px = (lat: number, lon: number, z: number) => [
-  ((lon + 180) / 360) * 2 ** z * 256,
-  ((1 - Math.asinh(Math.tan(lat * RAD)) / Math.PI) / 2) * 2 ** z * 256
-];
-/** Map edges in degrees. */
-const edges = () => {
-  const cos = Math.cos(ctr.lat * RAD);
-  return {
-    n: ctr.lat + (H * M) / 110574,
-    s: ctr.lat - (H * M) / 110574,
-    w: ctr.lon - (H * M) / (111320 * cos),
-    e: ctr.lon + (H * M) / (111320 * cos)
-  };
-};
-const tileCount = (z: number) => {
-  const B = edges(),
-    a = px(B.n, B.w, z),
-    b = px(B.s, B.e, z);
-  return (Math.floor(b[0] / 256) - Math.floor(a[0] / 256) + 1) * (Math.floor(b[1] / 256) - Math.floor(a[1] / 256) + 1);
-};
-/** The web-mercator tiles under the map at zoom z, read into an N×N grid of RGBA (row 0 = north). The colours are
-    not managed: in Terrarium tiles the RGB values are the height. Missing tiles read as 0. */
-async function mosaic(z: number, url: (z: number, x: number, y: number) => string) {
-  const B = edges(),
-    a = px(B.n, B.w, z),
-    b = px(B.s, B.e, z),
-    tx0 = Math.floor(a[0] / 256),
-    ty0 = Math.floor(a[1] / 256),
-    nx = Math.floor(b[0] / 256) - tx0 + 1,
-    ny = Math.floor(b[1] / 256) - ty0 + 1,
-    cv = document.createElement('canvas');
-  cv.width = nx * 256;
-  cv.height = ny * 256;
-  const g = cv.getContext('2d', {willReadFrequently: true})!;
-  await Promise.all(
-    Array.from({length: nx * ny}, (_, i) =>
-      fetch(url(z, tx0 + (i % nx), ty0 + Math.floor(i / nx)))
-        .then(r => (r.ok ? r.blob() : Promise.reject()))
-        .then(bl => createImageBitmap(bl, {colorSpaceConversion: 'none', premultiplyAlpha: 'none'}))
-        .then(
-          img => g.drawImage(img, (i % nx) * 256, Math.floor(i / nx) * 256),
-          () => {} // missing tile: zeros
-        )
-    )
-  );
-  const d = g.getImageData(0, 0, cv.width, cv.height).data,
-    out = new Uint8ClampedArray(N * N * 4);
-  for (let r = 0; r < N; r++)
-    for (let c = 0; c < N; c++) {
-      const [x, y] = px(B.n + ((B.s - B.n) * r) / (N - 1), B.w + ((B.e - B.w) * c) / (N - 1), z),
-        k =
-          (clamp(Math.floor(y - ty0 * 256), 0, cv.height - 1) * cv.width +
-            clamp(Math.floor(x - tx0 * 256), 0, cv.width - 1)) *
-          4;
-      out.set(d.subarray(k, k + 4), (r * N + c) * 4);
-    }
-  return out;
-}
-
-/** Elevation in metres on the N×N grid, from Terrarium tiles (≤ 16). No network: flat land. */
-async function elevation() {
-  let z = clamp(Math.round(Math.log2((156543 * Math.cos(ctr.lat * RAD)) / ((2 * H * M) / (N - 1)))), 5, 13);
-  while (z > 5 && tileCount(z) > 16) z--;
-  const d = await mosaic(z, TER),
-    h = new Float32Array(N * N);
-  for (let i = 0; i < N * N; i++) h[i] = d[i * 4 + 3] ? d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768 : 1;
-  // 5×5 median: the data has spikes and pits of hundreds of metres (Tokyo Bay)
-  const m = new Float32Array(N * N),
-    w: number[] = [];
-  for (let r = 0; r < N; r++)
-    for (let c = 0; c < N; c++) {
-      w.length = 0;
-      for (let i = -2; i <= 2; i++)
-        for (let j = -2; j <= 2; j++) w.push(h[clamp(r + i, 0, N - 1) * N + clamp(c + j, 0, N - 1)]);
-      m[r * N + c] = w.sort((a, b) => a - b)[12];
-    }
-  return m;
-}
-
-/** A feature from the Overture tiles, its rings (polygons) or lines as flat [x, z, x, z…] in scene units. */
-type Feat = {layer: string; p: Record<string, string | number | boolean>; type: number; g: Float32Array[]};
-const files: Record<string, PMTiles> = {};
-/** Overture features of a theme over a box of the map (scene units; default the whole map) at zoom z. Tiles that
-    fail are left out. */
-async function overture(theme: string, z: number, b = {x0: -H, z0: -H, x1: H, z1: H}): Promise<Feat[]> {
-  const f = (files[theme] ||= new PMTiles(OVERTURE + theme + '.pmtiles')),
-    cos = Math.cos(ctr.lat * RAD),
-    ll = (x: number, zz: number) => [ctr.lat - (zz * M) / 110574, ctr.lon + (x * M) / (111320 * cos)],
-    [n, w] = ll(b.x0, b.z0),
-    [s, e] = ll(b.x1, b.z1),
-    a = px(n, w, z).map(v => Math.floor(v / 256)),
-    c = px(s, e, z).map(v => Math.floor(v / 256)),
-    jobs: Promise<Feat[]>[] = [];
-  for (let ty = a[1]; ty <= c[1]; ty++)
-    for (let tx = a[0]; tx <= c[0]; tx++)
-      jobs.push(
-        f.getZxy(z, tx, ty).then(
-          r => {
-            if (!r) return [];
-            const out: Feat[] = [],
-              vt = new VectorTile(new PbfReader(new Uint8Array(r.data)));
-            for (const [name, l] of Object.entries(vt.layers)) {
-              const k = 1 / (l.extent * 2 ** z);
-              for (let i = 0; i < l.length; i++) {
-                const ft = l.feature(i);
-                out.push({
-                  layer: name,
-                  p: ft.properties,
-                  type: ft.type,
-                  g: ft.loadGeometry().map(ring => {
-                    const o = new Float32Array(ring.length * 2);
-                    ring.forEach((q, j) => {
-                      const gx = (tx * l.extent + q.x) * k,
-                        gy = (ty * l.extent + q.y) * k,
-                        [x, zz] = toXZ(Math.atan(Math.sinh(Math.PI * (1 - 2 * gy))) / RAD, gx * 360 - 180);
-                      o[j * 2] = x;
-                      o[j * 2 + 1] = zz;
-                    });
-                    return o;
-                  })
-                });
-              }
-            }
-            return out;
-          },
-          () => []
-        )
-      );
-  return (await Promise.all(jobs)).flat();
-}
+/* Places: scene x, z (units, local around the centre) ↔ web mercator (0-1 of the world) */
+const cosC = () => Math.cos(ctr.lat * RAD);
+const toXZ = (lat: number, lon: number) => [((lon - ctr.lon) * 111320 * cosC()) / M, (-(lat - ctr.lat) * 110574) / M];
+const mXZ = (gx: number, gy: number) => toXZ(Math.atan(Math.sinh(Math.PI * (1 - 2 * gy))) / RAD, gx * 360 - 180);
+const llM = (lat: number, lon: number) => [(lon + 180) / 360, (1 - Math.asinh(Math.tan(lat * RAD)) / Math.PI) / 2];
+const xzM = (x: number, z: number) => llM(ctr.lat - (z * M) / 110574, ctr.lon + (x * M) / (111320 * cosC()));
+const chunkM = () => (40075016 * cosC()) / NZ; // a chunk's side, metres
 
 /** Cheap repeatable noise in 0-1 for a cell (and a coarser patch noise from it). */
 let seed = 0; // per city, so each map has its own fields and woods
@@ -254,21 +170,140 @@ const patch = (x: number, y: number, k: number) => {
   return l(l(hash(ix, iy), hash(ix + 1, iy), u), l(hash(ix, iy + 1), hash(ix + 1, iy + 1), u), v);
 };
 
-/** The ground: one canvas, a cell per elevation sample, then the city and the runways on top at full size. */
-function paint(h: Float32Array, base: Feat[], roads: Feat[], infra: Feat[]) {
+/** Elevation in metres of a z13 tile on a (SEG+1)² grid, from its Terrarium tile; 5×5 median at each sample (the
+    data has spikes and pits of hundreds of metres, Tokyo Bay). No network: 1 m. */
+async function elevation(tx: number, ty: number) {
+  const h = new Float32Array((SEG + 1) ** 2).fill(1);
+  try {
+    const r = await fetch(TER(Z, tx, ty));
+    if (!r.ok) return h;
+    const img = await createImageBitmap(await r.blob(), {colorSpaceConversion: 'none', premultiplyAlpha: 'none'}),
+      cv = document.createElement('canvas');
+    cv.width = cv.height = 256;
+    const g = cv.getContext('2d', {willReadFrequently: true})!;
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, 256, 256).data,
+      at = (x: number, y: number) => {
+        const k = (clamp(y, 0, 255) * 256 + clamp(x, 0, 255)) * 4;
+        return d[k + 3] ? d[k] * 256 + d[k + 1] + d[k + 2] / 256 - 32768 : 1;
+      },
+      w: number[] = [];
+    for (let r = 0; r <= SEG; r++)
+      for (let c = 0; c <= SEG; c++) {
+        const x = Math.round((c * 255) / SEG),
+          y = Math.round((r * 255) / SEG);
+        w.length = 0;
+        for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) w.push(at(x + j, y + i));
+        h[r * (SEG + 1) + c] = w.sort((a, b) => a - b)[12];
+      }
+  } catch (e) {
+    // no network: flat
+  }
+  return h;
+}
+
+/** A feature from the Overture tiles, its rings (polygons) or lines as flat [gx, gy, gx, gy…] in web mercator. */
+type Feat = {layer: string; p: Record<string, string | number | boolean>; type: number; g: Float64Array[]};
+const files: Record<string, PMTiles> = {},
+  tiles = new Map<string, Promise<Feat[]>>(); // per city: parent tiles are shared by their chunks
+/** Overture features of one tile of a theme. A tile that fails gives none. */
+function overture(theme: string, z: number, tx: number, ty: number) {
+  const key = `${theme}/${z}/${tx}/${ty}`;
+  let t = tiles.get(key);
+  if (!t) {
+    const f = (files[theme] ||= new PMTiles(OVERTURE + theme + '.pmtiles'));
+    t = f.getZxy(z, tx, ty).then(
+      r => {
+        if (!r) return [];
+        const out: Feat[] = [],
+          vt = new VectorTile(new PbfReader(new Uint8Array(r.data)));
+        for (const [name, l] of Object.entries(vt.layers)) {
+          const k = 1 / (l.extent * 2 ** z);
+          for (let i = 0; i < l.length; i++) {
+            const ft = l.feature(i);
+            out.push({
+              layer: name,
+              p: ft.properties,
+              type: ft.type,
+              g: ft.loadGeometry().map(ring => {
+                const o = new Float64Array(ring.length * 2);
+                ring.forEach((q, j) => {
+                  o[j * 2] = (tx * l.extent + q.x) * k;
+                  o[j * 2 + 1] = (ty * l.extent + q.y) * k;
+                });
+                return o;
+              })
+            });
+          }
+        }
+        return out;
+      },
+      () => []
+    );
+    tiles.set(key, t);
+  }
+  return t;
+}
+
+/** A road cars drive along: its points (x, y, z) and the distance to each from the start, units. */
+type Lane = {p: number[]; s: number[]; off: number};
+/** A chunk's cars: lane, distance along it, speed (units/s, < 0 = the other way). */
+type Traffic = {mesh: THREE.InstancedMesh; lights: THREE.Points; lane: Lane[]; at: Float32Array; v: Float32Array};
+type Chunk = {
+  tx: number;
+  ty: number;
+  Y: Float32Array | null;
+  objs: THREE.Object3D[];
+  cars: Traffic | null;
+  gone: boolean;
+};
+const chunks = new Map<string, Chunk>();
+let loading = 0;
+
+/** Ground height of a chunk at a mercator point (nearest vertex, clamped to the chunk). */
+const ySample = (c: Chunk, gx: number, gy: number) =>
+  c.Y![
+    clamp(Math.round((gy * NZ - c.ty) * SEG), 0, SEG) * (SEG + 1) + clamp(Math.round((gx * NZ - c.tx) * SEG), 0, SEG)
+  ];
+/** Ground height of a chunk at a mercator point, between its vertices. */
+const yBi = (c: Chunk, gx: number, gy: number) => {
+  const u = clamp((gx * NZ - c.tx) * SEG, 0, SEG),
+    v = clamp((gy * NZ - c.ty) * SEG, 0, SEG),
+    i = Math.min(Math.floor(u), SEG - 1),
+    j = Math.min(Math.floor(v), SEG - 1),
+    fu = u - i,
+    fv = v - j,
+    Y = c.Y!,
+    W = SEG + 1;
+  return (
+    (Y[j * W + i] * (1 - fu) + Y[j * W + i + 1] * fu) * (1 - fv) +
+    (Y[(j + 1) * W + i] * (1 - fu) + Y[(j + 1) * W + i + 1] * fu) * fv
+  );
+};
+/** Ground height under a point of the map; 0 where nothing is loaded. */
+const yAt = (x: number, z: number) => {
+  const [gx, gy] = xzM(x, z),
+    c = chunks.get(`${Math.floor(gx * NZ)},${Math.floor(gy * NZ)}`);
+  return c && c.Y ? ySample(c, gx, gy) : 0;
+};
+
+/** The ground of a chunk: a cell per elevation sample, then Overture's land cover and use, water, roads and the
+    airport layout, then OurAirports runways on top. */
+function paint(c: Chunk, h: Float32Array, base: Feat[], roads: Feat[], infra: Feat[]) {
   const cells = document.createElement('canvas');
-  cells.width = cells.height = N;
+  cells.width = cells.height = SEG + 1;
   const g = cells.getContext('2d')!;
-  for (let r = 0; r < N; r++)
-    for (let c = 0; c < N; c++) {
-      const e = h[r * N + c],
-        n = hash(c, r),
-        p = patch(c, r, 9);
-      let col: string;
-      if (e <= 0) col = SEA[e < -25 ? 0 : e < -6 ? 1 : 2];
-      else {
-        col =
-          e > 3000
+  for (let r = 0; r <= SEG; r++)
+    for (let col = 0; col <= SEG; col++) {
+      const e = h[r * (SEG + 1) + col],
+        X = c.tx * SEG + col, // world cell, so the noise runs on across chunks
+        Yc = c.ty * SEG + r,
+        n = hash(X, Yc),
+        p = patch(X, Yc, 9);
+      g.fillStyle =
+        e <= 0
+          ? SEA[e < -25 ? 0 : e < -6 ? 1 : 2]
+          : e > 3000
             ? SNOW
             : e > 1800
               ? ROCK
@@ -277,60 +312,57 @@ function paint(h: Float32Array, base: Feat[], roads: Feat[], infra: Feat[]) {
                 : p < 0.18
                   ? DRY
                   : GRASS[Math.floor((p * 0.7 + n * 0.3) * GRASS.length)];
-      }
-      g.fillStyle = col;
-      g.fillRect(c, r, 1, 1);
+      g.fillRect(col, r, 1, 1);
     }
   const cv = document.createElement('canvas');
-  cv.width = cv.height = TEX;
+  cv.width = cv.height = TEXC;
   const t = cv.getContext('2d')!,
-    s = TEX / (2 * H),
-    P = (lat: number, lon: number) => toXZ(lat, lon).map(v => (v + H) * s);
-  t.imageSmoothingEnabled = false;
-  t.drawImage(cells, 0, 0, TEX, TEX);
-  t.setTransform(s, 0, 0, s, H * s, H * s); // scene units → canvas pixels
-  const fill = (fs: Feat[], col: (f: Feat) => string | undefined) =>
+    pxM = TEXC / chunkM(), // px per metre
+    P = (gx: number, gy: number): [number, number] => [(gx * NZ - c.tx) * TEXC, (gy * NZ - c.ty) * TEXC],
+    path = (rings: Float64Array[]) => {
+      t.beginPath();
+      for (const ring of rings) {
+        t.moveTo(...P(ring[0], ring[1]));
+        for (let i = 2; i < ring.length; i += 2) t.lineTo(...P(ring[i], ring[i + 1]));
+      }
+    },
+    fill = (fs: Feat[], col: (f: Feat) => string | undefined) =>
       fs.forEach(f => {
-        const c = f.type === 3 && col(f);
-        if (!c) return;
-        t.fillStyle = c;
-        t.beginPath();
-        for (const ring of f.g) {
-          t.moveTo(ring[0], ring[1]);
-          for (let i = 2; i < ring.length; i += 2) t.lineTo(ring[i], ring[i + 1]);
-        }
+        const k = f.type === 3 && col(f);
+        if (!k) return;
+        t.fillStyle = k;
+        path(f.g);
         t.fill('evenodd');
       }),
     line = (fs: Feat[], col: (f: Feat) => [string, number] | undefined) =>
       fs.forEach(f => {
-        const c = f.type === 2 && col(f);
-        if (!c) return;
-        t.strokeStyle = c[0];
-        t.lineWidth = Math.max(c[1] / M, 1 / s); // at least a pixel
-        t.beginPath();
-        for (const l of f.g) {
-          t.moveTo(l[0], l[1]);
-          for (let i = 2; i < l.length; i += 2) t.lineTo(l[i], l[i + 1]);
-        }
+        const k = f.type === 2 && col(f);
+        if (!k) return;
+        t.strokeStyle = k[0];
+        t.lineWidth = Math.max(k[1] * pxM, 1);
+        path(f.g);
         t.stroke();
       }),
     sub = (f: Feat) => String(f.p.subtype),
     cls = (f: Feat) => String(f.p.class);
+  // cells drawn half a cell out, so that each vertex sits in the middle of its cell
+  const cw = TEXC / SEG;
+  t.imageSmoothingEnabled = false;
+  t.drawImage(cells, -cw / 2, -cw / 2, TEXC + cw, TEXC + cw);
   t.lineCap = t.lineJoin = 'round';
   fill(base, f => (f.layer === 'land_cover' ? COVER[sub(f)] : f.layer === 'land_use' ? USE[sub(f)] : undefined));
   fill(base, f => (f.layer === 'water' ? SEA[f.p.subtype === 'ocean' ? 1 : 2] : undefined));
   line(base, f => (f.layer === 'water' ? [SEA[2], f.p.subtype === 'river' ? 40 : 12] : undefined));
-  line(roads, f => (f.p.subtype === 'road' || !f.p.subtype ? [ROAD, ROADW[cls(f)] || 7] : undefined));
+  line(roads, f => (f.p.subtype === 'road' && ROADW[cls(f)] ? [ROAD, ROADW[cls(f)]] : undefined));
   // the airport: aprons, taxiways, runways (Overture, from OpenStreetMap)
   fill(infra, f => (f.p.subtype === 'airport' && /apron|helipad/.test(cls(f)) ? APRON : undefined));
   line(infra, f => (/taxi/.test(cls(f)) ? [APRON, 23] : f.p.class === 'runway' ? [RUNWAY, 60] : undefined));
-  t.setTransform(1, 0, 0, 1, 0, 0);
-  // OurAirports runways on top: dark strip, dashed white centreline
+  // OurAirports runways: dark strip, dashed white centreline
+  t.lineCap = 'butt';
   for (const w of AIRPORTS.rw[ap.code] || []) {
-    const [x1, y1] = P(w[0], w[1]),
-      [x2, y2] = P(w[2], w[3]),
-      wd = Math.max(2, (w[4] / M) * s);
-    t.lineCap = 'butt';
+    const [x1, y1] = P(...(llM(w[0], w[1]) as [number, number])),
+      [x2, y2] = P(...(llM(w[2], w[3]) as [number, number])),
+      wd = Math.max(2, w[4] * pxM);
     t.setLineDash([]);
     t.beginPath();
     t.moveTo(x1, y1);
@@ -349,39 +381,67 @@ function paint(h: Float32Array, base: Feat[], roads: Feat[], infra: Feat[]) {
   return tex;
 }
 
-/** The airport's runways in scene units: [x1, z1, x2, z2, width]. */
-const runways = () => (AIRPORTS.rw[ap.code] || []).map(w => [...toXZ(w[0], w[1]), ...toXZ(w[2], w[3]), w[4] / M]);
+/** A chunk's ground mesh: (SEG+1)² vertices on the relief, and a skirt hanging from its edges that hides the gaps
+    with neighbours whose heights were sampled a pixel apart. */
+function ground(c: Chunk, tex: THREE.Texture) {
+  const S = SEG + 3, // a ring of skirt vertices around the grid
+    pos = new Float32Array(S * S * 3),
+    uv = new Float32Array(S * S * 2),
+    idx: number[] = [];
+  for (let r = 0; r < S; r++)
+    for (let col = 0; col < S; col++) {
+      const rr = clamp(r - 1, 0, SEG),
+        cc = clamp(col - 1, 0, SEG),
+        skirt = rr !== r - 1 || cc !== col - 1,
+        [x, z] = mXZ((c.tx + cc / SEG) / NZ, (c.ty + rr / SEG) / NZ),
+        i = r * S + col;
+      pos.set([x, c.Y![rr * (SEG + 1) + cc] - (skirt ? 4 : 0), z], i * 3);
+      uv.set([cc / SEG, 1 - rr / SEG], i * 2);
+      if (r && col) idx.push(i - S - 1, i - 1, i - S, i - S, i - 1, i);
+    }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({map: tex}));
+}
 
-/** Every building, extruded from its Overture footprint to its height (or a few floors when it has none), in one
-    mesh; and the lights seen at night: a window or a doorway lamp per building, streetlights along the main roads,
-    edge lights along the runways. */
-function city(blds: Feat[], roads: Feat[]) {
+/** Every building of a chunk, extruded from its Overture footprint to its height (or a few floors when it has none),
+    in one mesh; and the lights seen at night: a window or a doorway lamp per building, streetlights along the main
+    roads, edge lights along the runways whose middle is in the chunk. */
+function town(c: Chunk, blds: Feat[], roads: Feat[]) {
   const pos: number[] = [],
     col: number[] = [],
     idx: number[] = [],
     pts: number[] = [],
     pcol: number[] = [],
-    c = new THREE.Color(),
+    k = new THREE.Color(),
     glow = (x: number, y: number, z: number, hex: number) => {
       pts.push(x, y, z);
-      c.set(hex);
-      pcol.push(c.r, c.g, c.b);
+      k.set(hex);
+      pcol.push(k.r, k.g, k.b);
     },
-    seen = new Set<unknown>(),
+    mine = (gx: number, gy: number) => Math.floor(gx * NZ) === c.tx && Math.floor(gy * NZ) === c.ty,
     sx = -0.8,
     sz = 0.6; // towards the sun, for the walls' shade
   for (const f of blds) {
-    if (f.type !== 3 || f.p.is_underground || (f.p.id && seen.has(f.p.id))) continue;
-    seen.add(f.p.id); // a building cut by two tiles: keep one piece
-    const r = f.g[0],
-      n = r.length / 2 - 1; // the ring repeats its first point
-    if (n < 3 || Math.abs(r[0]) > H || Math.abs(r[1]) > H) continue;
+    if (f.type !== 3 || f.p.is_underground) continue;
+    const m = f.g[0],
+      n = m.length / 2 - 1; // the ring repeats its first point
+    // a building cut by the tile edge: the tile with its first corner draws it
+    if (n < 3 || !mine(m[0], m[1])) continue;
+    const r: number[] = [];
+    for (let i = 0; i <= n; i++) r.push(...mXZ(m[i * 2], m[i * 2 + 1]));
     const hv = hash(r[0], r[1]),
       ht = ((Number(f.p.height) || Number(f.p.num_floors) * 3.2 || 5 + 9 * hv) / M) * RELIEF,
-      y0 = yAt(r[0], r[1]) - 0.3,
+      y0 = ySample(c, m[0], m[1]) - 0.3,
       y1 = y0 + 0.3 + ht;
-    c.set(BUILD[Math.floor(hv * 97) % BUILD.length]);
-    const shade = (k: number) => col.push(c.r * k, c.g * k, c.b * k);
+    k.set(BUILD[Math.floor(hv * 97) % BUILD.length]);
+    const sr = k.r,
+      sg = k.g,
+      sb = k.b,
+      shade = (s: number) => col.push(sr * s, sg * s, sb * s);
     // walls
     for (let i = 0; i < n; i++) {
       const ax = r[i * 2],
@@ -389,10 +449,10 @@ function city(blds: Feat[], roads: Feat[]) {
         bx = r[i * 2 + 2],
         bz = r[i * 2 + 3],
         len = Math.hypot(bx - ax, bz - az) || 1,
-        k = 0.62 + 0.25 * Math.abs(((bz - az) * sx - (bx - ax) * sz) / len),
+        s = 0.62 + 0.25 * Math.abs(((bz - az) * sx - (bx - ax) * sz) / len),
         v = pos.length / 3;
       pos.push(ax, y0, az, bx, y0, bz, bx, y1, bz, ax, y1, az);
-      for (let j = 0; j < 4; j++) shade(k);
+      for (let j = 0; j < 4; j++) shade(s);
       idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
     }
     // roof
@@ -410,120 +470,341 @@ function city(blds: Feat[], roads: Feat[]) {
       glow(r[i * 2], y0 + 0.3 + ht * hash(r[2], r[3]) * 0.8, r[i * 2 + 1], GLOW[Math.floor(hv * 50) % GLOW.length]);
     }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setIndex(idx);
-  scene.add(new THREE.Mesh(g, buildMat));
+  const out: THREE.Object3D[] = [];
+  if (idx.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    out.push(new THREE.Mesh(g, buildMat));
+  }
   // streetlights every 80 m along the main roads, sodium orange
+  const step = 80 / chunkM() / NZ; // 80 m in mercator
   for (const f of roads) {
-    if (f.type !== 2 || !(String(f.p.class) in ROADW)) continue;
+    if (f.type !== 2 || !MAIN.includes(String(f.p.class))) continue;
     for (const l of f.g)
       for (let i = 2; i < l.length; i += 2) {
         const ax = l[i - 2],
-          az = l[i - 1],
-          steps = Math.floor(Math.hypot(l[i] - ax, l[i + 1] - az) / 8);
-        for (let k = 0; k < steps; k++) {
-          const x = ax + ((l[i] - ax) * k) / steps,
-            z = az + ((l[i + 1] - az) * k) / steps;
-          if (Math.abs(x) < H && Math.abs(z) < H) glow(x, yAt(x, z) + 0.5, z, GLOW[1]);
+          ay = l[i - 1],
+          steps = Math.floor(Math.hypot(l[i] - ax, l[i + 1] - ay) / step);
+        for (let j = 0; j < steps; j++) {
+          const gx = ax + ((l[i] - ax) * j) / steps,
+            gy = ay + ((l[i + 1] - ay) * j) / steps;
+          if (!mine(gx, gy)) continue;
+          const [x, z] = mXZ(gx, gy);
+          glow(x, ySample(c, gx, gy) + 0.5, z, GLOW[1]);
         }
       }
   }
   // runway edge lights every 60 m, white along the sides, green and red at the ends
-  for (const [x1, z1, x2, z2, wd] of runways()) {
-    const len = Math.hypot(x2 - x1, z2 - z1),
+  for (const w of AIRPORTS.rw[ap.code] || []) {
+    const [x1, z1] = toXZ(w[0], w[1]),
+      [x2, z2] = toXZ(w[2], w[3]),
+      [mx, my] = xzM((x1 + x2) / 2, (z1 + z2) / 2);
+    if (!mine(mx, my)) continue;
+    const wd = w[4] / M,
+      len = Math.hypot(x2 - x1, z2 - z1),
       nx = ((z2 - z1) / len) * (wd / 2 + 1),
       nz = (-(x2 - x1) / len) * (wd / 2 + 1),
-      steps = Math.max(2, Math.round(len / 6));
-    for (let k = 0; k <= steps; k++) {
-      const t = k / steps,
+      steps = Math.max(2, Math.round(len / 6)),
+      y = ySample(c, mx, my) + 0.3;
+    for (let j = 0; j <= steps; j++) {
+      const t = j / steps,
         x = x1 + (x2 - x1) * t,
         z = z1 + (z2 - z1) * t,
-        hex = k === 0 ? 0x5cff7a : k === steps ? 0xff4a4a : 0xfff6e0;
-      glow(x + nx, yAt(x, z) + 0.3, z + nz, hex);
-      glow(x - nx, yAt(x, z) + 0.3, z - nz, hex);
+        hex = j === 0 ? 0x5cff7a : j === steps ? 0xff4a4a : 0xfff6e0;
+      glow(x + nx, y, z + nz, hex);
+      glow(x - nx, y, z - nz, hex);
     }
   }
-  const pg = new THREE.BufferGeometry();
-  pg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-  pg.setAttribute('color', new THREE.Float32BufferAttribute(pcol, 3));
-  scene.add(new THREE.Points(pg, glowMat));
+  if (pts.length) {
+    const pg = new THREE.BufferGeometry();
+    pg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    pg.setAttribute('color', new THREE.Float32BufferAttribute(pcol, 3));
+    out.push(new THREE.Points(pg, glowMat));
+  }
+  return out;
 }
 
-async function build() {
+/** Fetch and build one chunk. The airport's layout (Overture base at z13, heavy) only near the airport. */
+async function load(c: Chunk) {
+  const key = city,
+    [gx, gy] = llM(ap.lat, ap.lon),
+    nearAp = Math.abs(gx * NZ - c.tx - 0.5) < 1.6 && Math.abs(gy * NZ - c.ty - 0.5) < 1.6,
+    [h, base, roads, infra, blds] = await Promise.all([
+      elevation(c.tx, c.ty),
+      overture('base', Z - 1, c.tx >> 1, c.ty >> 1),
+      // streets only carry their class at z14: the chunk's four z14 tiles
+      Promise.all([0, 1, 2, 3].map(i => overture('transportation', Z + 1, c.tx * 2 + (i & 1), c.ty * 2 + (i >> 1)))),
+      nearAp ? overture('base', Z, c.tx, c.ty).then(fs => fs.filter(f => f.layer === 'infrastructure')) : [],
+      overture('buildings', Z, c.tx, c.ty)
+    ]);
+  if (c.gone || key !== city) return;
+  // sea where Overture has ocean, land elsewhere (reclaimed land such as Haneda's runways is at ≤ 0 m in the
+  // elevation data); without Overture, sea where the elevation is ≤ 0 m
+  if (base.length) {
+    const mk = document.createElement('canvas');
+    mk.width = mk.height = SEG + 1;
+    const g = mk.getContext('2d', {willReadFrequently: true})!,
+      P = (ring: Float64Array, i: number): [number, number] => [
+        (ring[i] * NZ - c.tx) * SEG + 0.5,
+        (ring[i + 1] * NZ - c.ty) * SEG + 0.5
+      ];
+    g.fillStyle = '#fff';
+    g.beginPath();
+    for (const f of base)
+      if (f.layer === 'water' && f.p.subtype === 'ocean' && f.type === 3)
+        for (const ring of f.g) {
+          g.moveTo(...P(ring, 0));
+          for (let i = 2; i < ring.length; i += 2) g.lineTo(...P(ring, i));
+        }
+    g.fill('evenodd');
+    const m = g.getImageData(0, 0, SEG + 1, SEG + 1).data;
+    for (let i = 0; i < h.length; i++) h[i] = m[i * 4] > 127 ? Math.min(h[i], 0) : Math.max(h[i], 1);
+  }
+  c.Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF);
+  const all = roads.flat();
+  c.objs = [ground(c, paint(c, h, base, all, infra)), ...town(c, blds, all), ...streets(c, roads)];
+  scene.add(...c.objs);
+}
+
+/** The streets of a chunk as ribbons over the ground at their width (sharp up close, where the ground texture
+    blurs), and the cars on them: block cars on the right (or left) of the road, each way, with head and tail lights
+    for the night. roads: the chunk's four z14 tiles, in order. */
+function streets(c: Chunk, roads: Feat[][]) {
+  const pos: number[] = [],
+    col: number[] = [],
+    idx: number[] = [],
+    lanes: Lane[] = [],
+    cars: [Lane, number, number][] = [], // lane, distance, speed
+    k = new THREE.Color(),
+    side = LEFT.has(save.base!.cc) ? -1 : 1;
+  roads.forEach((fs, ti) => {
+    const t14x = c.tx * 2 + (ti & 1),
+      t14y = c.ty * 2 + (ti >> 1);
+    for (const f of fs) {
+      const cl = String(f.p.class),
+        w = ROADW[cl];
+      if (f.type !== 2 || f.p.subtype !== 'road' || !w) continue;
+      k.set(cl === 'motorway' || cl === 'trunk' ? HIGHWAY : ROAD);
+      const hw = w / M / 2,
+        lift = 0.3 + w / 300; // wider roads over narrower ones where they cross
+      for (const l of f.g) {
+        const p: number[] = [],
+          s = [0];
+        for (let i = 0; i < l.length; i += 2) {
+          const [x, z] = mXZ(l[i], l[i + 1]);
+          p.push(x, yBi(c, l[i], l[i + 1]) + lift, z);
+          if (i) s.push(s[s.length - 1] + Math.hypot(x - p[p.length - 6], z - p[p.length - 4]));
+        }
+        for (let i = 3; i < p.length; i += 3) {
+          const ax = p[i - 3],
+            ay = p[i - 2],
+            az = p[i - 1],
+            bx = p[i],
+            by = p[i + 1],
+            bz = p[i + 2],
+            len = Math.hypot(bx - ax, bz - az) || 1,
+            dx = ((bx - ax) / len) * hw,
+            dz = ((bz - az) / len) * hw,
+            v = pos.length / 3;
+          // half a width longer at each end: covers the joints
+          pos.push(ax - dx - dz, ay, az - dz + dx, ax - dx + dz, ay, az - dz - dx);
+          pos.push(bx + dx + dz, by, bz + dz - dx, bx + dx - dz, by, bz + dz + dx);
+          for (let j = 0; j < 4; j++) col.push(k.r, k.g, k.b);
+          idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
+        }
+        const every = CARS[cl],
+          len = s[s.length - 1];
+        if (!every || len < 3) continue;
+        const lane: Lane = {p, s, off: (side * hw) / 2};
+        lanes.push(lane);
+        // cars start only on the part of the road inside its own tile (tiles overlap at their edges)
+        for (let d = hash(p[0], p[2]) * (every / M); d < len; d += (every / M) * (0.5 + hash(d, p[0]))) {
+          const [x, , z] = at(lane, d),
+            [gx, gy] = xzM(x, z);
+          if (Math.floor(gx * NZ * 2) !== t14x || Math.floor(gy * NZ * 2) !== t14y) continue;
+          const kmh = cl === 'motorway' ? 100 : cl === 'trunk' ? 80 : MAIN.includes(cl) ? 55 : 35;
+          cars.push([lane, d, (kmh / 3.6 / M) * (0.8 + 0.4 * hash(d, z)) * (hash(z, d) < 0.5 ? 1 : -1)]);
+        }
+      }
+    }
+  });
+  const out: THREE.Object3D[] = [];
+  if (idx.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    out.push(new THREE.Mesh(g, roadMat));
+  }
+  // at most 1500 a chunk, spread over all of it
+  const keep = cars.filter((_, i) => i % Math.ceil(cars.length / 1500) === 0),
+    n = keep.length;
+  if (n) {
+    const mesh = new THREE.InstancedMesh(carGeo, carMat, n),
+      lg = new THREE.BufferGeometry(),
+      lc = new Float32Array(n * 6);
+    for (let i = 0; i < n; i++) {
+      k.set(CARC[Math.floor(hash(i, c.tx + c.ty) * CARC.length)]);
+      mesh.setColorAt(i, k);
+      lc.set([1, 0.95, 0.8, 1, 0.15, 0.1], i * 6); // white ahead, red behind
+    }
+    lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6), 3));
+    lg.setAttribute('color', new THREE.BufferAttribute(lc, 3));
+    const lights = new THREE.Points(lg, glowMat);
+    // they move: no bounding box to cull by
+    mesh.frustumCulled = lights.frustumCulled = false;
+    c.cars = {
+      mesh,
+      lights,
+      lane: keep.map(q => q[0]),
+      at: Float32Array.from(keep, q => q[1]),
+      v: Float32Array.from(keep, q => q[2])
+    };
+    out.push(mesh, lights);
+  }
+  return out;
+}
+
+/** Where a car is on its lane at distance d from the lane's start: x, y, z and its heading (dx, dz). */
+const at = (l: Lane, d: number) => {
+  let j = 1;
+  while (j < l.s.length - 1 && l.s[j] < d) j++;
+  const a = (j - 1) * 3,
+    b = j * 3,
+    f = clamp((d - l.s[j - 1]) / (l.s[j] - l.s[j - 1] || 1), 0, 1),
+    hx = (l.p[b] - l.p[a]) / (l.s[j] - l.s[j - 1] || 1),
+    hz = (l.p[b + 2] - l.p[a + 2]) / (l.s[j] - l.s[j - 1] || 1);
+  return [
+    l.p[a] + (l.p[b] - l.p[a]) * f,
+    l.p[a + 1] + (l.p[b + 1] - l.p[a + 1]) * f,
+    l.p[a + 2] + (l.p[b + 2] - l.p[a + 2]) * f,
+    hx,
+    hz
+  ];
+};
+
+const mtx = new THREE.Matrix4(),
+  rot = new THREE.Quaternion(),
+  where = new THREE.Vector3(),
+  size = new THREE.Vector3(),
+  UP = new THREE.Vector3(0, 1, 0);
+/** Move the cars near the camera on by dt seconds; from afar they would be under a pixel, so they are hidden. At the
+    end of its road a car comes back in at the start (ponytail: no turns at junctions; a road graph from Overture's
+    connectors if it shows). Bigger from afar, so they still read as cars. */
+function drive(dt: number) {
+  const g = clamp(O.d / 40, 1, 16), // a car stays ≈ 9 px long on screen
+    [ox, oy] = xzM(O.x, O.z),
+    ts = chunkM() / M;
+  size.set(g, g, g);
+  for (const c of chunks.values()) {
+    const t = c.cars;
+    if (!t) continue;
+    t.mesh.visible = t.lights.visible =
+      O.d < 900 && Math.hypot(c.tx + 0.5 - ox * NZ, c.ty + 0.5 - oy * NZ) * ts < O.d * 1.6 + ts;
+    if (!t.mesh.visible) continue;
+    const lp = t.lights.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < t.v.length; i++) {
+      const l = t.lane[i],
+        len = l.s[l.s.length - 1],
+        v = t.v[i];
+      t.at[i] = (t.at[i] + Math.abs(v) * dt) % len;
+      const [x, y, z, hx, hz] = at(l, v > 0 ? t.at[i] : len - t.at[i]),
+        fx = v > 0 ? hx : -hx,
+        fz = v > 0 ? hz : -hz,
+        // keep to the right of the way it goes (-fz, fx), or the left
+        px = x - fz * l.off,
+        pz = z + fx * l.off,
+        r = 0.23 * g;
+      rot.setFromAxisAngle(UP, Math.atan2(-fz, fx));
+      t.mesh.setMatrixAt(i, mtx.compose(where.set(px, y, pz), rot, size));
+      lp.setXYZ(i * 2, px + fx * r, y + 0.1 * g, pz + fz * r);
+      lp.setXYZ(i * 2 + 1, px - fx * r, y + 0.1 * g, pz - fz * r);
+    }
+    t.mesh.instanceMatrix.needsUpdate = true;
+    lp.needsUpdate = true;
+  }
+}
+
+function drop(k: string, c: Chunk) {
+  c.gone = true;
+  chunks.delete(k);
+  for (const o of c.objs) {
+    scene.remove(o);
+    const m = o as THREE.Mesh;
+    m.geometry.dispose();
+    if (m.geometry === carGeo) continue;
+    if (m.material instanceof THREE.MeshLambertMaterial) {
+      m.material.map?.dispose();
+      m.material.dispose();
+    }
+  }
+}
+
+/** How far the ground is built around the camera's target, units (the fog hides the edge). */
+const reach = () => clamp(O.d * 2.5, 1500, 2400);
+
+/** Keep the chunks within reach loaded, nearest first, and drop the ones well out of it. */
+function stream() {
+  const [gx, gy] = xzM(O.x, O.z),
+    cx = gx * NZ,
+    cy = gy * NZ,
+    ts = chunkM() / M, // chunk side, units
+    R = reach(),
+    n = Math.ceil(R / ts) + 1,
+    dist = (tx: number, ty: number) => Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy) * ts,
+    want: [number, number, number][] = [];
+  for (const [k, c] of chunks) if (dist(c.tx, c.ty) > R + ts) drop(k, c);
+  for (let ty = Math.floor(cy) - n; ty <= Math.floor(cy) + n; ty++)
+    for (let tx = Math.floor(cx) - n; tx <= Math.floor(cx) + n; tx++) {
+      const d = dist(tx, ty);
+      if (d < R + ts / 2 && !chunks.has(`${tx},${ty}`)) want.push([d, tx, ty]);
+    }
+  want.sort((a, b) => a[0] - b[0]);
+  for (const [, tx, ty] of want) {
+    if (loading >= LOADS) break;
+    const c: Chunk = {tx, ty, Y: null, objs: [], cars: null, gone: false},
+      key = city;
+    chunks.set(`${tx},${ty}`, c);
+    loading++;
+    load(c)
+      .catch(e => console.error(e))
+      .finally(() => {
+        if (key === city) loading--;
+      });
+  }
+  // the loading screen stays until the chunks around the first view are in
+  if (!ready && ![...chunks.values()].some(c => !c.Y && dist(c.tx, c.ty) < span)) ready = true;
+}
+
+/** A new city: drop everything and start again around it. */
+async function start() {
   const b = save.base!,
     key = `${b.lat},${b.lon}`,
     a = AIRPORTS.ap.find(x => x[2] === b.ap);
-  built = key;
+  starting = true;
+  for (const [k, c] of chunks) drop(k, c);
+  tiles.clear();
+  city = key;
   ready = false;
+  loading = 0;
   seed = Math.round(b.lat * 37 + b.lon * 101) % 997;
-  scene.children
-    .filter(o => o !== dome && (o instanceof THREE.Mesh || o instanceof THREE.Points))
-    .forEach(o => {
-      scene.remove(o);
-      (o as THREE.Mesh).geometry.dispose();
-    });
-  ap = {code: b.ap, lat: a ? a[0] : b.lat, lon: a ? a[1] : b.lon, km: b.apKm};
   const d = a ? KM(b, {lat: a[0], lon: a[1]}) : 99; // straight line, km
-  // city and airport together when close (the airport's runways fit), otherwise the city and an arrow to the airport
+  // city and airport together when close, otherwise the city
   ctr = d < 30 ? {lat: (b.lat + a![0]) / 2, lon: (b.lon + a![1]) / 2} : {lat: b.lat, lon: b.lon};
-  H = (Math.max(10, d < 30 ? d / 2 + 8 : 12) * 1000) / M;
-  const [ax, az] = toXZ(ap.lat, ap.lon),
-    near = {x0: ax - 400, z0: az - 400, x1: ax + 400, z1: az + 400}, // the airport's layout, ±4 km
-    [h, base, roads, infra, blds] = await Promise.all([
-      elevation().catch(() => new Float32Array(N * N).fill(1)),
-      overture('base', 12),
-      overture('transportation', 11),
-      d < 30 ? overture('base', 13, near).then(fs => fs.filter(f => f.layer === 'infrastructure')) : [],
-      overture('buildings', 13)
-    ]);
-  if (built !== key) return; // another city was picked meanwhile
-  // sea where Overture has ocean, land elsewhere (reclaimed land such as Haneda's runways is at ≤ 0 m in the
-  // elevation data); without Overture, sea where the elevation is ≤ 0 m
-  const ocean = base.filter(f => f.layer === 'water' && f.p.subtype === 'ocean' && f.type === 3);
-  if (base.length) {
-    const mk = document.createElement('canvas');
-    mk.width = mk.height = N;
-    const g = mk.getContext('2d', {willReadFrequently: true})!,
-      k = (N - 1) / (2 * H);
-    g.setTransform(k, 0, 0, k, H * k + 0.5, H * k + 0.5);
-    g.fillStyle = '#fff';
-    g.beginPath();
-    for (const f of ocean)
-      for (const ring of f.g) {
-        g.moveTo(ring[0], ring[1]);
-        for (let i = 2; i < ring.length; i += 2) g.lineTo(ring[i], ring[i + 1]);
-      }
-    g.fill('evenodd');
-    const m = g.getImageData(0, 0, N, N).data;
-    for (let i = 0; i < N * N; i++) h[i] = m[i * 4] > 127 ? Math.min(h[i], 0) : Math.max(h[i], 1);
-  }
-  const geo = new THREE.PlaneGeometry(2 * H, 2 * H, N - 1, N - 1);
-  geo.rotateX(-Math.PI / 2);
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  // heights from the lowest land (inland cities: Denver is at 1,600 m), sea level when there is sea
-  let low = Infinity;
-  for (const e of h) low = Math.min(low, Math.max(0, e));
-  for (let i = 0; i < N * N; i++) Y[i] = ((Math.max(0, h[i]) - low) / M) * RELIEF;
-  for (let i = 0; i < N * N; i++) pos.setY(i, Y[i]);
-  geo.computeVertexNormals();
-  scene.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({map: paint(h, base, roads, infra)})));
-  city(blds, roads);
-  // beyond the edge: flat sea or land, so the map doesn't end in the sky
-  const edge = [0, N - 1].flatMap(r => Array.from({length: N}, (_, c) => h[r * N + c])),
-    out = new THREE.Mesh(
-      new THREE.PlaneGeometry(40 * H, 40 * H).rotateX(-Math.PI / 2),
-      new THREE.MeshLambertMaterial({color: edge.filter(e => e <= 0).length > edge.length / 2 ? SEA[1] : GRASS[1]})
-    );
-  out.position.y = -0.5;
-  scene.add(out);
+  ap = {code: b.ap, lat: a ? a[0] : b.lat, lon: a ? a[1] : b.lon, km: b.apKm, far: d >= 30};
+  span = d < 30 ? (d * 1000) / M : 1200;
   // city and airport in the frame, in the width the side panel leaves
   const vw = $('side').getBoundingClientRect().left || innerWidth,
-    span = d < 30 ? (d * 1000) / M : H,
     fit = (span * 1.4) / (2 * Math.tan((cam.fov * RAD) / 2) * Math.min(1, vw / innerHeight));
-  Object.assign(O, {x: 0, z: 0, d: clamp(fit, 300, H * 2.5), yaw: Math.PI / 2, pitch: 0.45});
-  ready = true;
+  Object.assign(O, {x: 0, z: 0, d: clamp(fit, 300, 4000), yaw: Math.PI / 2, pitch: 0.45});
+  // heights from the lowest land at the centre
+  const [gx, gy] = xzM(0, 0),
+    h = await elevation(Math.floor(gx * NZ), Math.floor(gy * NZ));
+  if (city !== key) return;
+  low = Math.min(...h.map(e => Math.max(0, e)));
+  starting = false;
 }
 
 /* left drag = orbit, right drag (or Shift) = pan, wheel or pinch = distance */
@@ -533,16 +814,17 @@ export function siteDrag(dx: number, dy: number, pan: boolean) {
       fx = -Math.cos(O.yaw),
       fz = -Math.sin(O.yaw),
       k = 1 / Math.max(0.3, Math.sin(O.pitch));
-    O.x = clamp(O.x + fz * dx * s + fx * dy * s * k, -H, H);
-    O.z = clamp(O.z - fx * dx * s + fz * dy * s * k, -H, H);
+    O.x = clamp(O.x + fz * dx * s + fx * dy * s * k, -PAN, PAN);
+    O.z = clamp(O.z - fx * dx * s + fz * dy * s * k, -PAN, PAN);
   } else {
     O.yaw += dx * 0.008;
     O.pitch = clamp(O.pitch + dy * 0.006, 0.2, 1.5);
   }
 }
-export const siteZoom = (f: number) => (O.d = clamp(O.d / f, 60, H * 2.5));
+export const siteZoom = (f: number) => (O.d = clamp(O.d / f, 60, 4000));
 
 const tmp = new THREE.Vector3();
+let last = 0;
 function tags() {
   const b = save.base!,
     tag = (x: number, z: number, cls: string, text: string) => {
@@ -550,54 +832,58 @@ function tags() {
       if (tmp.z > 1) return '';
       return `<div class="gtag ${cls}" style="left:${((tmp.x + 1) / 2) * innerWidth}px;top:${((1 - tmp.y) / 2) * innerHeight}px">${text}</div>`;
     };
-  let [ax, az] = toXZ(ap.lat, ap.lon);
-  const inside = Math.max(Math.abs(ax), Math.abs(az)) < H,
-    f = inside ? 1 : (0.95 * H) / Math.max(Math.abs(ax), Math.abs(az)); // off the map: at the edge, towards it
-  ax *= f;
-  az *= f;
-  const [bx, bz] = toXZ(b.lat, b.lon);
+  const [ax, az] = toXZ(ap.lat, ap.lon),
+    [bx, bz] = toXZ(b.lat, b.lon);
   return (
     tag(bx, bz, 'w', esc(b.n.toUpperCase())) +
-    tag(ax, az, '', inside ? esc(ap.code) : `${esc(ap.code)} · ${km0(ap.km)} →`)
+    tag(ax, az, '', ap.far ? `${esc(ap.code)} · ${km0(ap.km)}` : esc(ap.code))
   );
 }
 
 export function frameSite() {
   const b = save.base!;
-  if (`${b.lat},${b.lon}` !== built) build();
+  if (`${b.lat},${b.lon}` !== city) start();
+  if (!starting) stream();
   // the city's own time of day (solar time from its longitude)
   const hr = (((Date.now() / 3.6e6 + b.lon / 15) % 24) + 24) % 24,
     night = clamp(nightF(hr), 0, 1),
     dusk = clamp(duskF(hr), 0, 1);
   skyC.copy(skyDay).lerp(skyDusk, dusk).lerp(skyNight, night);
   fog.color.copy(skyC);
+  floor.material.color.copy(skyC);
   dome.material.color.copy(skyC).multiply(skyK);
   sun.intensity = 0.85 - night * 0.75;
   sun.color.set(dusk > 0.2 && night < 0.8 ? 0xffc08a : 0xffffff);
   hemi.intensity = 0.6 - night * 0.42;
   buildMat.color.setScalar(1 - night * 0.8 - dusk * 0.15);
+  roadMat.color.copy(buildMat.color);
+  const now = performance.now();
+  drive(Math.min(0.1, (now - last) / 1000));
+  last = now;
   glowMat.opacity = clamp(night * 1.2 + dusk * 0.3, 0, 1);
   glowMat.visible = glowMat.opacity > 0.02;
   cam.aspect = innerWidth / innerHeight;
   const p = O.pitch,
-    gy = yAt(O.x, O.z);
+    gy = yAt(O.x, O.z),
+    R = reach();
   cam.position.set(
     O.x + Math.cos(O.yaw) * Math.cos(p) * O.d,
     gy + Math.sin(p) * O.d,
     O.z + Math.sin(O.yaw) * Math.cos(p) * O.d
   );
   cam.lookAt(O.x, gy, O.z);
-  cam.far = H * 6 + O.d * 2;
-  // the map's edge fades into the haze
+  cam.far = R * 1.5 + O.d * 2;
+  // the edge of what is built fades into the haze
   fog.near = O.d * 0.6;
-  fog.far = H * 0.85 + O.d * Math.cos(p);
+  fog.far = R * 0.9 + O.d * Math.cos(p);
   dome.position.copy(cam.position);
   dome.scale.setScalar((cam.far * 0.9) / 4500); // the dome's radius
+  floor.position.set(O.x, -2, O.z);
   viewOffset(cam); // centred in the space the side panel leaves
   cam.updateProjectionMatrix();
   sun.target.position.set(O.x, 0, O.z);
   sun.position.set(O.x - 450, 750, O.z + 300);
   renderer.setClearColor(skyC);
   renderer.render(scene, cam);
-  $('tags').innerHTML = ready ? tags() : '';
+  $('tags').innerHTML = siteReady() ? tags() : '';
 }
