@@ -1,4 +1,8 @@
 [
+  {"v": "2026-12-06.4", "changes": [
+    "Base city map: the ground now builds itself around wherever you look, a few kilometres at a time, so you can pan across the whole city and its surroundings.",
+    "Base city map: every street drawn sharp at its real width, from motorways to side streets, with block cars driving on them (on the left where the country does), head and tail lights at night."
+  ]},
   {"v": "2026-12-06.3", "changes": [
     "Base step, second part: after picking your city, Continue opens a 3D map of it and its nearest large airport, built from the open Overture map: real relief, coast and islands, parks and woods, rivers, roads, the airport layout and every building at its height, lit by the city's real local time (windows, streetlights and runway lights at night); drag to orbit, right-drag or Shift to pan, scroll or pinch to zoom."
   ]},
