@@ -4,7 +4,7 @@
    npm run data -- fetch            elevation + OSM + OurAirports + Blue Marble (only what is missing) and builds web/public/
    npm run data -- fetch --force    downloads everything again
    npm run data -- terrain          rebuilds terrain.js and ground/ from data/raw/
-   npm run data -- airports         rebuilds airports.js from data/raw/airports.csv
+   npm run data -- airports         rebuilds airports.js from data/raw/airports.csv and runways.csv
    npm run data -- cities           rebuilds cities.js (cities + road km via OSRM, resumable cache in data/raw/routes.json) */
 import {existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {dirname, join, relative} from 'node:path';
@@ -35,6 +35,7 @@ const Z = 14,
   TERRAIN_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/',
   OSM_URLS = ['https://overpass-api.de/api/map?bbox=', 'https://overpass.kumi.systems/api/map?bbox='], // Overpass is often overloaded: main server and mirror
   AIRPORTS_URL = 'https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/airports.csv',
+  RUNWAYS_URL = AIRPORTS_URL.replace('airports.csv', 'runways.csv'),
   KEY_AIRPORTS = ['KMCO', 'KSEF'], // air arrival (Orlando) and circuit
   NE = 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/',
   CITIES_URL = NE + 'ne_10m_populated_places.geojson', // city names
@@ -94,6 +95,7 @@ async function fetchAll(force: boolean) {
   );
   console.log('Airports: OurAirports');
   ok = (await download(AIRPORTS_URL, join(RAW, 'airports.csv'), force)) && osm && ok;
+  ok = (await download(RUNWAYS_URL, join(RAW, 'runways.csv'), force)) && ok;
   console.log('Earth imagery: NASA Blue Marble');
   ok = (await download(EARTH_URLS, join(RAW, 'earth/bluemarble.jpg'), force)) && ok;
   const hi = EARTH_URLS.map(u => u.replace(BM, BM_HI));
@@ -135,10 +137,14 @@ function csv(file: string) {
 }
 
 /** web/public/airports.js: ap = [lat, lon, ICAO code, tier]. The tier decides from which zoom it shows on the map:
-    0 = large, 1 = medium with scheduled flights, 2 = other medium and small ones with scheduled flights. */
+    0 = large, 1 = medium with scheduled flights, 2 = other medium and small ones with scheduled flights.
+    rw = {ICAO: [[lat1, lon1, lat2, lon2, width m], …]}: open runways of the large airports (the team bases' airports,
+    drawn on the base site map). */
 function buildAirports() {
   const ap: [number, number, string, number][] = [],
-    key: Record<string, {lat: number; lon: number; name: string; iata: string}> = {};
+    key: Record<string, {lat: number; lon: number; name: string; iata: string}> = {},
+    big = new Map<string, {code: string; lat: number; lon: number}>(), // OurAirports ident -> large airport
+    rw: Record<string, number[][]> = {};
   for (const r of csv(join(RAW, 'airports.csv'))) {
     const lat = parseFloat(r.latitude_deg),
       lon = parseFloat(r.longitude_deg);
@@ -156,11 +162,29 @@ function buildAirports() {
       isKey = KEY_AIRPORTS.includes(r.ident);
     if (tier !== null || isKey) ap.push([rd(lat, 3), rd(lon, 3), r.icao_code || r.gps_code || r.ident, tier ?? 0]);
     if (isKey) key[r.ident] = {lat, lon, name: r.name, iata: r.iata_code};
+    if (t === 'large_airport' && r.icao_code) big.set(r.ident, {code: r.icao_code, lat, lon});
+  }
+  for (const r of csv(join(RAW, 'runways.csv'))) {
+    const a = big.get(r.airport_ident),
+      len = +r.length_ft * 0.3048;
+    if (!a || r.closed === '1' || !len) continue;
+    let e = [r.le_latitude_deg, r.le_longitude_deg, r.he_latitude_deg, r.he_longitude_deg].map(parseFloat);
+    if (e.some(isNaN)) {
+      // no threshold positions: centred on the airport point, along its heading (or the "09" in its name)
+      const hd = parseFloat(r.le_heading_degT) || parseInt(r.le_ident) * 10;
+      if (!hd) continue;
+      const dy = (Math.cos(rad(hd)) * len) / 2 / 110574,
+        dx = (Math.sin(rad(hd)) * len) / 2 / (111320 * Math.cos(rad(a.lat)));
+      e = [a.lat - dy, a.lon - dx, a.lat + dy, a.lon + dx];
+    }
+    (rw[a.code] ||= []).push([...e.map(v => rd(v, 5)), Math.round(+r.width_ft * 0.3048) || 45]);
   }
   ap.sort((a, b) => a[3] - b[3]); // important ones first: they win the label spots
   const out = join(WEB, 'airports.js');
-  write(out, 'AIRPORTS', {ap, key});
-  console.log(`${ap.length} airports (${ap.filter(a => a[3] === 0).length} large) -> ${out}`);
+  write(out, 'AIRPORTS', {ap, key, rw});
+  console.log(
+    `${ap.length} airports (${ap.filter(a => a[3] === 0).length} large, ${Object.keys(rw).length} with runways) -> ${out}`
+  );
 }
 
 // ---------- images: raw RGB pixels ----------

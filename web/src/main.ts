@@ -30,12 +30,13 @@ import {
 } from './track';
 import {AMAX, buildMap, clampN, drag, drawRoute, earthReady, frameGlobe, paintEarth, renderMapUI} from './globe';
 import {frameGarage, garageReady} from './garage'; // after track and globe: it uses their renderer
+import {frameSite, siteReady, siteView} from './site';
 /* ================= loop ================= */
-const skyK = new THREE.Color(255 / 0x8f, 255 / 0xc3, 255 / 0xe8),
+export const skyK = new THREE.Color(255 / 0x8f, 255 / 0xc3, 255 / 0xe8),
   skyDay = new THREE.Color(0x8fc3e8),
   skyDusk = new THREE.Color(0xf09a5a),
-  skyNight = new THREE.Color(0x0c1330),
-  skyRain = new THREE.Color(0x7b8794),
+  skyNight = new THREE.Color(0x0c1330);
+const skyRain = new THREE.Color(0x7b8794),
   tmpC = new THREE.Color();
 export const VC = {
     tv: 0,
@@ -134,6 +135,8 @@ function frame(now: number) {
   if (showroom()) {
     $('tags').innerHTML = '';
     frameGarage(dt);
+  } else if (siteView()) {
+    frameSite();
   } else if (G.view === 'globe') {
     frameGlobe(dt);
   } else {
@@ -198,13 +201,34 @@ function frame(now: number) {
   // at least LOAD_MS so it doesn't flicker, at most LOAD_MAX on a slow network (the rest streams in while playing);
   // not while moving the camera inside the view (tiles stream in then)
   // the garage (new game) always has one before and after: the car, then the globe
-  const key = showroom() ? 'garage' : G.view === 'globe' ? 'globe' : G.cam === 'map' ? 'map' : 'track',
-    ready = key === 'globe' ? earthReady() : key === 'garage' ? garageReady() : key === 'map' || GROUND.ready();
+  const key = showroom()
+      ? 'garage'
+      : siteView()
+        ? 'site'
+        : G.view === 'globe'
+          ? 'globe'
+          : G.cam === 'map'
+            ? 'map'
+            : 'track',
+    ready =
+      key === 'globe'
+        ? earthReady()
+        : key === 'garage'
+          ? garageReady()
+          : key === 'site'
+            ? siteReady()
+            : key === 'map' || GROUND.ready();
   if (key !== loadKey) {
     loadT = ready && key !== 'garage' && loadKey !== 'garage' ? 0 : now;
     loadKey = key;
     $('loadT').textContent =
-      key === 'garage' ? 'LOADING THE GARAGE' : key === 'globe' ? 'LOADING THE WORLD' : 'LOADING SEBRING';
+      key === 'garage'
+        ? 'LOADING THE GARAGE'
+        : key === 'site'
+          ? 'LOADING ' + save.base!.n.toUpperCase()
+          : key === 'globe'
+            ? 'LOADING THE WORLD'
+            : 'LOADING SEBRING';
   } else if (loadT && now - loadT > (ready ? LOAD_MS : LOAD_MAX)) loadT = 0;
   if ($('load').hidden !== !loadT) $('load').hidden = !loadT;
   if (now - uiT > 300) {

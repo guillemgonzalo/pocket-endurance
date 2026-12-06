@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {$, ICON, KM, SEB, esc, fmt, type Base, type LatLon} from './data';
 import {G, hm, intro, showroom, persist, save} from './save';
 import {garageDrag, garageZoom} from './garage';
+import {siteDrag, siteView, siteZoom} from './site';
 import {TER, cam, gcam, globe, renderer, rnd} from './track';
 import {VC, viewOffset} from './main';
 /* ================= 3D: world map (globe) =================
@@ -394,6 +395,7 @@ function zoomBy(f: number, x: number, y: number) {
   // x, y: zoom towards that screen point (mouse pointer), it stays under the pointer
   if (intro()) return; // New team: the car turns by itself
   if (showroom()) return garageZoom(f);
+  if (siteView()) return siteZoom(f);
   if (G.view === 'globe') {
     const a = x != null && mapHit(x, y);
     setZoom(mapView.zoom * f);
@@ -437,6 +439,7 @@ addEventListener('pointermove', e => {
     k = 1 / mapView.zoom;
   drag = {x: e.clientX, y: e.clientY, pan: drag.pan};
   if (showroom()) return garageDrag(dx, dy);
+  if (siteView()) return siteDrag(dx, dy, drag.pan);
   if (G.view !== 'globe') {
     if (G.cam === 'aerial' && drag.pan) {
       // right button: moves the centre point over the ground, relative to where the camera looks
@@ -487,7 +490,7 @@ function centerLatLon(): [number, number] {
 /* "Map layers" panel and zoom, bottom left */
 export function renderMapUI() {
   const ui = $('mapui');
-  ui.hidden = G.view !== 'globe' || showroom();
+  ui.hidden = G.view !== 'globe' || showroom() || siteView();
   if (ui.hidden) return;
   const seg = (key: string, opts: string[][]) =>
     `<div class="lrow">${opts.map(([v, t]) => `<button class="${MAP[key] === v ? 'on' : ''}" data-set="${key}" data-v="${v}" aria-pressed="${MAP[key] === v}">${t}</button>`).join('')}</div>`;
