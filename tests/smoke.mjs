@@ -95,6 +95,11 @@ try {
   }
   await pg.waitForTimeout(2500);
   await shot(pg, '2-globe');
+  await pg.evaluate("PE.G.step = 'base'; PE.G.site = true; PE.renderAll()"); // base step, 2nd part: the city map
+  await pg.waitForFunction("document.getElementById('load').hidden", null, {timeout: 30000});
+  await pg.waitForTimeout(1500);
+  await shot(pg, '2-site');
+  await pg.evaluate("PE.G.step = 'class'; PE.G.site = false; PE.renderAll()");
   await click(pg, '[data-ib=menu]');
   await pg.waitForTimeout(300);
   await shot(pg, '2-menu');

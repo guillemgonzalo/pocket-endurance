@@ -86,7 +86,7 @@ export function renderIcons() {
   renderMenu();
 }
 const CREDITS =
-  'Earth imagery: NASA Earth Observatory, Blue Marble (public domain) · Countries and coastlines: Natural Earth (public domain), via world-atlas · Airports: OurAirports (public domain) · Cities: Natural Earth (public domain) · Road routes: OSRM on © OpenStreetMap contributors · Sebring layout: drawn from the circuit map · Elevation: 3DEP, GMTED2010 and SRTM, courtesy of the U.S. Geological Survey; Terrain Tiles accessed from registry.opendata.aws/terrain-tiles · Forest, dry grass and sand classified from USDA NAIP orthoimagery (USGS The National Map, public domain) · Track, pit lane, airport runways, roads, water and buildings: © OpenStreetMap contributors (ODbL) · Car models from Sketchfab, simplified and recoloured. GTP: "Cadillac V Series R" by MattDoesBlender, "BMW M Hybrid V8" by vecarz, "2024 Lamborghini SC63 LMDH" by Ddiaz Design (CC BY 4.0), "Acura ARX-06" by vecarz (CC BY-NC 4.0), "2023 Porsche 963 LMDh Racecar No.5" by Ddiaz Design (CC BY-NC-SA 4.0). LMP2: "KatAttak KA01 LMP2 Prototype Full" by mosigana (CC BY 4.0). GT: "2025 BMW M4 GT3 EVO G82" by Ddiaz Design, "Porsche 992 GT3 R Rexy Skeleton", "Mustang GT3 #77", "Mercedes-AMG GT3 Red Bull Racing" and "Ferrari 296 GT3 Verstappen.com Racing" by VTX (CC BY-NC-SA 4.0). Simplified CC BY-NC-SA models are shared under the same licence · Pending: weather (NOAA AWC)';
+  'Earth imagery: NASA Earth Observatory, Blue Marble (public domain) · Base city map (buildings, land cover, water, airport layout, roads): © Overture Maps Foundation (ODbL and CDLA Permissive 2.0), including © OpenStreetMap contributors, ESA WorldCover, Microsoft and Google Open Buildings · Countries and coastlines: Natural Earth (public domain), via world-atlas · Airports: OurAirports (public domain) · Cities: Natural Earth (public domain) · Road routes: OSRM on © OpenStreetMap contributors · Sebring layout: drawn from the circuit map · Elevation: 3DEP, GMTED2010 and SRTM, courtesy of the U.S. Geological Survey; Terrain Tiles accessed from registry.opendata.aws/terrain-tiles · Forest, dry grass and sand classified from USDA NAIP orthoimagery (USGS The National Map, public domain) · Track, pit lane, airport runways, roads, water and buildings: © OpenStreetMap contributors (ODbL) · Car models from Sketchfab, simplified and recoloured. GTP: "Cadillac V Series R" by MattDoesBlender, "BMW M Hybrid V8" by vecarz, "2024 Lamborghini SC63 LMDH" by Ddiaz Design (CC BY 4.0), "Acura ARX-06" by vecarz (CC BY-NC 4.0), "2023 Porsche 963 LMDh Racecar No.5" by Ddiaz Design (CC BY-NC-SA 4.0). LMP2: "KatAttak KA01 LMP2 Prototype Full" by mosigana (CC BY 4.0). GT: "2025 BMW M4 GT3 EVO G82" by Ddiaz Design, "Porsche 992 GT3 R Rexy Skeleton", "Mustang GT3 #77", "Mercedes-AMG GT3 Red Bull Racing" and "Ferrari 296 GT3 Verstappen.com Racing" by VTX (CC BY-NC-SA 4.0). Simplified CC BY-NC-SA models are shared under the same licence · Pending: weather (NOAA AWC)';
 function menuStatus() {
   if (G.phase === 'race' && R)
     return `Racing at Sebring · P${standings(R.me.cls).indexOf(R.me) + 1} in ${esc(R.me.cls)} · hour ${(Math.max(0, R.t) / 3600).toFixed(1)} of 12`;
@@ -284,7 +284,15 @@ export function renderSide() {
     if (G.step === 'team')
       list = `<div class="grp">Team principal · first name and surname</div><input id="tBoss" class="bq" maxlength="40" autocomplete="off" placeholder="e.g. Alex Morgan" value="${esc(save.boss)}">
       <div class="grp">Team name</div><input id="tName" class="bq" maxlength="30" autocomplete="off" placeholder="e.g. Morgan Motorsport" value="${esc(save.team)}">`;
-    else if (G.step === 'base') list = basePicker();
+    else if (G.step === 'base')
+      list = !G.site
+        ? basePicker()
+        : `<div class="grp">Base city · drag to orbit, right-drag or Shift to pan, scroll to zoom</div>${rowHTML({
+            static: true,
+            t: esc(base.n),
+            em: esc(base.cc),
+            s: `nearest large airport ${esc(base.ap)} · ${km0(base.apKm)} by truck`
+          })}${rowHTML({t: 'Change city', s: 'back to the globe', data: 'data-recity'})}`;
     else if (G.step === 'class') {
       list =
         Object.entries(CLASSES)
@@ -498,6 +506,7 @@ export function renderSide() {
     (b: HTMLElement) =>
       (b.onclick = () => {
         G.step = b.dataset.step!;
+        G.site = false;
         renderAll();
       })
   );
@@ -568,6 +577,12 @@ export function renderSide() {
   );
   $('cta').onclick = cta.go;
   if ($('bq')) bindPicker();
+  const rc = side.querySelector('[data-recity]');
+  if (rc)
+    rc.onclick = () => {
+      G.site = false;
+      renderAll();
+    };
   side.querySelectorAll('#tBoss, #tName').forEach(
     (el: HTMLElement) =>
       (el.oninput = () => {
@@ -666,7 +681,18 @@ function ctaState() {
         ? {t: 'Name your team', s: 'Team', dis: true}
         : go;
   if (G.step === 'base')
-    return save.base ? go : {t: 'Pick your base', s: 'search it or tap a city on the map', dis: true};
+    return !save.base
+      ? {t: 'Pick your base', s: 'search it or tap a city on the map', dis: true}
+      : G.site
+        ? go
+        : {
+            t: 'Continue',
+            s: `next: see ${save.base.n} and its airport`,
+            go: () => {
+              G.site = true;
+              renderAll();
+            }
+          };
   if (G.step === 'drivers') {
     const err = lineupError(
       G.cls,
@@ -728,7 +754,7 @@ export function renderTL() {
       kit: 'Choose what you take to the circuit',
       transport: 'Hire the transport to Sebring'
     };
-    h = `<div class="pn hint"><b>${isRaceStep(G.step) ? 'RACE' : 'TEAM'} ${stepNo(G.step)}/${stepsOf(G.step).length}</b>${HINT[G.step]}<span>${raceOn() ? 'The car stays at your base until it reaches Sebring' : 'Then choose the race you will go to'}</span></div>`;
+    h = `<div class="pn hint"><b>${isRaceStep(G.step) ? 'RACE' : 'TEAM'} ${stepNo(G.step)}/${stepsOf(G.step).length}</b>${G.site ? `${esc(save.base!.n)} and its airport: look around` : HINT[G.step]}<span>${raceOn() ? 'The car stays at your base until it reaches Sebring' : 'Then choose the race you will go to'}</span></div>`;
   } else if (G.phase === 'trip') {
     const t = G.trip!;
     h = `<div class="pn" id="race"><div class="rl"><b>${esc(save.base!.code)} → SEB · ${esc(G.trans!.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">Car · gear · ${esc(kitObj().n.toLowerCase())}</span><span class="mu">arrives ${sebClock(t.startMs + (t.hours * 3600000) / MULT())}</span></div></div>`;

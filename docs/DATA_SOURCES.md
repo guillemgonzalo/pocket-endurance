@@ -6,11 +6,12 @@ Open sources, the same families of data that Pocket Pilots lists on its "About" 
 | --- | --- | --- | --- |
 | Globe satellite imagery | NASA Earth Observatory, Blue Marble (Dec. 2004; `web/public/earth.jpg` and detail tiles `web/public/earth/` from the 21600×10800 version) | Public domain | In use |
 | Globe coastlines and borders | Natural Earth 1:50m (`web/public/world.js`) | Public domain | In use |
-| Airports | OurAirports | Public domain | In use |
+| Airports and runways | OurAirports (`airports.csv`, `runways.csv`) | Public domain | In use (`web/public/airports.js`: large airports keep their runways for the base city map) |
 | Cities (team base) | Natural Earth, populated places 1:10m (`web/public/cities.js`) | Public domain | In use |
 | Road km | OSRM (demo server) on © OpenStreetMap contributors | ODbL | In use (`npm run data -- cities`) |
 | Sebring layout | Drawn from the circuit map | Own | In use |
-| Elevation | AWS Terrain Tiles (Mapzen; USGS and NASA SRTM/3DEP) | Open, with attribution | In use (`web/public/terrain.js`) |
+| Base city map | Overture Maps Foundation, release 2026-11-18 (PMTiles at tiles.overturemaps.org: `buildings`, `base`, `transportation`); includes OpenStreetMap, ESA WorldCover, Microsoft and Google Open Buildings | ODbL / CDLA Permissive 2.0, with attribution | In use (`site.ts`, read from the browser: buildings with height, land and sea, land cover and use, water, airport layout, roads) |
+| Elevation | AWS Terrain Tiles (Mapzen; USGS and NASA SRTM/3DEP) | Open, with attribution | In use (`web/public/terrain.js`; the base city map, `site.ts`, reads Terrarium tiles from the browser) |
 | Forest, dry grass and sand (classification only, the photo is never shown) | USGS The National Map, USDA NAIP orthoimagery (USGSImageryOnly service) | Public domain | In use (`web/public/ground/` tiles, `web/public/terrain.js` trees) |
 | Layout, pit lane, airport runways, roads, water and buildings | © OpenStreetMap contributors | ODbL | In use (`web/public/terrain.js`) |
 | Live weather | NOAA Aviation Weather Center (KSEF METAR) | Public domain | Needs our own server |

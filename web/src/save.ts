@@ -32,6 +32,7 @@ export const G = {
   dev: false,
   phase: 'paddock',
   step: !save.team ? 'team' : save.base ? 'class' : 'base',
+  site: false, // Base step, second part: the 3D map of the base city (site.ts)
   entered: false,
   mode: '',
   co: [] as string[], // hired company of each leg
