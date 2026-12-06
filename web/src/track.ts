@@ -513,15 +513,18 @@ export function paintPlayer() {
 }
 // glTF models in metres (front towards −x, wheels on y 0), same files as the garage: real size, so a GTP is longer
 // than an LMP2; "body" takes the class or livery material, unlit lights stay, the rest goes flat Lambert.
+// Each class has a few models, dealt to its cars in order (yours gets the first); GTD and GTD PRO share the GT3s.
 // The box stays as a fallback while a model loads
 const M_UNIT = 1.607, // metres per scene unit (the track fit onto OSM)
-  MODELS: Record<string, THREE.Object3D> = {};
-for (const [cls, file] of [
-  ['GTP', 'gtp'],
-  ['LMP2', 'lmp2'],
-  ['GTD PRO', 'gt3'],
-  ['GTD', 'gt3']
-])
+  GT3 = ['gt3', 'gt3_2', 'gt3_3', 'gt3_4', 'gt3_5'],
+  FILES: Record<string, string[]> = {
+    GTP: ['gtp', 'gtp_2', 'gtp_3', 'gtp_4', 'gtp_5'],
+    LMP2: ['lmp2'],
+    'GTD PRO': GT3,
+    GTD: GT3
+  },
+  MODEL: Record<string, THREE.Object3D> = {}; // by file
+for (const file of new Set(Object.values(FILES).flat()))
   new GLTFLoader().load(`models/${file}.glb`, gl => {
     const m = gl.scene;
     m.traverse(o => {
@@ -535,7 +538,7 @@ for (const [cls, file] of [
     m.scale.setScalar(1 / (CAR_S * M_UNIT)); // the car group is scaled by CAR_S
     m.rotation.y = Math.PI; // the group drives towards +x
     m.position.y = 0.5; // as the box: just above the asphalt
-    MODELS[cls] = m;
+    MODEL[file] = m;
     buildCars();
   });
 export function buildCars() {
@@ -543,10 +546,13 @@ export function buildCars() {
   carObjs = [];
   const list = R ? R.cars : makeCars();
   preview = list;
+  const nth: Record<string, number> = {}; // car index within its class
   for (const c of list) {
-    const g = new THREE.Group(),
+    const f = FILES[c.cls],
+      i = (nth[c.cls] = (nth[c.cls] ?? -1) + 1),
+      g = new THREE.Group(),
       mat = c.me ? playerMat : classMat[c.cls],
-      model = MODELS[c.cls];
+      model = MODEL[f[i % f.length]];
     if (model) {
       const m = model.clone();
       m.traverse(o => o.userData.body && ((o as THREE.Mesh).material = mat));
