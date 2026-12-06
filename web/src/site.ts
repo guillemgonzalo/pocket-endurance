@@ -130,7 +130,6 @@ const scene = new THREE.Scene(),
   carMat = new THREE.MeshLambertMaterial(),
   skyC = new THREE.Color();
 dome.renderOrder = -1;
-floor.position.y = -2;
 scene.add(sun, sun.target, hemi, dome, floor);
 scene.fog = fog;
 
@@ -138,6 +137,7 @@ let city = '', // the city the chunks belong to
   starting = false,
   ready = false,
   low = 0, // lowest land height at the centre, m (inland cities: Denver is at 1,600 m)
+  bottom = 0, // lowest ground loaded, units: the haze floor goes under it (valleys below the centre)
   span = 1200, // what the first view frames, units
   ctr = {lat: 0, lon: 0},
   ap = {code: '', lat: 0, lon: 0, km: 0, far: false};
@@ -563,6 +563,7 @@ async function load(c: Chunk) {
     for (let i = 0; i < h.length; i++) h[i] = m[i * 4] > 127 ? Math.min(h[i], 0) : Math.max(h[i], 1);
   }
   c.Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF);
+  bottom = Math.min(bottom, ...c.Y);
   const all = roads.flat();
   c.objs = [ground(c, paint(c, h, base, all, infra)), ...town(c, blds, all), ...streets(c, roads)];
   scene.add(...c.objs);
@@ -789,6 +790,7 @@ async function start() {
   city = key;
   ready = false;
   loading = 0;
+  bottom = 0;
   seed = Math.round(b.lat * 37 + b.lon * 101) % 997;
   const d = a ? KM(b, {lat: a[0], lon: a[1]}) : 99; // straight line, km
   // city and airport together when close, otherwise the city
@@ -878,7 +880,7 @@ export function frameSite() {
   fog.far = R * 0.9 + O.d * Math.cos(p);
   dome.position.copy(cam.position);
   dome.scale.setScalar((cam.far * 0.9) / 4500); // the dome's radius
-  floor.position.set(O.x, -2, O.z);
+  floor.position.set(O.x, bottom - 6, O.z);
   viewOffset(cam); // centred in the space the side panel leaves
   cam.updateProjectionMatrix();
   sun.target.position.set(O.x, 0, O.z);
