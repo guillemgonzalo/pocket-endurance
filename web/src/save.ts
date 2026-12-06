@@ -27,6 +27,7 @@ export type Trip = {
   jump?: boolean;
 };
 export const intro = () => G.phase === 'paddock' && G.step === 'team'; // new game: the car under the "New team" card, no globe
+export const showroom = () => G.phase === 'paddock' && (G.step === 'team' || G.step === 'class'); // the garage scene instead of the globe
 export const G = {
   dev: false,
   phase: 'paddock',
@@ -35,6 +36,7 @@ export const G = {
   mode: '',
   co: [] as string[], // hired company of each leg
   cls: 'GTD',
+  car: 0, // chassis of the class (CHASSIS)
   picks: [2, 4, 6],
   livery: 0,
   trans: null as Trans | null,
@@ -97,6 +99,7 @@ export function persistState() {
           dev: G.dev,
           phase: G.phase,
           cls: G.cls,
+          car: G.car,
           picks: G.picks,
           livery: G.livery,
           step: G.step,

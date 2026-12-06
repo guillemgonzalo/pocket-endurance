@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {$, ICON, KM, SEB, esc, fmt, type Base, type LatLon} from './data';
-import {G, hm, intro, persist, save} from './save';
+import {G, hm, intro, showroom, persist, save} from './save';
+import {garageDrag, garageZoom} from './garage';
 import {TER, cam, gcam, globe, renderer, rnd} from './track';
 import {VC, viewOffset} from './main';
 /* ================= 3D: world map (globe) =================
@@ -391,7 +392,8 @@ function mapHit(x: number, y: number) {
 }
 function zoomBy(f: number, x: number, y: number) {
   // x, y: zoom towards that screen point (mouse pointer), it stays under the pointer
-  if (intro()) return;
+  if (intro()) return; // New team: the car turns by itself
+  if (showroom()) return garageZoom(f);
   if (G.view === 'globe') {
     const a = x != null && mapHit(x, y);
     setZoom(mapView.zoom * f);
@@ -405,7 +407,7 @@ function zoomBy(f: number, x: number, y: number) {
   else VC.dist = clampN(VC.dist / f, 8, 400);
 }
 $('gl').addEventListener('pointerdown', (e: PointerEvent) => {
-  if (intro()) return; // the garage car turns by itself
+  if (intro()) return; // New team: the garage car turns by itself
   touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
   drag = {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey};
 });
@@ -434,6 +436,7 @@ addEventListener('pointermove', e => {
     dy = e.clientY - drag.y,
     k = 1 / mapView.zoom;
   drag = {x: e.clientX, y: e.clientY, pan: drag.pan};
+  if (showroom()) return garageDrag(dx, dy);
   if (G.view !== 'globe') {
     if (G.cam === 'aerial' && drag.pan) {
       // right button: moves the centre point over the ground, relative to where the camera looks
@@ -484,7 +487,7 @@ function centerLatLon(): [number, number] {
 /* "Map layers" panel and zoom, bottom left */
 export function renderMapUI() {
   const ui = $('mapui');
-  ui.hidden = G.view !== 'globe' || intro();
+  ui.hidden = G.view !== 'globe' || showroom();
   if (ui.hidden) return;
   const seg = (key: string, opts: string[][]) =>
     `<div class="lrow">${opts.map(([v, t]) => `<button class="${MAP[key] === v ? 'on' : ''}" data-set="${key}" data-v="${v}" aria-pressed="${MAP[key] === v}">${t}</button>`).join('')}</div>`;

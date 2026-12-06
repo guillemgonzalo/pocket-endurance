@@ -1,4 +1,8 @@
 [
+  {"v": "2026-12-06.2", "changes": [
+    "Class step in the garage: pick your class and your chassis and watch it turn in your livery; drag to look around it, scroll or pinch to zoom.",
+    "Each class (except the spec LMP2) has five chassis with small trade-offs in pace, tyres, fuel and reliability; rivals race all of them."
+  ]},
   {"v": "2026-12-06.1", "changes": [
     "Cars on the circuit are real 3D models at their true size (five prototypes in GTP, one in LMP2, five GT3s in GTD and GTD PRO, mixed across the grid), in their class colour; yours in your livery."
   ]},

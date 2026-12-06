@@ -1,6 +1,7 @@
 import {
   $,
   AIRLINES,
+  CHASSIS,
   CLASSES,
   DRIVERS,
   ICON,
@@ -15,6 +16,7 @@ import {
   STEPS,
   TRUCKS,
   airLeg,
+  chassisOf,
   esc,
   fmt,
   km0,
@@ -284,23 +286,46 @@ export function renderSide() {
       <div class="grp">Team name</div><input id="tName" class="bq" maxlength="30" autocomplete="off" placeholder="e.g. Morgan Motorsport" value="${esc(save.team)}">`;
     else if (G.step === 'base') list = basePicker();
     else if (G.step === 'class') {
-      list = Object.entries(CLASSES)
-        .map(([k, c]) =>
-          rowHTML({
-            tag: c.tag,
-            tg: c.short,
-            t: k,
-            em: c.lic ? 'LIC. ' + LIC[c.lic].name.toUpperCase() : '',
-            s: c.desc,
-            p: fmt(c.fee),
-            ps: 'prizes ×' + c.mult,
-            sel: G.cls === k,
-            dis: c.lic > lv,
-            data: `data-c="${k}"`,
-            ch: [[c.lic > lv ? 'r' : 'g', c.lic > lv ? 'Requires ' + LIC[c.lic].name + ' licence' : RULES[k]]]
+      list =
+        Object.entries(CLASSES)
+          .map(([k, c]) =>
+            rowHTML({
+              tag: c.tag,
+              tg: c.short,
+              t: k,
+              em: c.lic ? 'LIC. ' + LIC[c.lic].name.toUpperCase() : '',
+              s: c.desc,
+              p: fmt(c.fee),
+              ps: 'prizes ×' + c.mult,
+              sel: G.cls === k,
+              dis: c.lic > lv,
+              data: `data-c="${k}"`,
+              ch: [[c.lic > lv ? 'r' : 'g', c.lic > lv ? 'Requires ' + LIC[c.lic].name + ' licence' : RULES[k]]]
+            })
+          )
+          .join('') +
+        `<div class="grp">${esc(G.cls)} chassis · ${CHASSIS[G.cls].length > 1 ? 'small trade-offs, same overall speed' : 'spec class, the same car for all'}</div>` +
+        CHASSIS[G.cls]
+          .map((h, i) => {
+            const pc = (x: number, w: string) =>
+                x === 1
+                  ? ''
+                  : `${x < 1 ? '+' : '−'}${Math.abs(100 - x * 100)
+                      .toFixed(2)
+                      .replace(/0$/, '')}% ${w}`,
+              k = (x: number, w: string) => (x === 1 ? '' : `${w} ×${x}`),
+              txt = [pc(h.pace, 'pace'), k(h.tyre, 'tyres'), k(h.fuel, 'fuel')].filter(Boolean).join(' · ');
+            return rowHTML({
+              tag: CLASSES[G.cls].tag,
+              tg: i + 1 + '/' + CHASSIS[G.cls].length,
+              t: h.name,
+              s: txt || 'Reference car: no extra advantages or risks',
+              sel: chassisOf(G) === h,
+              data: `data-car="${i}"`,
+              ch: h.fail === 1 ? [] : [[h.fail < 1 ? 'g' : 'r', 'Failures ×' + h.fail]]
+            });
           })
-        )
-        .join('');
+          .join('');
     } else if (G.step === 'drivers') {
       const err = lineupError(
         G.cls,
@@ -479,7 +504,15 @@ export function renderSide() {
   side.querySelectorAll('[data-c]').forEach(
     (b: HTMLElement) =>
       (b.onclick = () => {
+        if (G.cls !== b.dataset.c) G.car = 0;
         G.cls = b.dataset.c!;
+        renderAll();
+      })
+  );
+  side.querySelectorAll('[data-car]').forEach(
+    (b: HTMLElement) =>
+      (b.onclick = () => {
+        G.car = +b.dataset.car!;
         renderAll();
       })
   );
