@@ -1,4 +1,4 @@
-import {$, CLASSES, DRIVERS, LAST, LIC, PRESETS, RACE, RAT, TEAMS, esc, fmt} from './data';
+import {$, CHASSIS, CLASSES, chassisOf, DRIVERS, LAST, LIC, PRESETS, RACE, RAT, TEAMS, esc, fmt} from './data';
 import {CAUTION_PACE, FAIL_PER_LAP, TYRE_DEG, TYRE_LIFE, pitTime, prizeFor} from './rules';
 export {prizeFor};
 import {
@@ -101,6 +101,7 @@ export function makeCars() {
       cars.push({
         num: num++,
         cls,
+        car: me ? G.car : i % CHASSIS[cls].length, // chassis: AI cars get them in turn
         me,
         name: me ? save.team || 'Your team' : TEAMS[team++ % TEAMS.length] + ' Racing',
         lineup: me ? G.picks.map(j => DRIVERS[j]) : aiLineup(cls).map(r => ({n: '', r})),
@@ -176,15 +177,16 @@ export function startRace() {
 }
 export const raining = (t: number) => R.rain.some(([a, b]: number[]) => t >= a && t < b);
 export const cautionAt = (t: number) => R.caut.findIndex(([a, b]: number[]) => t >= a && t < b);
-export const tankOf = (c: Car) => Math.floor(CLASSES[c.cls].tank / PRESETS[c.preset].fuel);
-export const lifeOf = (c: Car) => TYRE_LIFE / PRESETS[c.preset].tyre;
+export const tankOf = (c: Car) => Math.floor(CLASSES[c.cls].tank / PRESETS[c.preset].fuel / chassisOf(c).fuel);
+export const lifeOf = (c: Car) => TYRE_LIFE / PRESETS[c.preset].tyre / chassisOf(c).tyre;
 export const drv = (c: Car) => c.lineup[c.driver];
 function lapTime(c: Car) {
   const k = CLASSES[c.cls],
     p = PRESETS[c.preset],
+    h = chassisOf(c),
     rain = raining(R.t);
   if (cautionAt(R.t) >= 0) return k.base * CAUTION_PACE;
-  let l = k.base * RAT[drv(c).r].pace * p.pace * (1 + c.q) * (1 + TYRE_DEG * c.tyre * p.tyre);
+  let l = k.base * RAT[drv(c).r].pace * p.pace * h.pace * (1 + c.q) * (1 + TYRE_DEG * c.tyre * p.tyre * h.tyre);
   if (c.tyre > lifeOf(c)) l *= 1.03;
   if (rain && !c.wets) l *= 1.25;
   if (c.wets && !rain) l *= 1.03;
@@ -248,7 +250,7 @@ function onLap(c: Car) {
     c.tyre = 0;
     if (c.me) addLog('Puncture: slow lap back to the pits.');
   }
-  if (Math.random() < FAIL_PER_LAP * p.fail) {
+  if (Math.random() < FAIL_PER_LAP * p.fail * chassisOf(c).fail) {
     c.dnf = true;
     if (c.me) addLog('Major failure: retired.');
     else if (Math.random() < 0.5) addLog(`#${c.num} (${c.cls}) retires.`);

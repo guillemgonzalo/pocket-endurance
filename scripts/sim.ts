@@ -10,6 +10,7 @@
    npm run sim -- --options 150    effect of each risky option */
 import {
   CAUTION_PACE,
+  CHASSIS,
   CLASSES,
   FAIL_PER_LAP,
   LAST,
@@ -70,6 +71,7 @@ type Car = {
   cls: string;
   lineup: string[];
   preset: string;
+  car: number; // chassis index in CHASSIS[cls]
   quality: number; // ±% team level
   player: boolean;
   policy: string; // safe, aggressive, or one option name: only that one risky
@@ -98,6 +100,7 @@ function grid(R: Rng, preset: string, policy: string, lineup: string[]) {
         cls,
         lineup: player ? lineup : lineupFor(cls, R),
         preset: player ? preset : R.pick(Object.keys(PRESETS)),
+        car: i % CHASSIS[cls].length, // as in the game: chassis in turn
         quality: player ? 0 : R.gauss(0, 0.004),
         player,
         policy: player ? policy : 'safe',
@@ -114,11 +117,12 @@ function grid(R: Rng, preset: string, policy: string, lineup: string[]) {
 function runCar(car: Car, wx: Weather, R: Rng) {
   const c = CLASSES[car.cls],
     p = PRESETS[car.preset],
+    h = CHASSIS[car.cls][car.car],
     aggressive = car.player && car.policy !== 'safe',
     only = car.player && car.policy !== 'safe' && car.policy !== 'aggressive' ? car.policy : null,
     A = (k: string) => aggressive && (only === null || only === k),
-    tank = Math.floor(c.tank / p.fuel),
-    life = TYRE_LIFE / p.tyre,
+    tank = Math.floor(c.tank / p.fuel / h.fuel),
+    life = TYRE_LIFE / p.tyre / h.tyre,
     prompt = (k: string) => car.prompts.set(k, (car.prompts.get(k) || 0) + 1),
     pit = (yellow: boolean, tyres: boolean, change: boolean, repair: boolean) => {
       car.stops++;
@@ -166,7 +170,7 @@ function runCar(car: Car, wx: Weather, R: Rng) {
       }
     }
     // lap time
-    let lap = c.base * drv.pace * p.pace * (1 + car.quality) * (1 + TYRE_DEG * tyreLaps * p.tyre);
+    let lap = c.base * drv.pace * p.pace * h.pace * (1 + car.quality) * (1 + TYRE_DEG * tyreLaps * p.tyre * h.tyre);
     if (tyreLaps > life) lap *= 1.03;
     if (rain && !wets) lap *= 1.25;
     if (wets && !rain) lap *= 1.03;
@@ -190,7 +194,7 @@ function runCar(car: Car, wx: Weather, R: Rng) {
       lap += 90; // puncture
       tyreLaps = 0;
     }
-    if (R.r() < FAIL_PER_LAP * p.fail) {
+    if (R.r() < FAIL_PER_LAP * p.fail * h.fail) {
       car.dnf = t;
       return;
     }
@@ -264,7 +268,8 @@ function monteCarlo(runs: number) {
   const cautions: number[] = [],
     dnfs: number[] = [],
     lapsWin: Record<string, number[]> = {},
-    aiPos: Record<string, number[]> = {};
+    aiPos: Record<string, number[]> = {},
+    chPos: Record<string, number[]> = {}; // class · chassis: share of the class field beaten (0 last, 1 first)
   let rain = 0;
   for (let s = 0; s < runs; s++) {
     const {wx, cars, results} = race(s);
@@ -273,6 +278,10 @@ function monteCarlo(runs: number) {
     dnfs.push(cars.filter(c => c.dnf !== null).length);
     for (const [cls, field] of Object.entries(results)) (lapsWin[cls] ||= []).push(field[0].laps);
     results.GTD.forEach((c, i) => c.player || (aiPos[c.preset] ||= []).push(i + 1));
+    for (const [cls, field] of Object.entries(results))
+      field.forEach(
+        (c, i) => c.player || (chPos[cls + ' · ' + CHASSIS[cls][c.car].name] ||= []).push(1 - i / (field.length - 1))
+      );
   }
   console.log(
     `Safety cars per race: mean ${mean(cautions).toFixed(1)} (min ${Math.min(...cautions)}, max ${Math.max(...cautions)})`
@@ -280,6 +289,9 @@ function monteCarlo(runs: number) {
   console.log(`Races with rain: ${Math.round((100 * rain) / runs)}%`);
   console.log(`Retirements per race: mean ${mean(dnfs).toFixed(1)} of 55`);
   for (const [cls, v] of Object.entries(lapsWin)) console.log(`${cls} winner laps: mean ${Math.round(mean(v))}`);
+  console.log('\nAI chassis: share of the class beaten (0.50 = average)');
+  for (const [k, v] of Object.entries(chPos))
+    if (CHASSIS[k.split(' · ')[0]].length > 1) console.log(`  ${k.padEnd(28)} ${mean(v).toFixed(2)}`);
   console.log('\nAI mean GTD position by preset (19 cars):');
   for (const [k, v] of Object.entries(aiPos))
     console.log(

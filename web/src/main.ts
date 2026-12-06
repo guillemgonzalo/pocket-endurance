@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import './update';
 import {$, ICON, PRESETS, RACE, STEPS, plan} from './data';
-import {G, intro, MULT, R, duskF, nightF, persistState, raceMs, save, sebHour, setCatchup, setR} from './save';
+import {G, showroom, MULT, R, duskF, nightF, persistState, raceMs, save, sebHour, setCatchup, setR} from './save';
 import {miniSVG, renderIcons, renderRaceUI, renderSide, renderTL, setBase} from './ui';
 import {raining, startRace, step, tickPrompt, tickTrip} from './sim';
 import {
@@ -131,7 +131,7 @@ function frame(now: number) {
   }
   if (G.phase === 'trip') tickTrip(dt);
   tickPrompt();
-  if (intro()) {
+  if (showroom()) {
     $('tags').innerHTML = '';
     frameGarage(dt);
   } else if (G.view === 'globe') {
@@ -198,7 +198,7 @@ function frame(now: number) {
   // at least LOAD_MS so it doesn't flicker, at most LOAD_MAX on a slow network (the rest streams in while playing);
   // not while moving the camera inside the view (tiles stream in then)
   // the garage (new game) always has one before and after: the car, then the globe
-  const key = intro() ? 'garage' : G.view === 'globe' ? 'globe' : G.cam === 'map' ? 'map' : 'track',
+  const key = showroom() ? 'garage' : G.view === 'globe' ? 'globe' : G.cam === 'map' ? 'map' : 'track',
     ready = key === 'globe' ? earthReady() : key === 'garage' ? garageReady() : key === 'map' || GROUND.ready();
   if (key !== loadKey) {
     loadT = ready && key !== 'garage' && loadKey !== 'garage' ? 0 : now;
@@ -291,6 +291,7 @@ function restore() {
   Object.assign(G, {
     dev: !!g.dev,
     cls: g.cls || 'GTD',
+    car: g.car || 0,
     picks: g.picks || [2, 4, 6],
     livery: g.livery || 0,
     kit: g.kit || 'M',

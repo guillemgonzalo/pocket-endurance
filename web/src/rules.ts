@@ -95,6 +95,36 @@ export const PRESETS = table({
     ch: [['g', 'Failures ×0.4']]
   }
 });
+/** Chassis of each class (fictional makes; 3D model in web/public/models/<file>.glb). Small trade-offs on top of the
+    preset: pace (lap time ×), tyre wear ×, fuel use ×, failures ×. AI cars get them in turn, the player picks one. */
+const ch = (name: string, file: string, pace: number, tyre: number, fuel: number, fail: number) => ({
+  name,
+  file,
+  pace,
+  tyre,
+  fuel,
+  fail
+});
+const GT3 = [
+  ch('Brenner M4 GT', 'gt3', 0.999, 1, 1, 1),
+  ch('Falke 92 GT', 'gt3_2', 0.9995, 1.08, 1, 1.1),
+  ch('Stallion GT', 'gt3_3', 1.001, 1, 0.94, 1),
+  ch('Sternwerk GT', 'gt3_4', 0.999, 0.92, 1.02, 0.85),
+  ch('Cavallo C6 GT', 'gt3_5', 0.997, 1.05, 1.05, 1.25)
+];
+export const CHASSIS = table({
+  GTP: [
+    ch('Calder V-R', 'gtp', 1, 1, 1, 1),
+    ch('Brenner M8 Hybrid', 'gtp_2', 0.998, 1.05, 1.04, 1.15),
+    ch('Toro SC6', 'gtp_3', 0.998, 1.1, 1.05, 1.3),
+    ch('Arkon RX-6', 'gtp_4', 1.002, 0.92, 0.95, 1),
+    ch('Falke F9', 'gtp_5', 1.001, 0.95, 1, 0.7)
+  ],
+  LMP2: [ch('Kestrel KA1', 'lmp2', 1, 1, 1, 1)], // spec class: one chassis for all
+  'GTD PRO': GT3,
+  GTD: GT3
+});
+export const chassisOf = (c: {cls: string; car: number}) => CHASSIS[c.cls][c.car] || CHASSIS[c.cls][0];
 export const TYRE_LIFE = 45, // laps of a set of slicks with the Balanced preset
   TYRE_DEG = 0.0006, // pace loss per lap of tyre use
   FAIL_PER_LAP = 0.0002, // terminal failure per lap (Balanced)

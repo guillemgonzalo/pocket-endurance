@@ -1,8 +1,9 @@
-/* New game: the top class car (GTP, web/public/models/gtp.glb) turning slowly on a turntable, under the "New team" card */
+/* Garage: a car turning slowly on a turntable. New game: the GTP under the "New team" card; Class step: your chassis
+   beside the side panel */
 import * as THREE from 'three';
-import {CLASSES} from './data';
-import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
-import {renderer} from './track';
+import {$, CLASSES, LIVERIES, chassisOf} from './data';
+import {G, intro} from './save';
+import {MODEL, renderer} from './track';
 
 const scene = new THREE.Scene(),
   cam = new THREE.PerspectiveCamera(30, 1, 0.1, 100),
@@ -17,21 +18,25 @@ key.shadow.mapSize.set(1024, 1024);
 Object.assign(key.shadow.camera, {left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 20});
 scene.add(key);
 
-// the car is a glTF file (Blender: File › Import/Export › glTF 2.0, .glb). Materials count by name: "body" takes the
-// class colour, unlit ones (emission only) stay as lights, the rest keep their colour; everything gets the flat look
-let loaded = false;
-export const garageReady = () => loaded;
-new GLTFLoader().load('models/gtp.glb', g => {
-  g.scene.traverse(o => {
-    if (!(o instanceof THREE.Mesh)) return;
-    const m = o.material as THREE.MeshStandardMaterial;
-    if (!(m instanceof THREE.MeshBasicMaterial))
-      o.material = new THREE.MeshLambertMaterial({color: m.name === 'body' ? CLASSES.GTP.col : m.color, side: m.side}); // thin panels (wing endplates) are double sided
-    o.castShadow = true;
-  });
-  car.add(g.scene);
-  loaded = true;
-});
+// the car is the track's glTF model (track.ts MODEL) back at its real size in metres: on New team the GTP in its class
+// colour, on the Class step your chassis in your livery. "body" takes that colour, the rest keeps the track materials
+const paint = new THREE.MeshLambertMaterial();
+let shown = '';
+const wanted = () => (intro() ? 'gtp' : chassisOf(G).file);
+export const garageReady = () => !!MODEL[wanted()];
+function swapCar() {
+  const f = wanted();
+  paint.color.set(intro() ? CLASSES.GTP.col : LIVERIES[G.livery].c);
+  if (f === shown || !MODEL[f]) return;
+  car.clear();
+  const m = MODEL[f].clone();
+  m.scale.setScalar(1);
+  m.position.set(0, 0, 0);
+  m.rotation.set(0, 0, 0);
+  m.traverse(o => o.userData.body && ((o as THREE.Mesh).material = paint));
+  car.add(m);
+  shown = f;
+}
 scene.add(car);
 const plate = new THREE.Mesh(
   new THREE.CylinderGeometry(3.4, 3.4, 0.08, 48),
@@ -41,13 +46,41 @@ plate.position.y = -0.04;
 plate.receiveShadow = true;
 scene.add(plate);
 
+// Class step: drag turns the car (and tilts the view), wheel or pinch zooms; it starts turning again after a few seconds
+let pitch = 0.25,
+  zoom = 1,
+  idle = 0;
+export function garageDrag(dx: number, dy: number) {
+  car.rotation.y += dx * 0.01;
+  pitch = Math.min(1.3, Math.max(0.03, pitch + dy * 0.006));
+  idle = 4;
+}
+export function garageZoom(f: number) {
+  zoom = Math.min(1.6, Math.max(0.6, zoom / f));
+  idle = 4;
+}
 export function frameGarage(dt: number) {
-  car.rotation.y += dt * 0.25; // slow turn
+  swapCar();
+  if (intro()) ((pitch = 0.25), (zoom = 1)); // New team keeps its fixed view
+  if ((idle -= dt) < 0) car.rotation.y += dt * 0.25; // slow turn
   plate.rotation.y = car.rotation.y;
   cam.aspect = innerWidth / innerHeight;
   const d = 14 * Math.min(1.6, Math.max(1, 1.3 / cam.aspect)); // narrow screens: further back so the car fits
-  cam.position.set(0, (3.6 * d) / 14, d);
-  cam.lookAt(0, (-1.6 * d) / 14, 0); // car in the upper half, the card below
+  const D = d * 1.03 * zoom; // 1.03 × d at pitch 0.25: the New team framing
+  cam.position.set(0, D * Math.sin(pitch), D * Math.cos(pitch));
+  cam.lookAt(0, intro() ? (-1.6 * d) / 14 : 0.4, 0); // New team: car in the upper half, the card below
+  // Class: the car centred in the space the side panel leaves (left of it, or above it on phones)
+  const r = $('side').getBoundingClientRect(),
+    open = !intro() && r.width > 0,
+    right = r.left > 0;
+  cam.setViewOffset(
+    innerWidth,
+    innerHeight,
+    open && right ? (innerWidth - r.left) / 2 : 0,
+    open && !right ? (innerHeight - r.top) / 2 : 0,
+    innerWidth,
+    innerHeight
+  );
   cam.updateProjectionMatrix();
   renderer.setClearColor(BG);
   renderer.render(scene, cam);
