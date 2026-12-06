@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-06.1", "changes": [
+    "Cars on the circuit are real 3D models at their true size (prototypes for GTP and LMP2, a GT3 for GTD and GTD PRO), in their class colour; yours in your livery."
+  ]},
   {"v": "2026-12-05.8", "changes": [
     "The prototype in the garage is rebuilt after a modern hybrid prototype: low splitter, vertical light blades, bubble canopy, fin and a high rear wing."
   ]},
