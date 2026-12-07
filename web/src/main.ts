@@ -339,7 +339,9 @@ function restore() {
             : 'base',
     entered: !!g.entered,
     mode: g.mode || '',
-    co: g.co || []
+    co: g.co || [],
+    apFrom: g.apFrom || '',
+    apTo: g.apTo || ''
   });
   const OLDT: Record<string, [string, string[]]> = {
     volvo: ['road', ['ridge']],

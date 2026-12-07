@@ -1,4 +1,21 @@
-import {$, CHASSIS, CLASSES, chassisOf, DRIVERS, LAST, LIC, PRESETS, RACE, RAT, TEAMS, esc, fmt} from './data';
+import {
+  $,
+  CHASSIS,
+  CLASSES,
+  chassisOf,
+  DRIVERS,
+  LAST,
+  LIC,
+  PRESETS,
+  RACE,
+  RAT,
+  TEAMS,
+  apAt,
+  apTo,
+  esc,
+  fmt,
+  townOf
+} from './data';
 import {CAUTION_PACE, FAIL_PER_LAP, TYRE_DEG, TYRE_LIFE, pitTime, prizeFor} from './rules';
 export {prizeFor};
 import {
@@ -45,19 +62,20 @@ export function tickTrip(dt: number) {
   if (!t || G.phase !== 'trip') return;
   if (t.jump) t.startMs = Date.now() - (t.hours * 3600000) / MULT(); // skip: the trip counts as done (also if an alert adds hours)
   t.p = Math.max(0, Math.min(1, ((Date.now() - t.startMs) * MULT()) / (t.hours * 3600000)));
-  // by road halfway; by air when the plane lands at Orlando, and the airport's map opens while the team decides
+  // by road halfway; by air when the plane lands near the circuit, and the airport's map opens while the team decides
   const legs = G.trans?.legs,
     landed = !t.road && legs && legs.length > 2 ? (legs[0].h + legs[1].h - 4) / G.trans!.h : 0.5;
   if (t.event && !t.asked && t.p >= landed) {
     t.asked = true;
+    const town = townOf(apTo(), apAt(apTo())).n;
     deciding = !CATCHUP;
     if (!t.road && !CATCHUP) G.stop = true;
     ask(
       {
-        title: t.road ? 'Roadworks on the I-95' : 'Strike at Orlando airport',
+        title: t.road ? 'Roadworks on the I-95' : `Strike at ${town} airport`,
         text: t.road
           ? 'You can pay for a safe detour or risk the planned route.'
-          : 'The car has landed at Orlando, but the ground crews are on strike. Pay another handler or wait it out.',
+          : `The car has landed at ${town}, but the ground crews are on strike. Pay another handler or wait it out.`,
         a: {t: t.road ? 'Take the risk' : 'Wait it out', d: `50% chance of arriving 4 h late`},
         b: {t: t.road ? 'Pay the detour' : 'Pay another handler', d: '8,000 cr, no delay'}
       },

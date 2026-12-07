@@ -8,7 +8,6 @@ import {
   KITS,
   LIC,
   LIVERIES,
-  MCO,
   PRESETS,
   RACE,
   RAT,
@@ -22,6 +21,17 @@ import {
   km0,
   siteApKm,
   legsOf,
+  apAt,
+  apFrom,
+  apTo,
+  fromAps,
+  toAps,
+  guessKm,
+  townOf,
+  KM,
+  CIRCUIT,
+  road,
+  type Base,
   modes,
   plan,
   truckLeg,
@@ -246,6 +256,34 @@ export function rowHTML(o: Row) {
     <span class="jp">${o.p || ''}${o.ps ? `<small>${o.ps}</small>` : ''}</span>
     ${o.ch && o.ch.length ? `<span class="chips">${o.ch.map(([k, x]) => `<span class="ch ${k}">${x}</span>`).join('')}</span>` : ''}</button>`;
 }
+/** Where the cargo set off: the base's code by road, the departure airport by air. */
+const tripFrom = () => (G.trans?.kind === 'air' ? apFrom(save.base!) : save.base!.code);
+/** By air: the departure airports near the base (from) or the arrival ones near the circuit, each with its truck km
+    (real road once OSRM answers) and the flight. */
+function apRows(b: Base, from: boolean) {
+  const pickd = from ? apFrom(b) : apTo(),
+    home = b.site || b;
+  return (
+    `<div class="grp">${from ? 'Departure airport · near your base' : 'Arrival airport · near Sebring'}</div>` +
+    (from ? fromAps(b) : toAps())
+      .map(code => {
+        const at = apAt(code),
+          r = from ? road(home, at) : road(at, CIRCUIT),
+          km = r && r !== 'wait' ? r.km : guessKm(b, code, from),
+          fly = KM(from ? at : apAt(apFrom(b)), from ? apAt(apTo()) : at);
+        return rowHTML({
+          tag: 't-blue',
+          tg: from ? 'FROM' : 'TO',
+          t: esc(code),
+          em: esc(townOf(code, at).n),
+          s: `${km0(km)} by truck ${from ? 'from your base' : 'to Sebring'} · ${km0(fly)} flight`,
+          sel: pickd === code,
+          data: `data-ap="${from ? 'f' : 't'}:${code}"`
+        });
+      })
+      .join('')
+  );
+}
 /** Redraws the side panel keeping the list's scroll, unless the phase or the tab (step, class) changed. */
 export function setSide(html: string) {
   const side = $('side'),
@@ -436,7 +474,7 @@ export function renderSide() {
               t: m === 'air' ? 'By air' : 'By road',
               s:
                 (m === 'air'
-                  ? `truck to ${esc(base.ap)} · flight to ${MCO.code} · truck to Sebring · 3 companies`
+                  ? `truck to ${esc(apFrom(base))} · flight to ${esc(apTo())} · truck to Sebring · 3 companies`
                   : `${km0(legsOf(base, 'road')[0][2])} by truck · 1 company`) +
                 (on && ms.length > 1 ? ' · tap to change' : ''),
               sel: G.mode === m,
@@ -448,6 +486,8 @@ export function renderSide() {
           ? legsOf(base, G.mode)
               .map(
                 ([label, kind, km], i) =>
+                  (G.mode === 'air' && i === 0 ? apRows(base, true) : '') +
+                  (G.mode === 'air' && i === 2 ? apRows(base, false) : '') +
                   `<div class="grp">Leg ${i + 1} · ${esc(label)} · ${km0(km)}</div>` +
                   Object.keys(kind === 'road' ? TRUCKS : AIRLINES)
                     .map(id => {
@@ -563,6 +603,16 @@ export function renderSide() {
         G.mode = G.mode === b.dataset.mode && modes(save.base!).length > 1 ? '' : b.dataset.mode!; // tapping the picked mode goes back to the choice
         G.co = [];
         G.leg = -1;
+        pick();
+      })
+  );
+  side.querySelectorAll('[data-ap]').forEach(
+    (b: HTMLElement) =>
+      (b.onclick = () => {
+        const [k, code] = b.dataset.ap!.split(':');
+        if (k === 'f') G.apFrom = code;
+        else G.apTo = code;
+        G.leg = k === 'f' ? 0 : 2; // the route map frames the truck leg that changed
         pick();
       })
   );
@@ -762,7 +812,7 @@ function tripRows() {
     tag: 't-amber',
     tg: 'TRIP',
     t: G.trans!.n,
-    em: save.base!.code + ' → SEB',
+    em: tripFrom() + ' → SEB',
     s: `${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))} left · arrives ${sebClock(t.startMs + (t.hours * 3600000) / MULT())}`
   });
 }
@@ -783,7 +833,7 @@ export function renderTL() {
     h = `<div class="pn hint"><b>${isRaceStep(G.step) ? 'RACE' : 'TEAM'} ${stepNo(G.step)}/${stepsOf(G.step).length}</b>${G.site && G.step === 'base' ? `${esc(save.base!.n)} and its airport: look around` : HINT[G.step]}<span>${raceOn() ? 'The car stays at your base until it reaches Sebring' : 'Then choose the race you will go to'}</span></div>`;
   } else if (G.phase === 'trip') {
     const t = G.trip!;
-    h = `<div class="pn" id="race"><div class="rl"><b>${esc(save.base!.code)} → SEB · ${esc(G.trans!.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">Car · gear · ${esc(kitObj().n.toLowerCase())}</span><span class="mu">arrives ${sebClock(t.startMs + (t.hours * 3600000) / MULT())}</span></div></div><div class="ibs">${(
+    h = `<div class="pn" id="race"><div class="rl"><b>${esc(tripFrom())} → SEB · ${esc(G.trans!.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">Car · gear · ${esc(kitObj().n.toLowerCase())}</span><span class="mu">arrives ${sebClock(t.startMs + (t.hours * 3600000) / MULT())}</span></div></div><div class="ibs">${(
       [
         ['3d', '3D', 'Follow the cargo on the map'],
         ['2d', 'ROUTE', 'The route map']

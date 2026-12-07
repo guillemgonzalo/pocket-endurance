@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import {PMTiles} from 'pmtiles';
 import {VectorTile} from '@mapbox/vector-tile';
 import {PbfReader} from 'pbf';
-import {$, CIRCUIT, KM, esc, km0, legEnds, road, tripLeg, type LatLon, type Spot} from './data';
+import {$, CIRCUIT, KM, apTo, esc, km0, legEnds, road, townOf, tripLeg, type LatLon, type Spot} from './data';
 import {G, duskF, nightF, persist, save} from './save';
 import {renderer, sky} from './track';
 import {renderAll, skyDay, skyDusk, skyK, skyNight, viewOffset} from './main';
@@ -132,21 +132,6 @@ const apLL = (code: string) => {
   const a = AIRPORTS.ap.find(x => x[2] === code);
   return a && {lat: a[0], lon: a[1]};
 };
-const towns = new Map<string, Spot>();
-/** The city an airport serves (the nearest one that has it as its airport). */
-const townOf = (code: string, at: LatLon) => {
-  if (!towns.has(code)) {
-    let best: Spot = {...at, n: code, cc: ''},
-      d = 1e9;
-    for (const c of CITIES.c)
-      if (c[5] === code && KM(at, {lat: c[2], lon: c[3]}) < d) {
-        d = KM(at, {lat: c[2], lon: c[3]});
-        best = {lat: c[2], lon: c[3], n: c[0], cc: c[1]};
-      }
-    towns.set(code, best);
-  }
-  return towns.get(code)!;
-};
 /** Two places in one view: together when close (< 30 km), otherwise the first one. */
 const frame = (a: LatLon, b: LatLon | undefined) => {
   const d = b ? KM(a, b) : 99;
@@ -160,18 +145,19 @@ function view(): View {
     team = (save.team || 'Base').toUpperCase();
   if (G.phase === 'trip' && G.stop) {
     // the circuit's airport, where a flown cargo lands
-    const a = apLL(CIRCUIT.ap)!,
-      t = townOf(CIRCUIT.ap, a);
+    const code = apTo(),
+      a = apLL(code)!,
+      t = townOf(code, a);
     return {
-      key: 'stop:' + CIRCUIT.ap,
+      key: 'stop:' + code,
       ...a,
       n: t.n,
       cc: CIRCUIT.cc,
-      ap: CIRCUIT.ap,
+      ap: code,
       span: 450,
       pins: [
         {...t, cls: 'w', text: esc(t.n.toUpperCase())},
-        {...a, cls: '', text: CIRCUIT.ap}
+        {...a, cls: '', text: code}
       ]
     };
   }

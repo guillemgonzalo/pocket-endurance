@@ -39,6 +39,8 @@ export const G = {
   entered: false,
   mode: '',
   co: [] as string[], // hired company of each leg
+  apFrom: '', // by air: the departure airport picked ('' = the base's own) and the arrival one ('' = the circuit's)
+  apTo: '',
   cls: 'GTD',
   car: 0, // chassis of the class (CHASSIS)
   picks: [2, 4, 6],
@@ -111,6 +113,8 @@ export function persistState() {
           entered: G.entered,
           mode: G.mode,
           co: G.co,
+          apFrom: G.apFrom,
+          apTo: G.apTo,
           kit: G.kit,
           preset: G.preset,
           trip: G.trip,

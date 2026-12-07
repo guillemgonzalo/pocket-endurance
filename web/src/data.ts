@@ -117,7 +117,8 @@ export const AIRLINES = table({
 });
 const restH = (km: number, drivers: number) => (drivers > 1 ? 0 : Math.floor(km / 80 / 11) * 10); // 1 driver: 10 h rest every 11 h at the wheel
 /* Road: one truck company for the whole trip (real OSRM km), if there is an overland route to Sebring.
-   Air: three companies: truck to the large airport + flight to Orlando (+ 4 h of customs) + truck Orlando → Sebring. */
+   Air: three companies: truck to a large airport near the base + flight to one near the circuit (+ 4 h of customs) +
+   truck to the circuit; the player picks both airports (apFrom, apTo). */
 export const truckLeg = (id: string, km: number) => {
   const v = TRUCKS[id],
     rest = restH(km, v.drivers);
@@ -136,9 +137,35 @@ export const airLeg = (id: string, km: number) => {
     stops = Math.floor(km / v.range);
   return {kind: 'air' as const, v, km, rest: 0, stops, h: km / v.kmh + stops * 1.5 + 4, cost: v.cost};
 };
+const BIG = AIRPORTS.ap.filter(a => a[3] === 0);
+/** The n large airports nearest a point, within max km: the choices to fly from or to. */
+const bigAps = (at: LatLon, n: number, max: number, min = 0) =>
+  BIG.map(a => ({code: a[2], d: KM(at, {lat: a[0], lon: a[1]})}))
+    .filter(a => a.d < max && a.d > min)
+    .sort((x, y) => x.d - y.d)
+    .slice(0, n)
+    .map(a => a.code);
+/** Departure airports: the base's own (nearest by road) and the large ones around its facilities. */
+export const fromAps = (b: Base) => [b.ap, ...bigAps(b.site || b, 3, 250).filter(c => c !== b.ap)].slice(0, 3);
+/** Arrival airports: the large ones around the circuit, not its own airfield (KSEF: no freighters, no customs). */
+export const toAps = () => [CIRCUIT.ap, ...bigAps(CIRCUIT, 5, 300, 30).filter(c => c !== CIRCUIT.ap)].slice(0, 4);
+/** The picked airports (G.apFrom, G.apTo), or the defaults. */
+export const apFrom = (b: Base) => (fromAps(b).includes(G.apFrom) ? G.apFrom : b.ap);
+export const apTo = () => (toAps().includes(G.apTo) ? G.apTo : CIRCUIT.ap);
+export const apAt = (code: string) => APC.get(code)!;
+/** Truck km from the base to a departure airport, or from an arrival airport to the circuit, until OSRM answers. */
+export const guessKm = (b: Base, code: string, from: boolean) =>
+  from
+    ? code === b.ap
+      ? b.apKm
+      : KM(b.site || b, apAt(code)) * 1.3
+    : code === MCO.code
+      ? CITIES.mco
+      : KM(apAt(code), CIRCUIT) * 1.3;
 const flyKm = (b: Base | null) => {
-  const ap = b && APC.get(b.ap);
-  return ap ? KM(ap, MCO) : 0;
+  const f = b && APC.get(apFrom(b)),
+    t = APC.get(apTo());
+  return f && t ? KM(f, t) : 0;
 };
 /** Straight-line km from the team's facilities to its airport (0 before they are placed). */
 export const siteApKm = (b: Base) => {
@@ -153,9 +180,9 @@ export const legsOf = (b: Base, mode: string): [string, 'road' | 'air', number, 
     (mode === 'road'
       ? [[`${b.n} → ${CIRCUIT.n}`, 'road', b.road]]
       : [
-          [`${b.n} → ${b.ap}`, 'road', b.apKm],
-          [`${b.ap} → ${CIRCUIT.ap} · 4 h of customs`, 'air', flyKm(b)],
-          [`${CIRCUIT.ap} → ${CIRCUIT.n}`, 'road', CITIES.mco]
+          [`${b.n} → ${apFrom(b)}`, 'road', guessKm(b, apFrom(b), true)],
+          [`${apFrom(b)} → ${apTo()} · 4 h of customs`, 'air', flyKm(b)],
+          [`${apTo()} → ${CIRCUIT.n}`, 'road', guessKm(b, apTo(), false)]
         ]) as [string, 'road' | 'air', number][]
   ).map(([n, kind, km], i) => {
     const r = kind === 'road' ? road(...legEnds(b, mode, i)) : null;
@@ -181,16 +208,33 @@ export function road(f: LatLon, t: LatLon) {
   }
   return roads.get(k)!;
 }
+const towns = new Map<string, Spot>();
+/** The city an airport serves (the nearest one that has it as its airport). */
+export const townOf = (code: string, at: LatLon) => {
+  if (!towns.has(code)) {
+    let best: Spot = {...at, n: code, cc: ''},
+      d = 1e9;
+    for (const c of CITIES.c)
+      if (c[5] === code && KM(at, {lat: c[2], lon: c[3]}) < d) {
+        d = KM(at, {lat: c[2], lon: c[3]});
+        best = {lat: c[2], lon: c[3], n: c[0], cc: c[1]};
+      }
+    towns.set(code, best);
+  }
+  return towns.get(code)!;
+};
 /** Where leg i of a mode starts and ends: the team's facilities (or its city), airports, the circuit. */
 export function legEnds(b: Base, mode: string, i: number): [Spot, Spot] {
   const home = {...(b.site || b), n: b.n, cc: b.cc},
     apt = (code: string, cc: string) => ({...APC.get(code)!, n: code, cc, ap: code}),
     track = {lat: CIRCUIT.lat, lon: CIRCUIT.lon, n: CIRCUIT.n, cc: CIRCUIT.cc};
   if (mode === 'road') return [home, track];
+  const f = apt(apFrom(b), b.cc),
+    t = apt(apTo(), CIRCUIT.cc);
   return [
-    [home, apt(b.ap, b.cc)],
-    [apt(b.ap, b.cc), apt(CIRCUIT.ap, CIRCUIT.cc)],
-    [apt(CIRCUIT.ap, CIRCUIT.cc), track]
+    [home, f],
+    [f, t],
+    [t, track]
   ][i] as [Spot, Spot];
 }
 /** The trip's current leg and how far along it is (0-1). The first leg starts at departure and the last one ends at
