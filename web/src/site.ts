@@ -23,6 +23,8 @@ const M = 10, // metres per scene unit
   TEXC = 512, // chunk ground texture, px
   LOADS = 8, // chunks loading at once
   PAN = 6000, // how far the camera may wander from the centre, units
+  CARS_NEAR = 250, // camera distance under which cars are blocks (farther, a pixel each)
+  CARS_FAR = 1500, // and over which they are not drawn
   TER = (z: number, x: number, y: number) =>
     `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`,
   OVERTURE = 'https://tiles.overturemaps.org/2026-11-18.0/', // PMTiles, one file per theme, read by HTTP range
@@ -123,6 +125,8 @@ const scene = new THREE.Scene(),
   ),
   tone = new THREE.Color(),
   glowMat = new THREE.PointsMaterial({size: 1.6, sizeAttenuation: false, vertexColors: true, transparent: true}),
+  // a car seen from afar: one pixel, its headlight (LED white or halogen yellow), day and night
+  dotMat = new THREE.PointsMaterial({size: 1, sizeAttenuation: false, vertexColors: true}),
   // buildings: light baked into the vertex colours (a sun from the south-west), dimmed as a whole at night
   buildMat = new THREE.MeshBasicMaterial({vertexColors: true}),
   // roads: ribbons just over the ground (a depth offset would also hide the cars on them)
@@ -247,10 +251,20 @@ function overture(theme: string, z: number, tx: number, ty: number) {
   return t;
 }
 
-/** A road cars drive along: its points (x, y, z) and the distance to each from the start, units. */
-type Lane = {p: number[]; s: number[]; off: number};
+/** A road cars drive along: its points (x, y, z), the distance to each from the start (units), the side offset, and
+    where a car goes on at each end (none: it turns round). */
+type Lane = {p: number[]; s: number[]; off: number; n: [Link[], Link[]]};
+/** On to lane l at distance d, going its way (dir 1) or against it (-1). */
+type Link = {l: Lane; d: number; dir: number};
 /** A chunk's cars: lane, distance along it, speed (units/s, < 0 = the other way). */
-type Traffic = {mesh: THREE.InstancedMesh; lights: THREE.Points; lane: Lane[]; at: Float32Array; v: Float32Array};
+type Traffic = {
+  mesh: THREE.InstancedMesh;
+  lights: THREE.Points;
+  dots: THREE.Points;
+  lane: Lane[];
+  at: Float32Array;
+  v: Float32Array;
+};
 type Chunk = {
   tx: number;
   ty: number;
@@ -590,6 +604,63 @@ async function load(c: Chunk) {
 /** The streets of a chunk as ribbons over the ground at their width (sharp up close, where the ground texture
     blurs), and the cars on them: block cars on the right (or left) of the road, each way, with head and tail lights
     for the night. roads: the chunk's four z14 tiles, in order. */
+/** Join a chunk's lanes so a car goes on at the end of one: Overture splits roads at every junction, and its
+    segments meet end to end there (a car picks one way at random). A road cut at a tile's edge ends inside the next
+    tile's copy of it: it goes on along that copy, where it lies within 15 m and runs the same way. Where nothing goes
+    on (a dead end, or the chunk's edge) the car turns round. */
+function link(lanes: Lane[]) {
+  const key = (x: number, z: number) => `${Math.round(x * 2)},${Math.round(z * 2)}`,
+    ends = new Map<string, [Lane, number][]>(),
+    end = (l: Lane, e: number) => (e ? l.p.length - 3 : 0),
+    len = (l: Lane) => l.s[l.s.length - 1],
+    add = <T>(m: Map<string, T[]>, k: string, v: T) => (m.get(k) || m.set(k, []).get(k)!).push(v);
+  for (const l of lanes) for (const e of [0, 1]) add(ends, key(l.p[end(l, e)], l.p[end(l, e) + 2]), [l, e]);
+  // segments on a 4-unit grid, for the cut ends
+  const G = 4,
+    grid = new Map<string, [Lane, number][]>();
+  for (const l of lanes)
+    for (let i = 3; i < l.p.length; i += 3) {
+      const x0 = Math.floor(Math.min(l.p[i - 3], l.p[i]) / G),
+        x1 = Math.floor(Math.max(l.p[i - 3], l.p[i]) / G),
+        z0 = Math.floor(Math.min(l.p[i - 1], l.p[i + 2]) / G),
+        z1 = Math.floor(Math.max(l.p[i - 1], l.p[i + 2]) / G);
+      for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) add(grid, `${gx},${gz}`, [l, i]);
+    }
+  for (const l of lanes)
+    for (const e of [0, 1]) {
+      const j = end(l, e),
+        x = l.p[j],
+        z = l.p[j + 2];
+      for (const [m, me] of ends.get(key(x, z)) || [])
+        if (m !== l || me !== e) l.n[e].push(me ? {l: m, d: len(m), dir: -1} : {l: m, d: 0, dir: 1});
+      if (l.n[e].length) continue;
+      // the way out of this end
+      const o = e ? j - 3 : j + 3,
+        hl = Math.hypot(x - l.p[o], z - l.p[o + 2]) || 1,
+        hx = (x - l.p[o]) / hl,
+        hz = (z - l.p[o + 2]) / hl;
+      let best: Link | null = null,
+        bd = 1.5;
+      for (const [m, i] of grid.get(`${Math.floor(x / G)},${Math.floor(z / G)}`) || []) {
+        if (m === l) continue;
+        const ax = m.p[i - 3],
+          az = m.p[i - 1],
+          sx = m.p[i] - ax,
+          sz = m.p[i + 2] - az,
+          sl = Math.hypot(sx, sz) || 1,
+          dot = (sx * hx + sz * hz) / sl;
+        if (Math.abs(dot) < 0.8) continue;
+        const u = clamp(((x - ax) * sx + (z - az) * sz) / (sl * sl), 0, 1),
+          dd = Math.hypot(ax + sx * u - x, az + sz * u - z);
+        if (dd < bd) {
+          bd = dd;
+          best = {l: m, d: m.s[i / 3 - 1] + u * sl, dir: dot > 0 ? 1 : -1};
+        }
+      }
+      if (best) l.n[e].push(best);
+    }
+}
+
 function streets(c: Chunk, roads: Feat[][]) {
   const pos: number[] = [],
     col: number[] = [],
@@ -636,7 +707,7 @@ function streets(c: Chunk, roads: Feat[][]) {
         const every = CARS[cl],
           len = s[s.length - 1];
         if (!every || len < 3) continue;
-        const lane: Lane = {p, s, off: (side * hw) / 2};
+        const lane: Lane = {p, s, off: (side * hw) / 2, n: [[], []]};
         lanes.push(lane);
         // cars start only on the part of the road inside its own tile (tiles overlap at their edges)
         for (let d = hash(p[0], p[2]) * (every / M); d < len; d += (every / M) * (0.5 + hash(d, p[0]))) {
@@ -649,6 +720,7 @@ function streets(c: Chunk, roads: Feat[][]) {
       }
     }
   });
+  link(lanes);
   const out: THREE.Object3D[] = [];
   if (idx.length) {
     const g = new THREE.BufferGeometry();
@@ -663,25 +735,32 @@ function streets(c: Chunk, roads: Feat[][]) {
   if (n) {
     const mesh = new THREE.InstancedMesh(carGeo, carMat, n),
       lg = new THREE.BufferGeometry(),
-      lc = new Float32Array(n * 6);
+      lc = new Float32Array(n * 6),
+      dg = new THREE.BufferGeometry(),
+      dc = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       k.set(CARC[Math.floor(hash(i, c.tx + c.ty) * CARC.length)]);
       mesh.setColorAt(i, k);
       lc.set([1, 0.95, 0.8, 1, 0.15, 0.1], i * 6); // white ahead, red behind
+      dc.set(hash(i + 7, c.tx - c.ty) < 0.5 ? [0.85, 0.93, 1] : [1, 0.82, 0.5], i * 3);
     }
+    dg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    dg.setAttribute('color', new THREE.BufferAttribute(dc, 3));
+    const dots = new THREE.Points(dg, dotMat);
     lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6), 3));
     lg.setAttribute('color', new THREE.BufferAttribute(lc, 3));
     const lights = new THREE.Points(lg, glowMat);
     // they move: no bounding box to cull by
-    mesh.frustumCulled = lights.frustumCulled = false;
+    mesh.frustumCulled = lights.frustumCulled = dots.frustumCulled = false;
     c.cars = {
       mesh,
       lights,
+      dots,
       lane: keep.map(q => q[0]),
       at: Float32Array.from(keep, q => q[1]),
       v: Float32Array.from(keep, q => q[2])
     };
-    out.push(mesh, lights);
+    out.push(mesh, lights, dots);
   }
   return out;
 }
@@ -709,40 +788,71 @@ const mtx = new THREE.Matrix4(),
   where = new THREE.Vector3(),
   size = new THREE.Vector3(),
   UP = new THREE.Vector3(0, 1, 0);
-/** Move the cars near the camera on by dt seconds; from afar they would be under a pixel, so they are hidden. At the
-    end of its road a car comes back in at the start (ponytail: no turns at junctions; a road graph from Overture's
-    connectors if it shows). Bigger from afar, so they still read as cars. */
+/** Car i past an end of its lane: on to the next lane, or turned round. */
+function move(t: Traffic, i: number) {
+  for (let hop = 0; hop < 4; hop++) {
+    const l = t.lane[i],
+      len = l.s[l.s.length - 1],
+      d = t.at[i];
+    if (d >= 0 && d <= len) return;
+    const e = d > len ? 1 : 0,
+      over = e ? d - len : -d,
+      ls = l.n[e];
+    if (!ls.length) {
+      t.v[i] = -t.v[i];
+      t.at[i] = e ? len - over : over;
+      continue;
+    }
+    const k = ls[Math.floor(Math.random() * ls.length)];
+    t.lane[i] = k.l;
+    t.v[i] = Math.abs(t.v[i]) * k.dir;
+    t.at[i] = k.d + over * k.dir;
+  }
+  const l = t.lane[i];
+  t.at[i] = clamp(t.at[i], 0, l.s[l.s.length - 1]);
+}
+
+/** Move the cars near the camera on by dt seconds. Close up a block car (three times real size, the roads are wide too);
+    from afar, where it would be under a pixel, one pixel for its headlight; farther still, none. Cars go on from road
+    to road (see link()); ponytail: they drive through each other, no queues or lights. */
 function drive(dt: number) {
-  const g = clamp(O.d / 40, 1, 16), // a car stays ≈ 9 px long on screen
+  const g = 3,
+    near = O.d < CARS_NEAR,
     [ox, oy] = xzM(O.x, O.z),
     ts = chunkM() / M;
   size.set(g, g, g);
   for (const c of chunks.values()) {
     const t = c.cars;
     if (!t) continue;
-    t.mesh.visible = t.lights.visible =
-      O.d < 900 && Math.hypot(c.tx + 0.5 - ox * NZ, c.ty + 0.5 - oy * NZ) * ts < O.d * 1.6 + ts;
-    if (!t.mesh.visible) continue;
-    const lp = t.lights.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const on = O.d < CARS_FAR && Math.hypot(c.tx + 0.5 - ox * NZ, c.ty + 0.5 - oy * NZ) * ts < O.d * 1.6 + ts;
+    t.mesh.visible = t.lights.visible = on && near;
+    t.dots.visible = on && !near;
+    if (!on) continue;
+    const lp = t.lights.geometry.getAttribute('position') as THREE.BufferAttribute,
+      dp = t.dots.geometry.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < t.v.length; i++) {
-      const l = t.lane[i],
-        len = l.s[l.s.length - 1],
-        v = t.v[i];
-      t.at[i] = (t.at[i] + Math.abs(v) * dt) % len;
-      const [x, y, z, hx, hz] = at(l, v > 0 ? t.at[i] : len - t.at[i]),
+      t.at[i] += t.v[i] * dt;
+      move(t, i);
+      const v = t.v[i],
+        [x, y, z, hx, hz] = at(t.lane[i], t.at[i]),
         fx = v > 0 ? hx : -hx,
         fz = v > 0 ? hz : -hz,
         // keep to the right of the way it goes (-fz, fx), or the left
-        px = x - fz * l.off,
-        pz = z + fx * l.off,
+        off = t.lane[i].off,
+        px = x - fz * off,
+        pz = z + fx * off,
         r = 0.23 * g;
+      if (!near) {
+        dp.setXYZ(i, px, y + 0.3, pz);
+        continue;
+      }
       rot.setFromAxisAngle(UP, Math.atan2(-fz, fx));
       t.mesh.setMatrixAt(i, mtx.compose(where.set(px, y, pz), rot, size));
       lp.setXYZ(i * 2, px + fx * r, y + 0.1 * g, pz + fz * r);
       lp.setXYZ(i * 2 + 1, px - fx * r, y + 0.1 * g, pz - fz * r);
     }
-    t.mesh.instanceMatrix.needsUpdate = true;
-    lp.needsUpdate = true;
+    t.mesh.instanceMatrix.needsUpdate = lp.needsUpdate = near;
+    dp.needsUpdate = !near;
   }
 }
 
