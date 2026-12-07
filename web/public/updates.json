@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-07.9", "changes": [
+    "Trip: while your car is on a truck (by road, or to and from the airports when flying), the 3D map follows the truck along its real road, white behind it and amber ahead; drag to look around, scroll to zoom."
+  ]},
   {"v": "2026-12-07.8", "changes": [
     "Transport: hiring a truck leg opens the 3D map with its real road route (from your facilities to the airport, or from Orlando airport toward Sebring)."
   ]},
