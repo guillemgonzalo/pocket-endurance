@@ -279,6 +279,10 @@ let city = '', // the city the chunks belong to
   ctr = {lat: 0, lon: 0},
   cur: View | null = null, // what the loaded map shows
   ap = {code: '', lat: 0, lon: 0};
+/** Camera distance limits, units: the city map [near, far]; following the truck [near, far]. Farther out the edge
+    of what is loaded (reach) shows as an island in the air; closer in the blocks fill the screen. */
+const ZOOM = [60, 2000],
+  CHASE = [10, 500];
 const O = {x: 0, z: 0, d: 1000, yaw: Math.PI / 2, pitch: 0.45}; // orbit: centre, distance, angles
 /** A tap on the city map at screen point (x, y): the team's facilities go on the ground there. */
 export function sitePick(x: number, y: number) {
@@ -1130,7 +1134,7 @@ async function start() {
   Object.assign(
     O,
     v.follow === undefined
-      ? {x: 0, z: 0, d: clamp(fit, 300, 4000), yaw: Math.PI / 2, pitch: 0.45}
+      ? {x: 0, z: 0, d: clamp(fit, 300, ZOOM[1]), yaw: Math.PI / 2, pitch: 0.45}
       : {x: 0, z: 0, d: 15, yaw: 0, pitch: 0.3} // chase: yaw is from behind the truck
   );
   head = NaN;
@@ -1156,7 +1160,10 @@ export function siteDrag(dx: number, dy: number, pan: boolean) {
     O.pitch = clamp(O.pitch + dy * 0.006, 0.2, 1.5);
   }
 }
-export const siteZoom = (f: number) => (O.d = clamp(O.d / f, cur?.follow === undefined ? 60 : 6, 4000));
+export const siteZoom = (f: number) => {
+  const [a, b] = cur?.follow === undefined ? ZOOM : CHASE;
+  O.d = clamp(O.d / f, a, b);
+};
 
 const tmp = new THREE.Vector3();
 let last = 0;
