@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-07.5", "changes": [
+    "Base city map: no more light bands along the edges of the ground tiles (they showed most on the sea)."
+  ]},
   {"v": "2026-12-07.4", "changes": [
     "Base step: on the city map, tap where your team's facilities will stand; a workshop with an amber roof goes there, tap elsewhere to move it. Continue waits until they are placed."
   ]},

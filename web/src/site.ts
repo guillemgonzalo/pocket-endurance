@@ -436,7 +436,11 @@ function ground(c: Chunk, tex: THREE.Texture) {
   const S = SEG + 3, // a ring of skirt vertices around the grid
     pos = new Float32Array(S * S * 3),
     uv = new Float32Array(S * S * 2),
-    idx: number[] = [];
+    nrm = new Float32Array(S * S * 3),
+    idx: number[] = [],
+    cw = chunkM() / M / SEG, // a cell's side, units
+    h = (r: number, col: number) => c.Y![clamp(r, 0, SEG) * (SEG + 1) + clamp(col, 0, SEG)],
+    nv = new THREE.Vector3();
   for (let r = 0; r < S; r++)
     for (let col = 0; col < S; col++) {
       const rr = clamp(r - 1, 0, SEG),
@@ -446,13 +450,20 @@ function ground(c: Chunk, tex: THREE.Texture) {
         i = r * S + col;
       pos.set([x, c.Y![rr * (SEG + 1) + cc] - (skirt ? 4 : 0), z], i * 3);
       uv.set([cc / SEG, 1 - rr / SEG], i * 2);
+      // normals from the relief alone (the skirt's walls would tilt the edge ones: a light band along every chunk's
+      // edge); a skirt vertex takes its edge vertex's
+      const gx = (h(rr, cc + 1) - h(rr, cc - 1)) / ((Math.min(cc + 1, SEG) - Math.max(cc - 1, 0)) * cw),
+        gz = (h(rr + 1, cc) - h(rr - 1, cc)) / ((Math.min(rr + 1, SEG) - Math.max(rr - 1, 0)) * cw);
+      nv.set(-gx, 1, -gz)
+        .normalize()
+        .toArray(nrm, i * 3);
       if (r && col) idx.push(i - S - 1, i - 1, i - S, i - S, i - 1, i);
     }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
   geo.setIndex(idx);
-  geo.computeVertexNormals();
   return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({map: tex}));
 }
 
