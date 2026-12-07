@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-07.20",
+    "changes": ["Trip: the 3D and ROUTE buttons switch on the first tap"]
+  },
+  {
     "v": "2026-12-07.19",
     "changes": [
       "3D map: zooming right in on the truck no longer slices buildings or the ground away; cars and the truck shrink a little close up",
