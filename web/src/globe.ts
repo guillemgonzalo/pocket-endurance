@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {$, ICON, KM, SEB, esc, fmt, type Base, type LatLon} from './data';
 import {G, hm, intro, showroom, persist, save} from './save';
 import {garageDrag, garageZoom} from './garage';
-import {siteDrag, siteView, siteZoom} from './site';
+import {siteDrag, sitePick, siteView, siteZoom} from './site';
 import {TER, cam, gcam, globe, renderer, rnd} from './track';
 import {VC, viewOffset} from './main';
 /* ================= 3D: world map (globe) =================
@@ -412,9 +412,14 @@ $('gl').addEventListener('pointerdown', (e: PointerEvent) => {
   if (intro()) return; // New team: the garage car turns by itself
   touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
   drag = {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey};
+  down = {x: e.clientX, y: e.clientY};
 });
 $('gl').addEventListener('contextmenu', (e: Event) => e.preventDefault()); // right button = pan, no browser menu
+let down = {x: 0, y: 0}; // where the last press started: a press that does not move is a tap
 addEventListener('pointerup', e => {
+  // a tap on the city map places the team's facilities
+  if (drag && !drag.pan && touches.size === 1 && siteView() && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6)
+    sitePick(e.clientX, e.clientY);
   touches.delete(e.pointerId);
   drag = touches.size ? drag : null;
 });
