@@ -21,7 +21,7 @@ const M = 10, // metres per scene unit
   NZ = 2 ** Z,
   SEG = 32, // chunk mesh cells per side
   TEXC = 512, // chunk ground texture, px
-  LOADS = 6, // chunks loading at once
+  LOADS = 8, // chunks loading at once
   PAN = 6000, // how far the camera may wander from the centre, units
   TER = (z: number, x: number, y: number) =>
     `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`,
@@ -116,11 +116,12 @@ const scene = new THREE.Scene(),
   hemi = new THREE.HemisphereLight(0xcfe6ff, 0x3a5a2a, 0.6),
   fog = new THREE.Fog(SKY, 3000, 9000),
   dome = new THREE.Mesh(sky.geometry, (sky.material as THREE.MeshBasicMaterial).clone()), // the circuit's sky
-  // under everything, so the ground not loaded yet is haze and not sky
+  // under everything, so the ground not loaded yet is plain land (the mean colour of what has loaded) and not sky
   floor = new THREE.Mesh(
     new THREE.PlaneGeometry(4e5, 4e5).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({color: SKY})
+    new THREE.MeshLambertMaterial({color: SKY})
   ),
+  tone = new THREE.Color(),
   glowMat = new THREE.PointsMaterial({size: 1.6, sizeAttenuation: false, vertexColors: true, transparent: true}),
   // buildings: light baked into the vertex colours (a sun from the south-west), dimmed as a whole at night
   buildMat = new THREE.MeshBasicMaterial({vertexColors: true}),
@@ -137,6 +138,7 @@ let city = '', // the city the chunks belong to
   starting = false,
   ready = false,
   low = 0, // lowest land height at the centre, m (inland cities: Denver is at 1,600 m)
+  tones = 0, // chunks in tone
   bottom = 0, // lowest ground loaded, units: the haze floor goes under it (valleys below the centre)
   span = 1200, // what the first view frames, units
   ctr = {lat: 0, lon: 0},
@@ -375,6 +377,12 @@ function paint(c: Chunk, h: Float32Array, base: Feat[], roads: Feat[], infra: Fe
     t.setLineDash([Math.max(3, wd), Math.max(3, wd)]);
     t.stroke();
   }
+  // the mean colour of the ground loaded so far: the floor under it takes it, so what has not loaded yet is plain land
+  const sm = document.createElement('canvas').getContext('2d', {willReadFrequently: true})!;
+  sm.drawImage(cv, 0, 0, 8, 8);
+  const d = sm.getImageData(0, 0, 8, 8).data,
+    rgb = [0, 1, 2].map(j => d.filter((_, i) => i % 4 === j).reduce((a, b) => a + b, 0) / 64 / 255);
+  tone.lerp(new THREE.Color(rgb[0], rgb[1], rgb[2]), 1 / ++tones);
   const tex = new THREE.CanvasTexture(cv);
   tex.magFilter = THREE.NearestFilter;
   tex.anisotropy = 4;
@@ -791,6 +799,7 @@ async function start() {
   ready = false;
   loading = 0;
   bottom = 0;
+  tones = 0;
   seed = Math.round(b.lat * 37 + b.lon * 101) % 997;
   const d = a ? KM(b, {lat: a[0], lon: a[1]}) : 99; // straight line, km
   // city and airport together when close, otherwise the city
@@ -852,7 +861,7 @@ export function frameSite() {
     dusk = clamp(duskF(hr), 0, 1);
   skyC.copy(skyDay).lerp(skyDusk, dusk).lerp(skyNight, night);
   fog.color.copy(skyC);
-  floor.material.color.copy(skyC);
+  floor.material.color.copy(tones ? tone : skyC);
   dome.material.color.copy(skyC).multiply(skyK);
   sun.intensity = 0.85 - night * 0.75;
   sun.color.set(dusk > 0.2 && night < 0.8 ? 0xffc08a : 0xffffff);
