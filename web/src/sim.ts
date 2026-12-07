@@ -39,6 +39,7 @@ export function jumpTrip() {
   persistState();
   renderAll();
 }
+let deciding = false; // a travel incident is on screen: the cargo does not arrive until it is answered (Skip trip, Time ×60)
 export function tickTrip(dt: number) {
   const t = G.trip;
   if (!t || G.phase !== 'trip') return;
@@ -49,6 +50,7 @@ export function tickTrip(dt: number) {
     landed = !t.road && legs && legs.length > 2 ? (legs[0].h + legs[1].h - 4) / G.trans!.h : 0.5;
   if (t.event && !t.asked && t.p >= landed) {
     t.asked = true;
+    deciding = !CATCHUP;
     if (!t.road && !CATCHUP) G.stop = true;
     ask(
       {
@@ -60,7 +62,7 @@ export function tickTrip(dt: number) {
         b: {t: t.road ? 'Pay the detour' : 'Pay another handler', d: '8,000 cr, no delay'}
       },
       ch => {
-        G.stop = false;
+        G.stop = deciding = false;
         if (ch === 'a') {
           if (Math.random() < 0.5) t.hours += 4;
         } else {
@@ -75,7 +77,7 @@ export function tickTrip(dt: number) {
     if (G.stop) renderAll(); // the airport's map instead of the globe
     return;
   }
-  if (t.p >= 1 && !(t.event && !t.asked)) {
+  if (t.p >= 1 && !(t.event && !t.asked) && !deciding) {
     G.arrival = t.hours;
     G.phase = 'arrived';
     persistState();
