@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-07.8", "changes": [
+    "Transport: hiring a truck leg opens the 3D map with its real road route (from your facilities to the airport, or from Orlando airport toward Sebring)."
+  ]},
   {"v": "2026-12-07.7", "changes": [
     "Transport: first pick road or air, then hire that route's legs. Tap the chosen mode to change it."
   ]},

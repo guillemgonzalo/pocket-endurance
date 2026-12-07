@@ -551,6 +551,7 @@ export function renderSide() {
       (b.onclick = () => {
         G.mode = G.mode === b.dataset.mode && modes(save.base!).length > 1 ? '' : b.dataset.mode!; // tapping the picked mode goes back to the choice
         G.co = [];
+        G.leg = -1;
         pick();
       })
   );
@@ -559,6 +560,7 @@ export function renderSide() {
       (b.onclick = () => {
         const [i, id] = b.dataset.co!.split(':');
         G.co[+i] = id;
+        G.leg = legsOf(save.base!, G.mode)[+i][1] === 'road' ? +i : -1; // a truck leg: its road route on the 3D map
         pick();
       })
   );

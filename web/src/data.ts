@@ -55,8 +55,13 @@ export const LIVERIES = [
 ];
 export const AP = AIRPORTS.key,
   SEB = {lat: AP.KSEF.lat, lon: AP.KSEF.lon},
-  MCO = {code: 'KMCO', lat: AP.KMCO.lat, lon: AP.KMCO.lon};
+  MCO = {code: 'KMCO', lat: AP.KMCO.lat, lon: AP.KMCO.lon},
+  /** The circuit: where every trip ends, its country and the airport a flown cargo lands at. Another circuit is
+      another of these. */
+  CIRCUIT = {n: 'Sebring', cc: 'US', ...SEB, ap: MCO.code};
 const APC = new Map(AIRPORTS.ap.map(a => [a[2], {lat: a[0], lon: a[1]}]));
+/** A named point on a trip: the team's facilities, an airport (ap) or the circuit; cc: its country. */
+export type Spot = LatLon & {n: string; cc: string; ap?: string};
 export const KM = (a: LatLon, b: LatLon) => {
   const r = Math.PI / 180,
     dl = (b.lat - a.lat) * r,
@@ -143,12 +148,24 @@ export const siteApKm = (b: Base) => {
 export const modes = (b: Base | null) => (b ? [b.road ? 'road' : '', flyKm(b) > 300 ? 'air' : ''].filter(Boolean) : []);
 export const legsOf = (b: Base, mode: string): [string, 'road' | 'air', number][] =>
   mode === 'road'
-    ? [[`${b.n} → Sebring`, 'road', b.road]] // [label, kind, km] of each leg to hire
+    ? [[`${b.n} → ${CIRCUIT.n}`, 'road', b.road]] // [label, kind, km] of each leg to hire
     : [
         [`${b.n} → ${b.ap}`, 'road', b.apKm],
-        [`${b.ap} → ${MCO.code} · 4 h of customs`, 'air', flyKm(b)],
-        [`${MCO.code} → Sebring`, 'road', CITIES.mco]
+        [`${b.ap} → ${CIRCUIT.ap} · 4 h of customs`, 'air', flyKm(b)],
+        [`${CIRCUIT.ap} → ${CIRCUIT.n}`, 'road', CITIES.mco]
       ];
+/** Where leg i of a mode starts and ends: the team's facilities (or its city), airports, the circuit. */
+export function legEnds(b: Base, mode: string, i: number): [Spot, Spot] {
+  const home = {...(b.site || b), n: b.n, cc: b.cc},
+    apt = (code: string, cc: string) => ({...APC.get(code)!, n: code, cc, ap: code}),
+    track = {lat: CIRCUIT.lat, lon: CIRCUIT.lon, n: CIRCUIT.n, cc: CIRCUIT.cc};
+  if (mode === 'road') return [home, track];
+  return [
+    [home, apt(b.ap, b.cc)],
+    [apt(b.ap, b.cc), apt(CIRCUIT.ap, CIRCUIT.cc)],
+    [apt(CIRCUIT.ap, CIRCUIT.cc), track]
+  ][i] as [Spot, Spot];
+}
 export function plan(): Trans | null {
   // the hired transport, or null while a leg is missing
   const b = save.base;
