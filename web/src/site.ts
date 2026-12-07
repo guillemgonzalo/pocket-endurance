@@ -441,6 +441,14 @@ function town(c: Chunk, blds: Feat[], roads: Feat[]) {
     if (n < 3 || !mine(m[0], m[1])) continue;
     const r: number[] = [];
     for (let i = 0; i <= n; i++) r.push(...mXZ(m[i * 2], m[i * 2 + 1]));
+    // walls face out only with the ring one way round (drawn one-sided): turn it if it goes the other
+    let area = 0;
+    for (let i = 0; i < n; i++) area += r[i * 2] * r[i * 2 + 3] - r[i * 2 + 2] * r[i * 2 + 1];
+    if (area > 0)
+      for (let i = 0, j = n; i < j; i++, j--) {
+        [r[i * 2], r[j * 2]] = [r[j * 2], r[i * 2]];
+        [r[i * 2 + 1], r[j * 2 + 1]] = [r[j * 2 + 1], r[i * 2 + 1]];
+      }
     const hv = hash(r[0], r[1]),
       ht = ((Number(f.p.height) || Number(f.p.num_floors) * 3.2 || 5 + 9 * hv) / M) * RELIEF,
       y0 = ySample(c, m[0], m[1]) - 0.3,
@@ -471,8 +479,10 @@ function town(c: Chunk, blds: Feat[], roads: Feat[]) {
       shade(1.05);
       ring.push(new THREE.Vector2(r[i * 2], r[i * 2 + 1]));
     }
-    for (const tri of THREE.ShapeUtils.triangulateShape(ring, []))
-      idx.push(roof + tri[0], roof + tri[1], roof + tri[2]);
+    for (const [a, b, d] of THREE.ShapeUtils.triangulateShape(ring, [])) {
+      const up = (ring[b].y - ring[a].y) * (ring[d].x - ring[a].x) - (ring[b].x - ring[a].x) * (ring[d].y - ring[a].y);
+      idx.push(roof + a, roof + (up > 0 ? b : d), roof + (up > 0 ? d : b)); // facing up
+    }
     if (hv < 0.6) {
       const i = Math.floor(hash(r[1], r[0]) * n);
       glow(r[i * 2], y0 + 0.3 + ht * hash(r[2], r[3]) * 0.8, r[i * 2 + 1], GLOW[Math.floor(hv * 50) % GLOW.length]);

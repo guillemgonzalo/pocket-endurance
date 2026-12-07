@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-07.2", "changes": [
+    "Base city map: buildings are solid again, with roofs; before, some walls and every roof were missing, so they looked hollow."
+  ]},
   {"v": "2026-12-07.1", "changes": [
     "Base city map: ground still loading shows as plain land instead of empty sky, and more of it loads at once."
   ]},
