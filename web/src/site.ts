@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import {PMTiles} from 'pmtiles';
 import {VectorTile} from '@mapbox/vector-tile';
 import {PbfReader} from 'pbf';
-import {$, KM, esc, km0, type Base} from './data';
+import {$, CIRCUIT, KM, esc, km0, legEnds, legsOf, modes, type LatLon, type Spot} from './data';
 import {G, duskF, nightF, persist, save} from './save';
 import {renderer, sky} from './track';
 import {renderAll, skyDay, skyDusk, skyK, skyNight, viewOffset} from './main';
@@ -110,18 +110,120 @@ const M = 10, // metres per scene unit
     )
   );
 
-export const siteView = () =>
-  (G.phase === 'paddock' && G.step === 'base' && G.site && !!save.base) || (G.phase === 'trip' && G.stop);
-/** Orlando and its airport (KMCO), where a flown cargo lands: as a base, so the map is built the same way. */
-const orlando = (): Base => {
-  const c = CITIES.c.find(x => x[0] === 'Orlando' && x[5] === 'KMCO'),
-    a = AIRPORTS.ap.find(x => x[2] === 'KMCO')!;
-  return c
-    ? {n: c[0], cc: c[1], lat: c[2], lon: c[3], road: 0, ap: 'KMCO', apKm: c[6], code: 'KMCO'}
-    : {n: 'Orlando', cc: 'United States', lat: a[0], lon: a[1], road: 0, ap: 'KMCO', apKm: 0, code: 'KMCO'};
+/** A label on the map. */
+type Pin = LatLon & {cls: string; text: string};
+/** What the map shows: its centre and name, the country (driving side), the airport (runway lights), what the first
+    view frames (units), labels, a road route, the team's facilities (hq) and whether a tap places them. */
+type View = LatLon & {
+  key: string;
+  n: string;
+  cc: string;
+  ap: string;
+  span: number;
+  pins: Pin[];
+  route?: [LatLon, LatLon];
+  hq?: LatLon;
+  pick?: boolean;
 };
-/** The place on the map: the cargo's stop during a trip, otherwise the team's base. */
-const place = () => (G.phase === 'trip' && G.stop ? orlando() : save.base!);
+const apLL = (code: string) => {
+  const a = AIRPORTS.ap.find(x => x[2] === code);
+  return a && {lat: a[0], lon: a[1]};
+};
+const towns = new Map<string, Spot>();
+/** The city an airport serves (the nearest one that has it as its airport). */
+const townOf = (code: string, at: LatLon) => {
+  if (!towns.has(code)) {
+    let best: Spot = {...at, n: code, cc: ''},
+      d = 1e9;
+    for (const c of CITIES.c)
+      if (c[5] === code && KM(at, {lat: c[2], lon: c[3]}) < d) {
+        d = KM(at, {lat: c[2], lon: c[3]});
+        best = {lat: c[2], lon: c[3], n: c[0], cc: c[1]};
+      }
+    towns.set(code, best);
+  }
+  return towns.get(code)!;
+};
+/** Two places in one view: together when close (< 30 km), otherwise the first one. */
+const frame = (a: LatLon, b: LatLon | undefined) => {
+  const d = b ? KM(a, b) : 99;
+  return d < 30
+    ? {lat: (a.lat + b!.lat) / 2, lon: (a.lon + b!.lon) / 2, span: (d * 1000) / M, far: false}
+    : {lat: a.lat, lon: a.lon, span: 1200, far: true};
+};
+/** The view of the current moment: a road leg being hired, the cargo's stop at the circuit's airport, or the base. */
+function view(): View {
+  const b = save.base!,
+    team = (save.team || 'Base').toUpperCase();
+  if (G.phase === 'trip' && G.stop) {
+    // the circuit's airport, where a flown cargo lands
+    const a = apLL(CIRCUIT.ap)!,
+      t = townOf(CIRCUIT.ap, a);
+    return {
+      key: 'stop:' + CIRCUIT.ap,
+      ...a,
+      n: t.n,
+      cc: CIRCUIT.cc,
+      ap: CIRCUIT.ap,
+      span: 450,
+      pins: [
+        {...t, cls: 'w', text: esc(t.n.toUpperCase())},
+        {...a, cls: '', text: CIRCUIT.ap}
+      ]
+    };
+  }
+  if (G.phase === 'paddock' && G.step === 'transport' && G.leg >= 0) {
+    // a truck leg: from its start, the road route to its end
+    const [f, t] = legEnds(b, G.mode, G.leg),
+      km = legsOf(b, G.mode)[G.leg][2],
+      home = G.leg === 0 && !!b.site,
+      v = frame(f, t);
+    return {
+      key: `leg:${G.mode}${G.leg}:${f.lat},${f.lon}`,
+      lat: v.lat,
+      lon: v.lon,
+      n: f.n,
+      cc: f.cc,
+      ap: f.ap || t.ap || b.ap,
+      span: v.span,
+      pins: [
+        {...f, cls: home ? 'a' : 'w', text: home ? esc(team) : esc(f.n.toUpperCase())},
+        {...t, cls: '', text: esc(t.n.toUpperCase()) + (v.far ? ` · ${km0(km)}` : '')}
+      ],
+      route: [f, t],
+      hq: home ? b.site : undefined
+    };
+  }
+  // the base: the city and its airport, where a tap places the team's facilities
+  const a = apLL(b.ap),
+    v = frame(b, a);
+  return {
+    key: `base:${b.lat},${b.lon}`,
+    lat: v.lat,
+    lon: v.lon,
+    n: b.n,
+    cc: b.cc,
+    ap: b.ap,
+    span: v.span,
+    pins: [
+      {...b, cls: 'w', text: esc(b.n.toUpperCase())},
+      ...(a ? [{...a, cls: '', text: esc(b.ap) + (v.far ? ` · ${km0(b.apKm)}` : '')}] : []),
+      ...(b.site ? [{...b.site, cls: 'a', text: esc(team)}] : [])
+    ],
+    hq: b.site,
+    pick: true
+  };
+}
+export const siteView = () =>
+  !!save.base &&
+  ((G.phase === 'paddock' && G.step === 'base' && G.site) ||
+    (G.phase === 'trip' && G.stop) ||
+    (G.phase === 'paddock' && G.step === 'transport' && modes(save.base).includes(G.mode) && !!G.co[G.leg]));
+/** The map's key and name (the loading screen). */
+export const siteSpot = () => {
+  const v = view();
+  return {key: v.key, n: v.n};
+};
 
 const scene = new THREE.Scene(),
   cam = new THREE.PerspectiveCamera(50, 1, 5, 40000),
@@ -171,11 +273,12 @@ let city = '', // the city the chunks belong to
   bottom = 0, // lowest ground loaded, units: the haze floor goes under it (valleys below the centre)
   span = 1200, // what the first view frames, units
   ctr = {lat: 0, lon: 0},
-  ap = {code: '', lat: 0, lon: 0, km: 0, far: false};
+  cur: View | null = null, // what the loaded map shows
+  ap = {code: '', lat: 0, lon: 0};
 const O = {x: 0, z: 0, d: 1000, yaw: Math.PI / 2, pitch: 0.45}; // orbit: centre, distance, angles
 /** A tap on the city map at screen point (x, y): the team's facilities go on the ground there. */
 export function sitePick(x: number, y: number) {
-  if (!siteReady() || G.stop) return; // facilities only at the base
+  if (!siteReady() || !cur?.pick) return; // facilities only at the base
   ndc.set((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2);
   ray.setFromCamera(ndc, cam);
   const hit = ray.intersectObjects([...chunks.values()].filter(c => c.Y).map(c => c.objs[0]))[0];
@@ -186,7 +289,7 @@ export function sitePick(x: number, y: number) {
   renderAll();
 }
 
-export const siteReady = () => ready && city === `${place().lat},${place().lon}`;
+export const siteReady = () => ready && city === view().key;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 /* Places: scene x, z (units, local around the centre) ↔ web mercator (0-1 of the world) */
@@ -717,7 +820,7 @@ function streets(c: Chunk, roads: Feat[][]) {
     lanes: Lane[] = [],
     cars: [Lane, number, number][] = [], // lane, distance, speed
     k = new THREE.Color(),
-    side = LEFT.has(place().cc) ? -1 : 1;
+    side = LEFT.has(cur!.cc) ? -1 : 1;
   roads.forEach((fs, ti) => {
     const t14x = c.tx * 2 + (ti & 1),
       t14y = c.ty * 2 + (ti >> 1);
@@ -958,28 +1061,21 @@ function stream() {
 
 /** A new city: drop everything and start again around it. */
 async function start() {
-  const b = place(),
-    key = `${b.lat},${b.lon}`,
-    a = AIRPORTS.ap.find(x => x[2] === b.ap);
+  const v = view(),
+    key = v.key;
   starting = true;
   for (const [k, c] of chunks) drop(k, c);
   tiles.clear();
   city = key;
+  cur = v;
   ready = false;
   loading = 0;
   bottom = 0;
   tones = 0;
-  seed = Math.round(b.lat * 37 + b.lon * 101) % 997;
-  const d = a ? KM(b, {lat: a[0], lon: a[1]}) : 99; // straight line, km
-  // a cargo stop: the airport itself; a base: city and airport together when close, otherwise the city
-  ctr =
-    G.stop && a
-      ? {lat: a[0], lon: a[1]}
-      : d < 30
-        ? {lat: (b.lat + a![0]) / 2, lon: (b.lon + a![1]) / 2}
-        : {lat: b.lat, lon: b.lon};
-  ap = {code: b.ap, lat: a ? a[0] : b.lat, lon: a ? a[1] : b.lon, km: b.apKm, far: d >= 30};
-  span = G.stop ? 450 : d < 30 ? (d * 1000) / M : 1200;
+  seed = Math.round(v.lat * 37 + v.lon * 101) % 997;
+  ctr = {lat: v.lat, lon: v.lon};
+  ap = {code: v.ap, ...(apLL(v.ap) || ctr)};
+  span = v.span;
   // city and airport in the frame, in the width the side panel leaves
   const vw = $('side').getBoundingClientRect().left || innerWidth,
     fit = (span * 1.4) / (2 * Math.tan((cam.fov * RAD) / 2) * Math.min(1, vw / innerHeight));
@@ -1010,30 +1106,69 @@ export const siteZoom = (f: number) => (O.d = clamp(O.d / f, 60, 4000));
 
 const tmp = new THREE.Vector3();
 let last = 0;
-function tags() {
-  const b = place(),
-    tag = (x: number, z: number, cls: string, text: string) => {
+function tags(v: View) {
+  return v.pins
+    .map(p => {
+      const [x, z] = toXZ(p.lat, p.lon);
       tmp.set(x, yAt(x, z), z).project(cam);
       if (tmp.z > 1) return '';
-      return `<div class="gtag ${cls}" style="left:${((tmp.x + 1) / 2) * innerWidth}px;top:${((1 - tmp.y) / 2) * innerHeight}px">${text}</div>`;
-    };
-  const [ax, az] = toXZ(ap.lat, ap.lon),
-    [bx, bz] = toXZ(b.lat, b.lon);
-  return (
-    tag(bx, bz, 'w', esc(b.n.toUpperCase())) +
-    tag(ax, az, '', ap.far ? `${esc(ap.code)} · ${km0(ap.km)}` : esc(ap.code)) +
-    (b.site
-      ? tag(...(toXZ(b.site.lat, b.site.lon) as [number, number]), 'a', esc((save.team || 'Base').toUpperCase()))
-      : '')
-  );
+      return `<div class="gtag ${p.cls}" style="left:${((tmp.x + 1) / 2) * innerWidth}px;top:${((1 - tmp.y) / 2) * innerHeight}px">${p.text}</div>`;
+    })
+    .join('');
+}
+const roads = new Map<string, number[][] | null>(); // OSRM road routes, [lat, lon]; null while asked or if it failed
+/** The real road route between two places (OSRM, one request each; a reload asks again after a failure). */
+function road(f: LatLon, t: LatLon) {
+  const k = `${f.lon},${f.lat};${t.lon},${t.lat}`;
+  if (!roads.has(k)) {
+    roads.set(k, null);
+    fetch(`https://router.project-osrm.org/route/v1/driving/${k}?overview=full&geometries=geojson`)
+      .then(r => r.json())
+      .then(d => {
+        if (d.code === 'Ok')
+          roads.set(
+            k,
+            d.routes[0].geometry.coordinates.map(([lo, la]: number[]) => [la, lo])
+          );
+      })
+      .catch(() => {});
+  }
+  return roads.get(k);
+}
+/** A route on the route overlay (sized and cleared by the globe's drawRoute): amber dashes, like on the globe, up
+    to the haze. */
+function drawRoad(pts: number[][]) {
+  const c = $('route') as HTMLCanvasElement,
+    x = c.getContext('2d')!,
+    R = reach() * 0.95;
+  x.beginPath();
+  x.setLineDash([4, 3]);
+  x.strokeStyle = '#f6b83c';
+  x.lineWidth = 2;
+  x.lineJoin = 'round';
+  let pen = false;
+  for (const [la, lo] of pts) {
+    const [px, pz] = toXZ(la, lo);
+    tmp.set(px, yAt(px, pz) + 0.3, pz).project(cam);
+    if (Math.hypot(px - O.x, pz - O.z) > R || tmp.z > 1) {
+      pen = false;
+      continue;
+    }
+    const sx = ((tmp.x + 1) / 2) * c.width,
+      sy = ((1 - tmp.y) / 2) * c.height;
+    if (pen) x.lineTo(sx, sy);
+    else x.moveTo(sx, sy);
+    pen = true;
+  }
+  x.stroke();
 }
 
 export function frameSite() {
-  const b = place();
-  if (`${b.lat},${b.lon}` !== city) start();
+  const v = view();
+  if (v.key !== city) start();
   if (!starting) stream();
   // the city's own time of day (solar time from its longitude)
-  const hr = (((Date.now() / 3.6e6 + b.lon / 15) % 24) + 24) % 24,
+  const hr = (((Date.now() / 3.6e6 + v.lon / 15) % 24) + 24) % 24,
     night = clamp(nightF(hr), 0, 1),
     dusk = clamp(duskF(hr), 0, 1);
   skyC.copy(skyDay).lerp(skyDusk, dusk).lerp(skyNight, night);
@@ -1067,9 +1202,9 @@ export function frameSite() {
   dome.position.copy(cam.position);
   dome.scale.setScalar((cam.far * 0.9) / 4500); // the dome's radius
   floor.position.set(O.x, bottom - 6, O.z);
-  hq.visible = !!b.site;
-  if (b.site) {
-    const [x, z] = toXZ(b.site.lat, b.site.lon);
+  hq.visible = !!v.hq;
+  if (v.hq) {
+    const [x, z] = toXZ(v.hq.lat, v.hq.lon);
     hq.position.set(x, yAt(x, z), z);
   }
   viewOffset(cam); // centred in the space the side panel leaves
@@ -1078,5 +1213,7 @@ export function frameSite() {
   sun.position.set(O.x - 450, 750, O.z + 300);
   renderer.setClearColor(skyC);
   renderer.render(scene, cam);
-  $('tags').innerHTML = siteReady() ? tags() : '';
+  const pts = v.route && siteReady() && road(...v.route);
+  if (pts) drawRoad(pts);
+  $('tags').innerHTML = siteReady() ? tags(v) : '';
 }

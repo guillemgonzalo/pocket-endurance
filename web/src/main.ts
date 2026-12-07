@@ -30,7 +30,7 @@ import {
 } from './track';
 import {AMAX, buildMap, clampN, drag, drawRoute, earthReady, frameGlobe, paintEarth, renderMapUI} from './globe';
 import {frameGarage, garageReady} from './garage'; // after track and globe: it uses their renderer
-import {frameSite, siteReady, siteView} from './site';
+import {frameSite, siteReady, siteSpot, siteView} from './site';
 /* ================= loop ================= */
 export const skyK = new THREE.Color(255 / 0x8f, 255 / 0xc3, 255 / 0xe8),
   skyDay = new THREE.Color(0x8fc3e8),
@@ -205,7 +205,7 @@ function frame(now: number) {
   const key = showroom()
       ? 'garage'
       : siteView()
-        ? 'site'
+        ? 'site:' + siteSpot().key
         : G.view === 'globe'
           ? 'globe'
           : G.cam === 'map'
@@ -216,7 +216,7 @@ function frame(now: number) {
         ? earthReady()
         : key === 'garage'
           ? garageReady()
-          : key === 'site'
+          : key.startsWith('site')
             ? siteReady()
             : key === 'map' || GROUND.ready();
   if (key !== loadKey) {
@@ -225,8 +225,8 @@ function frame(now: number) {
     $('loadT').textContent =
       key === 'garage'
         ? 'LOADING THE GARAGE'
-        : key === 'site'
-          ? 'LOADING ' + save.base!.n.toUpperCase()
+        : key.startsWith('site')
+          ? 'LOADING ' + siteSpot().n.toUpperCase()
           : key === 'globe'
             ? 'LOADING THE WORLD'
             : 'LOADING SEBRING';
@@ -393,6 +393,7 @@ renderAll();
 requestAnimationFrame(frame);
 window.PE = {
   G,
+  save,
   VC,
   TVS,
   startRace,
