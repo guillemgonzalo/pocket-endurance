@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-07.13",
+    "changes": ["City map: 3D trees on forests and in parks"]
+  },
+  {
     "v": "2026-12-07.12",
     "changes": ["City map: softer, less green countryside, cream houses with terracotta roofs and a grey-blue sea"]
   },

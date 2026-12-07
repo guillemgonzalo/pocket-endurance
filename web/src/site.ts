@@ -21,6 +21,7 @@ const M = 10, // metres per scene unit
   NZ = 2 ** Z,
   SEG = 32, // chunk mesh cells per side
   TEXC = 512, // chunk ground texture, px
+  TREE = 4, // tree grid on it, px (≈ 35 m)
   LOADS = 8, // chunks loading at once
   PAN = 6000, // how far the camera may wander from the centre, units
   CARS_NEAR = 250, // camera distance under which cars are blocks (farther, a pixel each)
@@ -246,6 +247,9 @@ const scene = new THREE.Scene(),
   roadMat = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide}),
   carGeo = new THREE.BoxGeometry(0.46, 0.15, 0.19).translate(0, 0.075, 0), // 4.6 × 1.9 m, x = forward
   carMat = new THREE.MeshLambertMaterial(),
+  // trees: a faceted crown (like Sebring's), on the forest painted on the ground and here and there in parks
+  treeGeo = new THREE.IcosahedronGeometry(0.6, 0).scale(1, 1.25, 1).translate(0, 0.75, 0),
+  treeMat = new THREE.MeshLambertMaterial(),
   skyC = new THREE.Color();
 dome.renderOrder = -1;
 // the team's facilities: a workshop block with an amber roof, where the player taps (save.base.site)
@@ -557,6 +561,42 @@ function paint(c: Chunk, h: Float32Array, base: Feat[], roads: Feat[], infra: Fe
   return tex;
 }
 
+/** A chunk's trees, read off its painted ground: on a grid of TREE px (jittered), where it is forest, and one in
+    six where it is park. */
+function trees(c: Chunk, cv: HTMLCanvasElement) {
+  const d = cv.getContext('2d')!.getImageData(0, 0, TEXC, TEXC).data,
+    fo = new THREE.Color(FOREST).getHex(),
+    pk = new THREE.Color(GRASS[0]).getHex(),
+    at: number[][] = [];
+  for (let y = TREE / 2; y < TEXC; y += TREE)
+    for (let x = TREE / 2; x < TEXC; x += TREE) {
+      const X = c.tx * TEXC + x,
+        Y = c.ty * TEXC + y,
+        px = Math.min(TEXC - 1, Math.floor(x + (hash(X, Y) - 0.5) * TREE)),
+        py = Math.min(TEXC - 1, Math.floor(y + (hash(Y, X) - 0.5) * TREE)),
+        i = (py * TEXC + px) * 4,
+        k = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
+      if (k === fo || (k === pk && hash(X + 7, Y) < 0.17)) at.push([px, py, hash(X, Y + 3)]);
+    }
+  if (!at.length) return []; // (an empty one would build the shared material without instance colours)
+  const m = new THREE.InstancedMesh(treeGeo, treeMat, at.length),
+    m4 = new THREE.Matrix4(),
+    q = new THREE.Quaternion(),
+    up = new THREE.Vector3(0, 1, 0),
+    sv = new THREE.Vector3(),
+    cc = new THREE.Color();
+  at.forEach(([px, py, h], n) => {
+    const gx = (c.tx + px / TEXC) / NZ,
+      gy = (c.ty + py / TEXC) / NZ,
+      [x, z] = mXZ(gx, gy),
+      s = 0.7 + h * 0.7;
+    m4.compose(sv.set(x, ySample(c, gx, gy), z), q.setFromAxisAngle(up, h * 6.3), new THREE.Vector3(s, s, s));
+    m.setMatrixAt(n, m4);
+    m.setColorAt(n, cc.setHSL(0.25 + h * 0.07, 0.35 + h * 0.15, 0.13 + hash(px, py) * 0.07));
+  });
+  return [m];
+}
+
 /** A chunk's ground mesh: (SEG+1)² vertices on the relief, and a skirt hanging from its edges that hides the gaps
     with neighbours whose heights were sampled a pixel apart. */
 function ground(c: Chunk, tex: THREE.Texture) {
@@ -767,7 +807,8 @@ async function load(c: Chunk) {
   c.Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF);
   bottom = Math.min(bottom, ...c.Y);
   const all = roads.flat();
-  c.objs = [ground(c, paint(c, h, base, all, infra)), ...town(c, blds, all), ...streets(c, roads)];
+  const tex = paint(c, h, base, all, infra);
+  c.objs = [ground(c, tex), ...trees(c, tex.image), ...town(c, blds, all), ...streets(c, roads)];
   scene.add(...c.objs);
 }
 
@@ -1032,8 +1073,8 @@ function drop(k: string, c: Chunk) {
   for (const o of c.objs) {
     scene.remove(o);
     const m = o as THREE.Mesh;
+    if (m.geometry === carGeo || m.geometry === treeGeo) continue; // shared
     m.geometry.dispose();
-    if (m.geometry === carGeo) continue;
     if (m.material instanceof THREE.MeshLambertMaterial) {
       m.material.map?.dispose();
       m.material.dispose();
