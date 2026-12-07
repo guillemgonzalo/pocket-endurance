@@ -21,7 +21,7 @@ const M = 10, // metres per scene unit
   NZ = 2 ** Z,
   SEG = 32, // chunk mesh cells per side
   TEXC = 512, // chunk ground texture, px
-  TREE = 4, // tree grid on it, px (≈ 35 m)
+  TREE = 3, // tree grid on it, px (≈ 25 m)
   LOADS = 8, // chunks loading at once
   PAN = 6000, // how far the camera may wander from the centre, units
   CARS_NEAR = 250, // camera distance under which cars are blocks (farther, a pixel each)
@@ -219,7 +219,8 @@ function view(): View {
 }
 export const siteView = () =>
   !!save.base &&
-  ((G.phase === 'paddock' && G.step === 'base' && G.site) || (G.phase === 'trip' && (G.stop || !!tripLeg()?.road)));
+  ((G.phase === 'paddock' && G.step === 'base' && G.site) ||
+    (G.phase === 'trip' && (G.stop || (G.tripMap === '3d' && !!tripLeg()?.road))));
 /** The map's key and name (the loading screen). */
 export const siteSpot = () => {
   const v = view();
