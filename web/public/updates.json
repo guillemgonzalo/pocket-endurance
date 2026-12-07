@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-07.17",
+    "changes": ["Update notice: a long list of changes scrolls, UPDATE and LATER always stay in view"]
+  },
+  {
     "v": "2026-12-07.16",
     "changes": ["Trip 3D view: the map now loads where the truck is, no more empty map after the loading screen"]
   },

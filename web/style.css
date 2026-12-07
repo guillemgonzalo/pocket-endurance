@@ -598,12 +598,15 @@ button:focus-visible,
   padding: 12px;
   z-index: 9;
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto; /* a long list scrolls, the buttons stay in view */
+  max-height: calc(100% - 24px);
   gap: 8px;
 }
 #upd[hidden] {
   display: none;
 }
 #upd ul {
+  overflow-y: auto;
   margin: 0;
   padding-left: 18px;
   color: var(--mute);
