@@ -1,4 +1,8 @@
 [
+  {"v": "2026-12-07.11", "changes": [
+    "Transport route map: the real world (Blue Marble imagery) under the route, in sharp map squares like the globe, with bright green coasts and borders.",
+    "The Transport step no longer shows the base city's \"look around\" hint after visiting the city map."
+  ]},
   {"v": "2026-12-07.10", "changes": [
     "Transport: a flat route map shows your trip while you plan it, each leg traced as its route comes in (real roads for trucks, an arc for the flight); hiring a company frames its leg.",
     "Truck legs are priced by the real road distance from your facilities.",

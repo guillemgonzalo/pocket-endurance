@@ -770,7 +770,7 @@ export function renderTL() {
       kit: 'Choose what you take to the circuit',
       transport: 'Hire the transport to Sebring'
     };
-    h = `<div class="pn hint"><b>${isRaceStep(G.step) ? 'RACE' : 'TEAM'} ${stepNo(G.step)}/${stepsOf(G.step).length}</b>${G.site ? `${esc(save.base!.n)} and its airport: look around` : HINT[G.step]}<span>${raceOn() ? 'The car stays at your base until it reaches Sebring' : 'Then choose the race you will go to'}</span></div>`;
+    h = `<div class="pn hint"><b>${isRaceStep(G.step) ? 'RACE' : 'TEAM'} ${stepNo(G.step)}/${stepsOf(G.step).length}</b>${G.site && G.step === 'base' ? `${esc(save.base!.n)} and its airport: look around` : HINT[G.step]}<span>${raceOn() ? 'The car stays at your base until it reaches Sebring' : 'Then choose the race you will go to'}</span></div>`;
   } else if (G.phase === 'trip') {
     const t = G.trip!;
     h = `<div class="pn" id="race"><div class="rl"><b>${esc(save.base!.code)} → SEB · ${esc(G.trans!.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">Car · gear · ${esc(kitObj().n.toLowerCase())}</span><span class="mu">arrives ${sebClock(t.startMs + (t.hours * 3600000) / MULT())}</span></div></div>`;

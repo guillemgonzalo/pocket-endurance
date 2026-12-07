@@ -3,7 +3,8 @@ import {G, save} from './save';
 /* ================= 2D route map (Transport step) =================
    While the transport is planned: a flat pixel map (Natural Earth borders, web/public/world.js) with the chosen
    mode's legs traced one after another as their routes come in: truck legs along the real road (OSRM, the same
-   requests the trip's 3D map uses later), the flight as a great-circle arc. Tapping a company frames its leg. The
+   requests the trip's 3D map uses later), the flight as a great-circle arc, over the Blue Marble (web/public/earth.jpg
+   and its 22.5° tiles). Tapping a company frames its leg. The
    3D map only loads once the truck leaves. */
 const PX = 2, // screen pixels per map pixel
   TRACE = 1.2; // seconds to trace a leg
@@ -13,6 +14,45 @@ let key = '',
   done: number[] = [], // how much of each leg is traced, 0-1
   box: number[][] | null = null, // [lon min, lon max, lat min, lat max] of each border line
   cam: {lon: number; lat: number; s: number} | null = null; // view centre and pixels per degree, eased
+const DET = 22.5, // the Blue Marble tiles: web/public/earth/<row>_<col>.jpg, row 0 from 90° N, col 0 from 180° W
+  earth = Object.assign(new Image(), {src: 'earth.jpg'}),
+  tiles = new Map<string, HTMLImageElement>();
+/** A detail tile once loaded (asked the first time it is on view). */
+function tile(k: string) {
+  if (!tiles.has(k)) tiles.set(k, Object.assign(new Image(), {src: `earth/${k}.jpg`}));
+  const t = tiles.get(k)!;
+  return t.complete && t.naturalWidth ? t : null;
+}
+/** The part on view of an image covering lon L → L + dw, lat T → T − dh. */
+function paint(
+  x: CanvasRenderingContext2D,
+  P: (la: number, lo: number) => number[],
+  im: HTMLImageElement,
+  L: number,
+  T: number,
+  dw: number,
+  dh: number,
+  vl0: number,
+  vl1: number,
+  va0: number,
+  va1: number
+) {
+  if (!im.complete || !im.naturalWidth) return;
+  const l0 = Math.max(L, vl0),
+    l1 = Math.min(L + dw, vl1),
+    a1 = Math.min(T, va1),
+    a0 = Math.max(T - dh, va0);
+  if (l1 <= l0 || a1 <= a0) return;
+  const fx = im.naturalWidth / dw,
+    fy = im.naturalHeight / dh,
+    sx = Math.floor((l0 - L) * fx),
+    sy = Math.floor((T - a1) * fy),
+    sw = Math.ceil((l1 - L) * fx) - sx,
+    sh = Math.ceil((T - a0) * fy) - sy,
+    [px, py] = P(T - sy / fy, L + sx / fx),
+    [qx, qy] = P(T - (sy + sh) / fy, L + (sx + sw) / fx);
+  x.drawImage(im, sx, sy, sw, sh, px, py, qx - px, qy - py);
+}
 /** A great-circle arc, [lat, lon]. */
 function arc(a: LatLon, b: LatLon) {
   const r = Math.PI / 180,
@@ -93,7 +133,7 @@ export function frameRouteMap(dt: number) {
     to = {
       lon: (lo0 + lo1) / 2,
       lat: (la0 + la1) / 2,
-      s: Math.min(aw / Math.max(0.05, (lo1 - lo0) * k), ah / Math.max(0.05, la1 - la0), 4000)
+      s: Math.min(aw / Math.max(0.05, (lo1 - lo0) * k), ah / Math.max(0.05, la1 - la0), 600) // ponytail: zoom stops at 10 map px per Blue Marble cell
     };
   if (!cam) cam = {...to};
   const e = Math.min(1, dt * 4);
@@ -104,7 +144,26 @@ export function frameRouteMap(dt: number) {
     cx = (W - sw / PX) / 2,
     cy = H * 0.56, // a bit low: the step's card is at the top left
     P = (la: number, lo: number) => [cx + (lo - C.lon) * k * C.s, cy - (la - C.lat) * C.s];
+  const vl0 = C.lon - cx / (k * C.s),
+    vl1 = C.lon + (W - cx) / (k * C.s),
+    va0 = C.lat - (H - cy) / C.s,
+    va1 = C.lat + cy / C.s;
+  // the Blue Marble, sharp cells like the globe: the whole-world image, then the 22.5° tiles on view as they load
   x.fillStyle = '#0c1820';
+  x.fillRect(0, 0, W, H);
+  x.imageSmoothingEnabled = false;
+  for (const off of [-360, 0, 360]) {
+    paint(x, P, earth, -180 + off, 90, 360, 180, vl0, vl1, va0, va1);
+    for (let r = 0; r < 8; r++)
+      for (let c = 0; c < 16; c++) {
+        const L = -180 + c * DET + off,
+          T = 90 - r * DET;
+        if (L > vl1 || L + DET < vl0 || T < va0 || T - DET > va1) continue;
+        const t = tile(r + '_' + c);
+        if (t) paint(x, P, t, L, T, DET, DET, vl0, vl1, va0, va1);
+      }
+  }
+  x.fillStyle = 'rgba(8, 16, 24, 0.3)'; // a bit darker: the route stands out
   x.fillRect(0, 0, W, H);
   // borders and coasts on view (and one turn of the world either side, for routes past ±180)
   box ||= WORLD.borders.map(l => {
@@ -112,11 +171,7 @@ export function frameRouteMap(dt: number) {
       ys = l.map(p => p[1]);
     return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
   });
-  const vl0 = C.lon - cx / (k * C.s),
-    vl1 = C.lon + (W - cx) / (k * C.s),
-    va0 = C.lat - (H - cy) / C.s,
-    va1 = C.lat + cy / C.s;
-  x.strokeStyle = '#2f8f55';
+  x.strokeStyle = '#46f07a';
   x.lineWidth = 1;
   x.setLineDash([]);
   x.beginPath();
