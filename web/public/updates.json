@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-07.15",
+    "changes": ["Side panel: the tab on its edge folds it away to see the whole map, and brings it back"]
+  },
+  {
     "v": "2026-12-07.14",
     "changes": [
       "Trip: choose 3D (follow the cargo on the map) or ROUTE (the route map, with the cargo moving along it)",

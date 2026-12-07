@@ -263,11 +263,21 @@ export function renderSide() {
   const side = $('side');
   if (G.phase === 'race') {
     side.hidden = !G.showBoard;
+    $('sideT').hidden = true;
     if (G.showBoard) renderBoard();
     return;
   }
-  side.hidden = false;
-  const intro = isIntro(); // new game: a card over the turning car, then the side panel over the globe
+  const intro = isIntro(), // new game: a card over the turning car, then the side panel over the globe
+    t = $('sideT');
+  side.hidden = G.sideOff && !intro;
+  t.hidden = intro;
+  t.textContent = innerWidth > 760 ? (G.sideOff ? '‹' : '›') : G.sideOff ? '˄' : '˅'; // phones: the panel is at the bottom
+  t.ariaLabel = G.sideOff ? 'Show the panel' : 'Hide the panel';
+  t.onclick = () => {
+    G.sideOff = !G.sideOff;
+    localStorage.setItem('pe-side', G.sideOff ? '1' : '0');
+    renderAll();
+  };
   side.classList.toggle('intro', intro);
   if (G.phase === 'results') return renderResults();
   const lv = G.unlock ? 2 : licLevel(),
