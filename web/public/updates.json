@@ -1,5 +1,11 @@
 [
   {
+    "v": "2026-12-07.19",
+    "changes": [
+      "3D map: zooming right in on the truck no longer slices buildings or the ground away; cars and the truck shrink a little close up"
+    ]
+  },
+  {
     "v": "2026-12-07.18",
     "changes": [
       "Flying the car: pick the departure airport near your base and the arrival airport near Sebring (Orlando, Tampa, Fort Myers, Sarasota); each changes the truck and flight distances, the time and the price",
