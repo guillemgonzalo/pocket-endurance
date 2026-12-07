@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import {PMTiles} from 'pmtiles';
 import {VectorTile} from '@mapbox/vector-tile';
 import {PbfReader} from 'pbf';
-import {$, CIRCUIT, KM, esc, km0, legEnds, legsOf, modes, type LatLon, type Spot} from './data';
+import {$, CIRCUIT, KM, esc, km0, legEnds, legsOf, modes, tripLeg, type LatLon, type Spot} from './data';
 import {G, duskF, nightF, persist, save} from './save';
 import {renderer, sky} from './track';
 import {renderAll, skyDay, skyDusk, skyK, skyNight, viewOffset} from './main';
@@ -124,6 +124,7 @@ type View = LatLon & {
   route?: [LatLon, LatLon];
   hq?: LatLon;
   pick?: boolean;
+  follow?: number; // a truck on the route, this far along it (0-1), with a chase camera
 };
 const apLL = (code: string) => {
   const a = AIRPORTS.ap.find(x => x[2] === code);
@@ -172,6 +173,28 @@ function view(): View {
       ]
     };
   }
+  const k = G.phase === 'trip' && G.trans ? tripLeg() : null;
+  if (k?.road) {
+    // the cargo on a truck leg: the truck along its road route
+    const [f, t] = legEnds(b, G.trans!.kind, k.i),
+      home = k.i === 0 && !!b.site;
+    return {
+      key: `trip:${G.trans!.kind}${k.i}:${f.lat},${f.lon}`,
+      lat: f.lat,
+      lon: f.lon,
+      n: f.n,
+      cc: f.cc,
+      ap: f.ap || t.ap || b.ap,
+      span: 300,
+      pins: [
+        {...f, cls: home ? 'a' : 'w', text: home ? esc(team) : esc(f.n.toUpperCase())},
+        {...t, cls: '', text: esc(t.n.toUpperCase())}
+      ],
+      route: [f, t],
+      hq: home ? b.site : undefined,
+      follow: k.p
+    };
+  }
   if (G.phase === 'paddock' && G.step === 'transport' && G.leg >= 0) {
     // a truck leg: from its start, the road route to its end
     const [f, t] = legEnds(b, G.mode, G.leg),
@@ -217,7 +240,7 @@ function view(): View {
 export const siteView = () =>
   !!save.base &&
   ((G.phase === 'paddock' && G.step === 'base' && G.site) ||
-    (G.phase === 'trip' && G.stop) ||
+    (G.phase === 'trip' && (G.stop || !!tripLeg()?.road)) ||
     (G.phase === 'paddock' && G.step === 'transport' && modes(save.base).includes(G.mode) && !!G.co[G.leg]));
 /** The map's key and name (the loading screen). */
 export const siteSpot = () => {
@@ -262,7 +285,20 @@ hq.add(
     new THREE.MeshLambertMaterial({color: 0xf0b43c})
   )
 );
-scene.add(sun, sun.target, hemi, dome, floor, hq);
+// the cargo's truck: a white trailer and an amber cab, shown 3× its size like the cars (x = forward)
+const truck = new THREE.Group();
+truck.add(
+  new THREE.Mesh(
+    new THREE.BoxGeometry(1.36, 0.4, 0.26).translate(-0.2, 0.26, 0),
+    new THREE.MeshLambertMaterial({color: 0xf2f2ee})
+  ),
+  new THREE.Mesh(
+    new THREE.BoxGeometry(0.26, 0.32, 0.26).translate(0.64, 0.2, 0),
+    new THREE.MeshLambertMaterial({color: 0xf0b43c})
+  )
+);
+truck.scale.setScalar(3);
+scene.add(sun, sun.target, hemi, dome, floor, hq, truck);
 scene.fog = fog;
 
 let city = '', // the city the chunks belong to
@@ -1079,7 +1115,13 @@ async function start() {
   // city and airport in the frame, in the width the side panel leaves
   const vw = $('side').getBoundingClientRect().left || innerWidth,
     fit = (span * 1.4) / (2 * Math.tan((cam.fov * RAD) / 2) * Math.min(1, vw / innerHeight));
-  Object.assign(O, {x: 0, z: 0, d: clamp(fit, 300, 4000), yaw: Math.PI / 2, pitch: 0.45});
+  Object.assign(
+    O,
+    v.follow === undefined
+      ? {x: 0, z: 0, d: clamp(fit, 300, 4000), yaw: Math.PI / 2, pitch: 0.45}
+      : {x: 0, z: 0, d: 15, yaw: 0, pitch: 0.3} // chase: yaw is from behind the truck
+  );
+  head = NaN;
   // heights from the lowest land at the centre
   const [gx, gy] = xzM(0, 0),
     h = await elevation(Math.floor(gx * NZ), Math.floor(gy * NZ));
@@ -1090,7 +1132,7 @@ async function start() {
 
 /* left drag = orbit, right drag (or Shift) = pan, wheel or pinch = distance */
 export function siteDrag(dx: number, dy: number, pan: boolean) {
-  if (pan) {
+  if (pan && cur?.follow === undefined) {
     const s = (O.d * 2 * Math.tan((cam.fov * RAD) / 2)) / innerHeight,
       fx = -Math.cos(O.yaw),
       fz = -Math.sin(O.yaw),
@@ -1102,7 +1144,7 @@ export function siteDrag(dx: number, dy: number, pan: boolean) {
     O.pitch = clamp(O.pitch + dy * 0.006, 0.2, 1.5);
   }
 }
-export const siteZoom = (f: number) => (O.d = clamp(O.d / f, 60, 4000));
+export const siteZoom = (f: number) => (O.d = clamp(O.d / f, cur?.follow === undefined ? 60 : 6, 4000));
 
 const tmp = new THREE.Vector3();
 let last = 0;
@@ -1137,30 +1179,71 @@ function road(f: LatLon, t: LatLon) {
 }
 /** A route on the route overlay (sized and cleared by the globe's drawRoute): amber dashes, like on the globe, up
     to the haze. */
-function drawRoad(pts: number[][]) {
+type At = ReturnType<typeof along>;
+/** A route (scene units) on the route overlay (sized and cleared by the globe's drawRoute), up to the haze: amber
+    dashes, like on the globe; with a truck on it, white behind it and a gap around it so the line doesn't cover it. */
+function drawRoad(xz: number[][], gap?: [At, At]) {
   const c = $('route') as HTMLCanvasElement,
     x = c.getContext('2d')!,
-    R = reach() * 0.95;
-  x.beginPath();
-  x.setLineDash([4, 3]);
-  x.strokeStyle = '#f6b83c';
+    R = reach() * 0.7,
+    run = (line: number[][], col: string, dash: number[]) => {
+      x.beginPath();
+      x.setLineDash(dash);
+      x.strokeStyle = col;
+      let pen = false;
+      for (const [px, pz] of line) {
+        tmp.set(px, yAt(px, pz) + 0.3, pz).project(cam);
+        if (Math.hypot(px - O.x, pz - O.z) > R || tmp.z > 1) {
+          pen = false;
+          continue;
+        }
+        const sx = ((tmp.x + 1) / 2) * c.width,
+          sy = ((1 - tmp.y) / 2) * c.height;
+        if (pen) x.lineTo(sx, sy);
+        else x.moveTo(sx, sy);
+        pen = true;
+      }
+      x.stroke();
+    };
   x.lineWidth = 2;
   x.lineJoin = 'round';
-  let pen = false;
-  for (const [la, lo] of pts) {
-    const [px, pz] = toXZ(la, lo);
-    tmp.set(px, yAt(px, pz) + 0.3, pz).project(cam);
-    if (Math.hypot(px - O.x, pz - O.z) > R || tmp.z > 1) {
-      pen = false;
-      continue;
-    }
-    const sx = ((tmp.x + 1) / 2) * c.width,
-      sy = ((1 - tmp.y) / 2) * c.height;
-    if (pen) x.lineTo(sx, sy);
-    else x.moveTo(sx, sy);
-    pen = true;
+  if (!gap) return run(xz, '#f6b83c', [4, 3]);
+  const [b, a] = gap;
+  run([[a.x, a.z], ...xz.slice(a.i + 1)], '#f6b83c', [4, 3]);
+  run([...xz.slice(0, b.i + 1), [b.x, b.z]], '#ffffff', []);
+}
+
+let path: {pts: number[][]; key: string; xz: number[][]; cum: number[]} | null = null, // the route in scene units
+  head = NaN; // the chase camera's heading, eased
+/** A route in scene units, with the distance along it at each point (kept for the route on screen). */
+function xzOf(pts: number[][]) {
+  if (path?.pts !== pts || path.key !== city) {
+    const xz = pts.map(([la, lo]) => toXZ(la, lo)),
+      cum = [0];
+    for (let i = 1; i < xz.length; i++)
+      cum.push(cum[i - 1] + Math.hypot(xz[i][0] - xz[i - 1][0], xz[i][1] - xz[i - 1][1]));
+    path = {pts, key: city, xz, cum};
   }
-  x.stroke();
+  return path;
+}
+/** The point d units along a route: x, z, heading and the index of the route point just behind it. */
+function along(pts: number[][], d: number) {
+  const {xz, cum} = xzOf(pts);
+  d = clamp(d, 0, cum[cum.length - 1]);
+  let lo = 0,
+    hi = cum.length - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (cum[m] <= d) lo = m;
+    else hi = m;
+  }
+  let ahead = hi;
+  while (ahead < cum.length - 1 && cum[ahead] < d + 30) ahead++; // heading toward the road 30 units ahead
+  const u = (d - cum[lo]) / (cum[hi] - cum[lo] || 1),
+    x = xz[lo][0] + (xz[hi][0] - xz[lo][0]) * u,
+    z = xz[lo][1] + (xz[hi][1] - xz[lo][1]) * u,
+    [tx, tz] = Math.hypot(xz[ahead][0] - x, xz[ahead][1] - z) > 1 ? xz[ahead] : xz[hi];
+  return {x, z, yaw: Math.atan2(tz - z, tx - x), i: lo};
 }
 
 export function frameSite() {
@@ -1180,19 +1263,37 @@ export function frameSite() {
   hemi.intensity = 0.6 - night * 0.42;
   buildMat.color.setScalar(1 - night * 0.8 - dusk * 0.15);
   roadMat.color.copy(buildMat.color);
-  const now = performance.now();
-  drive(Math.min(0.1, (now - last) / 1000));
+  const now = performance.now(),
+    dt = Math.min(0.1, (now - last) / 1000),
+    pts = v.route && road(...v.route);
+  drive(dt);
   last = now;
+  // the truck: the orbit's centre, the camera behind it (drag turns around it)
+  let gap: [At, At] | undefined;
+  truck.visible = v.follow !== undefined;
+  if (v.follow !== undefined) {
+    const d = pts ? v.follow * xzOf(pts).cum.at(-1)! : 0,
+      t = pts ? along(pts, d) : {x: 0, z: 0, yaw: isNaN(head) ? 0 : head, i: 0};
+    if (pts) gap = [along(pts, d - 4), along(pts, d + 4)];
+    head = isNaN(head)
+      ? t.yaw
+      : head + Math.atan2(Math.sin(t.yaw - head), Math.cos(t.yaw - head)) * Math.min(1, dt * 1.5);
+    O.x = t.x;
+    O.z = t.z;
+    truck.position.set(t.x, yAt(t.x, t.z), t.z);
+    truck.rotation.y = -head;
+  }
   glowMat.opacity = clamp(night * 1.2 + dusk * 0.3, 0, 1);
   glowMat.visible = glowMat.opacity > 0.02;
   cam.aspect = innerWidth / innerHeight;
   const p = O.pitch,
     gy = yAt(O.x, O.z),
-    R = reach();
+    R = reach(),
+    yaw = O.yaw + (v.follow === undefined ? 0 : head + Math.PI);
   cam.position.set(
-    O.x + Math.cos(O.yaw) * Math.cos(p) * O.d,
+    O.x + Math.cos(yaw) * Math.cos(p) * O.d,
     gy + Math.sin(p) * O.d,
-    O.z + Math.sin(O.yaw) * Math.cos(p) * O.d
+    O.z + Math.sin(yaw) * Math.cos(p) * O.d
   );
   cam.lookAt(O.x, gy, O.z);
   cam.far = R * 1.5 + O.d * 2;
@@ -1213,7 +1314,6 @@ export function frameSite() {
   sun.position.set(O.x - 450, 750, O.z + 300);
   renderer.setClearColor(skyC);
   renderer.render(scene, cam);
-  const pts = v.route && siteReady() && road(...v.route);
-  if (pts) drawRoad(pts);
+  if (pts && siteReady()) drawRoad(xzOf(pts).xz, gap);
   $('tags').innerHTML = siteReady() ? tags(v) : '';
 }

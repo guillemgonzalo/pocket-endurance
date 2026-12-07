@@ -166,6 +166,21 @@ export function legEnds(b: Base, mode: string, i: number): [Spot, Spot] {
     [apt(CIRCUIT.ap, CIRCUIT.cc), track]
   ][i] as [Spot, Spot];
 }
+/** The trip's current leg and how far along it is (0-1). The first leg starts at departure and the last one ends at
+    arrival: a delay stretches a one-leg trip, or the wait between legs (customs). */
+export function tripLeg() {
+  const t = G.trip,
+    L = G.trans?.legs;
+  if (!t || !L) return null;
+  const e = t.p * t.hours,
+    n = L.length;
+  for (let i = 0, a = 0; i < n; a += L[i++].h) {
+    const s = i === n - 1 && n > 1 ? t.hours - L[i].h : a,
+      h = n === 1 ? t.hours : L[i].h;
+    if (e < s + h || i === n - 1) return {i, p: Math.min(1, Math.max(0, (e - s) / h)), road: L[i].kind === 'road'};
+  }
+  return null;
+}
 export function plan(): Trans | null {
   // the hired transport, or null while a leg is missing
   const b = save.base;
