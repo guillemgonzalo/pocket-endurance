@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import {PMTiles} from 'pmtiles';
 import {VectorTile} from '@mapbox/vector-tile';
 import {PbfReader} from 'pbf';
-import {$, KM, esc, km0} from './data';
+import {$, KM, esc, km0, type Base} from './data';
 import {G, duskF, nightF, persist, save} from './save';
 import {renderer, sky} from './track';
 import {renderAll, skyDay, skyDusk, skyK, skyNight, viewOffset} from './main';
@@ -110,7 +110,18 @@ const M = 10, // metres per scene unit
     )
   );
 
-export const siteView = () => G.phase === 'paddock' && G.step === 'base' && G.site && !!save.base;
+export const siteView = () =>
+  (G.phase === 'paddock' && G.step === 'base' && G.site && !!save.base) || (G.phase === 'trip' && G.stop);
+/** Orlando and its airport (KMCO), where a flown cargo lands: as a base, so the map is built the same way. */
+const orlando = (): Base => {
+  const c = CITIES.c.find(x => x[0] === 'Orlando' && x[5] === 'KMCO'),
+    a = AIRPORTS.ap.find(x => x[2] === 'KMCO')!;
+  return c
+    ? {n: c[0], cc: c[1], lat: c[2], lon: c[3], road: 0, ap: 'KMCO', apKm: c[6], code: 'KMCO'}
+    : {n: 'Orlando', cc: 'United States', lat: a[0], lon: a[1], road: 0, ap: 'KMCO', apKm: 0, code: 'KMCO'};
+};
+/** The place on the map: the cargo's stop during a trip, otherwise the team's base. */
+const place = () => (G.phase === 'trip' && G.stop ? orlando() : save.base!);
 
 const scene = new THREE.Scene(),
   cam = new THREE.PerspectiveCamera(50, 1, 5, 40000),
@@ -164,7 +175,7 @@ let city = '', // the city the chunks belong to
 const O = {x: 0, z: 0, d: 1000, yaw: Math.PI / 2, pitch: 0.45}; // orbit: centre, distance, angles
 /** A tap on the city map at screen point (x, y): the team's facilities go on the ground there. */
 export function sitePick(x: number, y: number) {
-  if (!siteReady()) return;
+  if (!siteReady() || G.stop) return; // facilities only at the base
   ndc.set((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2);
   ray.setFromCamera(ndc, cam);
   const hit = ray.intersectObjects([...chunks.values()].filter(c => c.Y).map(c => c.objs[0]))[0];
@@ -175,7 +186,7 @@ export function sitePick(x: number, y: number) {
   renderAll();
 }
 
-export const siteReady = () => ready && city === `${save.base!.lat},${save.base!.lon}`;
+export const siteReady = () => ready && city === `${place().lat},${place().lon}`;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 /* Places: scene x, z (units, local around the centre) ↔ web mercator (0-1 of the world) */
@@ -706,7 +717,7 @@ function streets(c: Chunk, roads: Feat[][]) {
     lanes: Lane[] = [],
     cars: [Lane, number, number][] = [], // lane, distance, speed
     k = new THREE.Color(),
-    side = LEFT.has(save.base!.cc) ? -1 : 1;
+    side = LEFT.has(place().cc) ? -1 : 1;
   roads.forEach((fs, ti) => {
     const t14x = c.tx * 2 + (ti & 1),
       t14y = c.ty * 2 + (ti >> 1);
@@ -947,7 +958,7 @@ function stream() {
 
 /** A new city: drop everything and start again around it. */
 async function start() {
-  const b = save.base!,
+  const b = place(),
     key = `${b.lat},${b.lon}`,
     a = AIRPORTS.ap.find(x => x[2] === b.ap);
   starting = true;
@@ -960,10 +971,15 @@ async function start() {
   tones = 0;
   seed = Math.round(b.lat * 37 + b.lon * 101) % 997;
   const d = a ? KM(b, {lat: a[0], lon: a[1]}) : 99; // straight line, km
-  // city and airport together when close, otherwise the city
-  ctr = d < 30 ? {lat: (b.lat + a![0]) / 2, lon: (b.lon + a![1]) / 2} : {lat: b.lat, lon: b.lon};
+  // a cargo stop: the airport itself; a base: city and airport together when close, otherwise the city
+  ctr =
+    G.stop && a
+      ? {lat: a[0], lon: a[1]}
+      : d < 30
+        ? {lat: (b.lat + a![0]) / 2, lon: (b.lon + a![1]) / 2}
+        : {lat: b.lat, lon: b.lon};
   ap = {code: b.ap, lat: a ? a[0] : b.lat, lon: a ? a[1] : b.lon, km: b.apKm, far: d >= 30};
-  span = d < 30 ? (d * 1000) / M : 1200;
+  span = G.stop ? 450 : d < 30 ? (d * 1000) / M : 1200;
   // city and airport in the frame, in the width the side panel leaves
   const vw = $('side').getBoundingClientRect().left || innerWidth,
     fit = (span * 1.4) / (2 * Math.tan((cam.fov * RAD) / 2) * Math.min(1, vw / innerHeight));
@@ -995,7 +1011,7 @@ export const siteZoom = (f: number) => (O.d = clamp(O.d / f, 60, 4000));
 const tmp = new THREE.Vector3();
 let last = 0;
 function tags() {
-  const b = save.base!,
+  const b = place(),
     tag = (x: number, z: number, cls: string, text: string) => {
       tmp.set(x, yAt(x, z), z).project(cam);
       if (tmp.z > 1) return '';
@@ -1013,7 +1029,7 @@ function tags() {
 }
 
 export function frameSite() {
-  const b = save.base!;
+  const b = place();
   if (`${b.lat},${b.lon}` !== city) start();
   if (!starting) stream();
   // the city's own time of day (solar time from its longitude)

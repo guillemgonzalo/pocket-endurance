@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-07.6", "changes": [
+    "Flying the car: a strike at Orlando airport now hits when the plane lands there, and the airport opens in 3D (like your base city map) while you decide."
+  ]},
   {"v": "2026-12-07.5", "changes": [
     "Base city map: no more light bands along the edges of the ground tiles (they showed most on the sea)."
   ]},
