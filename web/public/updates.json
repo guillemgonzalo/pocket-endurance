@@ -1,124 +1,214 @@
 [
-  {"v": "2026-12-07.11", "changes": [
-    "Transport route map: the real world (Blue Marble imagery) under the route, in sharp map squares like the globe, with bright green coasts and borders.",
-    "The Transport step no longer shows the base city's \"look around\" hint after visiting the city map."
-  ]},
-  {"v": "2026-12-07.10", "changes": [
-    "Transport: a flat route map shows your trip while you plan it, each leg traced as its route comes in (real roads for trucks, an arc for the flight); hiring a company frames its leg.",
-    "Truck legs are priced by the real road distance from your facilities.",
-    "The 3D map now only opens once the truck sets off."
-  ]},
-  {"v": "2026-12-07.9", "changes": [
-    "Trip: while your car is on a truck (by road, or to and from the airports when flying), the 3D map follows the truck along its real road, white behind it and amber ahead; drag to look around, scroll to zoom."
-  ]},
-  {"v": "2026-12-07.8", "changes": [
-    "Transport: hiring a truck leg opens the 3D map with its real road route (from your facilities to the airport, or from Orlando airport toward Sebring)."
-  ]},
-  {"v": "2026-12-07.7", "changes": [
-    "Transport: first pick road or air, then hire that route's legs. Tap the chosen mode to change it."
-  ]},
-  {"v": "2026-12-07.6", "changes": [
-    "Flying the car: a strike at Orlando airport now hits when the plane lands there, and the airport opens in 3D (like your base city map) while you decide.",
-    "Travel incidents no longer pop up after the car has reached the circuit (with Skip trip): the car waits until you answer."
-  ]},
-  {"v": "2026-12-07.5", "changes": [
-    "Base city map: no more light bands along the edges of the ground tiles (they showed most on the sea)."
-  ]},
-  {"v": "2026-12-07.4", "changes": [
-    "Base step: on the city map, tap where your team's facilities will stand; a workshop with an amber roof goes there, tap elsewhere to move it. Continue waits until they are placed."
-  ]},
-  {"v": "2026-12-07.3", "changes": [
-    "Base city map: cars keep one size as you zoom (a bit bigger up close); from afar each one is a single headlight pixel.",
-    "Base city map: cars no longer pop in and out: at the end of a street they drive on into the next one, picking a way at junctions, or turn round at a dead end."
-  ]},
-  {"v": "2026-12-07.2", "changes": [
-    "Base city map: buildings are solid again, with roofs; before, some walls and every roof were missing, so they looked hollow."
-  ]},
-  {"v": "2026-12-07.1", "changes": [
-    "Base city map: ground still loading shows as plain land instead of empty sky, and more of it loads at once."
-  ]},
-  {"v": "2026-12-06.4", "changes": [
-    "Base city map: the ground now builds itself around wherever you look, a few kilometres at a time, so you can pan across the whole city and its surroundings.",
-    "Base city map: every street drawn sharp at its real width, from motorways to side streets, with block cars driving on them (on the left where the country does), head and tail lights at night."
-  ]},
-  {"v": "2026-12-06.3", "changes": [
-    "Base step, second part: after picking your city, Continue opens a 3D map of it and its nearest large airport, built from the open Overture map: real relief, coast and islands, parks and woods, rivers, roads, the airport layout and every building at its height, lit by the city's real local time (windows, streetlights and runway lights at night); drag to orbit, right-drag or Shift to pan, scroll or pinch to zoom."
-  ]},
-  {"v": "2026-12-06.2", "changes": [
-    "Class step in the garage: pick your class and your chassis and watch it turn in your livery; drag to look around it, scroll or pinch to zoom.",
-    "Each class (except the spec LMP2) has five chassis with small trade-offs in pace, tyres, fuel and reliability; rivals race all of them."
-  ]},
-  {"v": "2026-12-06.1", "changes": [
-    "Cars on the circuit are real 3D models at their true size (five prototypes in GTP, one in LMP2, five GT3s in GTD and GTD PRO, mixed across the grid), in their class colour; yours in your livery."
-  ]},
-  {"v": "2026-12-05.8", "changes": [
-    "The prototype in the garage is rebuilt after a modern hybrid prototype: low splitter, vertical light blades, bubble canopy, fin and a high rear wing."
-  ]},
-  {"v": "2026-12-05.7", "changes": [
-    "Only the MENU button stays at the top left (Team is in the menu), and it shows once your team is named."
-  ]},
-  {"v": "2026-12-05.6", "changes": [
-    "Setting up the team is Base, Class and Drivers; then the new Races screen (from the menu too) has Entry, Kit and Transport."
-  ]},
-  {"v": "2026-12-05.5", "changes": [
-    "A new game opens in the garage: name your team under the top class car (GTP) turning on its stand, then the world loads to pick your base."
-  ]},
-  {"v": "2026-12-05.4", "changes": [
-    "The side panel shows your base city's name next to your team name, instead of the airport code.",
-    "The team and its principal are named once, on the first card: the Team step is no longer in the side panel, and the steps now count from Base (1 of 6).",
-    "Picking a city from the list centres it on the globe, and the list no longer repeats the airport code in a box on the left."
-  ]},
-  {"v": "2026-12-05.3", "changes": [
-    "A new game starts with a card in the middle of the screen to name your team, over the globe; the side panel comes in when you pick your base."
-  ]},
-  {"v": "2026-12-05.2", "changes": [
-    "Turning the globe while zoomed in no longer stutters: detail tiles build about 3 times faster and one per frame."
-  ]},
-  {"v": "2026-12-05.1", "changes": [
-    "Picking your base: from far away the globe shows country capitals, zooming in adds state and province capitals, then every other city."
-  ]},
-  {"v": "2026-12-04.5", "changes": [
-    "City markers on the globe: an empty square for a city, a dot for a state or province capital, a full square for a country capital.",
-    "Your pick gets amber corners, and your car shows without a box."
-  ]},
-  {"v": "2026-12-04.4", "changes": [
-    "A loading screen covers the game until the globe or Sebring is ready, so the globe no longer shows up white."
-  ]},
-  {"v": "2026-12-04.3", "changes": [
-    "The world map is always the globe: the flat map is gone from Map layers."
-  ]},
-  {"v": "2026-12-04.2", "changes": [
-    "Picking a city or an option no longer scrolls the side list back to the top, and the city search keeps its text."
-  ]},
-  {"v": "2026-12-04.1", "changes": [
-    "Dragging left or right in the AERIAL and CHASE cameras now turns the view the way you drag."
-  ]},
-  {"v": "2026-12-03.1", "changes": [
-    "The ground around Sebring no longer has dark and pale blotches over it."
-  ]},
-  {"v": "2026-12-01.6", "changes": [
-    "The globe is now pixel art: zooming in shows sharp map squares instead of a blurry photo.",
-    "Borders are drawn as map squares too; zooming out, squares group together so the map stays pixel art.",
-    "Zoom stops once there is no more detail to see, and the camera always looks straight down.",
-    "Circuits no longer appear on the globe.",
-    "The route to Sebring is drawn in thick map pixels and flights lie flat on the map.",
-    "Spinning the globe keeps north up, however you drag it.",
-    "Map squares stay square near the poles, without stretched stripes.",
-    "City names on the globe never overlap.",
-    "Borders stay thin lines when zoomed out; tiny islands appear as you zoom in.",
-    "The globe has a blue atmosphere glow on its edge.",
-    "The globe stays still: it only turns when you drag it.",
-    "Zooming with the mouse wheel or a pinch goes towards the pointer."
-  ]},
-  {"v": "2026-12-01.5", "changes": [
-    "New career flow in seven steps: team, base, class, drivers, entry, kit and transport.",
-    "A new game asks for your team name and your team principal.",
-    "Sebring only shows up once you choose the race.",
-    "Pick your base by tapping a city on the map.",
-    "Hire a trucking company, or by air a truck, an airline and another truck.",
-    "Your car stays at your base until it reaches Sebring."
-  ]},
-  {"v": "2026-12-01.4", "changes": ["Fixed a black screen when loading a race saved before the English version."]},
+  {
+    "v": "2026-12-07.12",
+    "changes": ["City map: softer, less green countryside, cream houses with terracotta roofs and a grey-blue sea"]
+  },
+  {
+    "v": "2026-12-07.11",
+    "changes": [
+      "Transport route map: the real world (Blue Marble imagery) under the route, in sharp map squares like the globe, with bright green coasts and borders.",
+      "The Transport step no longer shows the base city's \"look around\" hint after visiting the city map."
+    ]
+  },
+  {
+    "v": "2026-12-07.10",
+    "changes": [
+      "Transport: a flat route map shows your trip while you plan it, each leg traced as its route comes in (real roads for trucks, an arc for the flight); hiring a company frames its leg.",
+      "Truck legs are priced by the real road distance from your facilities.",
+      "The 3D map now only opens once the truck sets off."
+    ]
+  },
+  {
+    "v": "2026-12-07.9",
+    "changes": [
+      "Trip: while your car is on a truck (by road, or to and from the airports when flying), the 3D map follows the truck along its real road, white behind it and amber ahead; drag to look around, scroll to zoom."
+    ]
+  },
+  {
+    "v": "2026-12-07.8",
+    "changes": [
+      "Transport: hiring a truck leg opens the 3D map with its real road route (from your facilities to the airport, or from Orlando airport toward Sebring)."
+    ]
+  },
+  {
+    "v": "2026-12-07.7",
+    "changes": ["Transport: first pick road or air, then hire that route's legs. Tap the chosen mode to change it."]
+  },
+  {
+    "v": "2026-12-07.6",
+    "changes": [
+      "Flying the car: a strike at Orlando airport now hits when the plane lands there, and the airport opens in 3D (like your base city map) while you decide.",
+      "Travel incidents no longer pop up after the car has reached the circuit (with Skip trip): the car waits until you answer."
+    ]
+  },
+  {
+    "v": "2026-12-07.5",
+    "changes": ["Base city map: no more light bands along the edges of the ground tiles (they showed most on the sea)."]
+  },
+  {
+    "v": "2026-12-07.4",
+    "changes": [
+      "Base step: on the city map, tap where your team's facilities will stand; a workshop with an amber roof goes there, tap elsewhere to move it. Continue waits until they are placed."
+    ]
+  },
+  {
+    "v": "2026-12-07.3",
+    "changes": [
+      "Base city map: cars keep one size as you zoom (a bit bigger up close); from afar each one is a single headlight pixel.",
+      "Base city map: cars no longer pop in and out: at the end of a street they drive on into the next one, picking a way at junctions, or turn round at a dead end."
+    ]
+  },
+  {
+    "v": "2026-12-07.2",
+    "changes": [
+      "Base city map: buildings are solid again, with roofs; before, some walls and every roof were missing, so they looked hollow."
+    ]
+  },
+  {
+    "v": "2026-12-07.1",
+    "changes": [
+      "Base city map: ground still loading shows as plain land instead of empty sky, and more of it loads at once."
+    ]
+  },
+  {
+    "v": "2026-12-06.4",
+    "changes": [
+      "Base city map: the ground now builds itself around wherever you look, a few kilometres at a time, so you can pan across the whole city and its surroundings.",
+      "Base city map: every street drawn sharp at its real width, from motorways to side streets, with block cars driving on them (on the left where the country does), head and tail lights at night."
+    ]
+  },
+  {
+    "v": "2026-12-06.3",
+    "changes": [
+      "Base step, second part: after picking your city, Continue opens a 3D map of it and its nearest large airport, built from the open Overture map: real relief, coast and islands, parks and woods, rivers, roads, the airport layout and every building at its height, lit by the city's real local time (windows, streetlights and runway lights at night); drag to orbit, right-drag or Shift to pan, scroll or pinch to zoom."
+    ]
+  },
+  {
+    "v": "2026-12-06.2",
+    "changes": [
+      "Class step in the garage: pick your class and your chassis and watch it turn in your livery; drag to look around it, scroll or pinch to zoom.",
+      "Each class (except the spec LMP2) has five chassis with small trade-offs in pace, tyres, fuel and reliability; rivals race all of them."
+    ]
+  },
+  {
+    "v": "2026-12-06.1",
+    "changes": [
+      "Cars on the circuit are real 3D models at their true size (five prototypes in GTP, one in LMP2, five GT3s in GTD and GTD PRO, mixed across the grid), in their class colour; yours in your livery."
+    ]
+  },
+  {
+    "v": "2026-12-05.8",
+    "changes": [
+      "The prototype in the garage is rebuilt after a modern hybrid prototype: low splitter, vertical light blades, bubble canopy, fin and a high rear wing."
+    ]
+  },
+  {
+    "v": "2026-12-05.7",
+    "changes": [
+      "Only the MENU button stays at the top left (Team is in the menu), and it shows once your team is named."
+    ]
+  },
+  {
+    "v": "2026-12-05.6",
+    "changes": [
+      "Setting up the team is Base, Class and Drivers; then the new Races screen (from the menu too) has Entry, Kit and Transport."
+    ]
+  },
+  {
+    "v": "2026-12-05.5",
+    "changes": [
+      "A new game opens in the garage: name your team under the top class car (GTP) turning on its stand, then the world loads to pick your base."
+    ]
+  },
+  {
+    "v": "2026-12-05.4",
+    "changes": [
+      "The side panel shows your base city's name next to your team name, instead of the airport code.",
+      "The team and its principal are named once, on the first card: the Team step is no longer in the side panel, and the steps now count from Base (1 of 6).",
+      "Picking a city from the list centres it on the globe, and the list no longer repeats the airport code in a box on the left."
+    ]
+  },
+  {
+    "v": "2026-12-05.3",
+    "changes": [
+      "A new game starts with a card in the middle of the screen to name your team, over the globe; the side panel comes in when you pick your base."
+    ]
+  },
+  {
+    "v": "2026-12-05.2",
+    "changes": [
+      "Turning the globe while zoomed in no longer stutters: detail tiles build about 3 times faster and one per frame."
+    ]
+  },
+  {
+    "v": "2026-12-05.1",
+    "changes": [
+      "Picking your base: from far away the globe shows country capitals, zooming in adds state and province capitals, then every other city."
+    ]
+  },
+  {
+    "v": "2026-12-04.5",
+    "changes": [
+      "City markers on the globe: an empty square for a city, a dot for a state or province capital, a full square for a country capital.",
+      "Your pick gets amber corners, and your car shows without a box."
+    ]
+  },
+  {
+    "v": "2026-12-04.4",
+    "changes": [
+      "A loading screen covers the game until the globe or Sebring is ready, so the globe no longer shows up white."
+    ]
+  },
+  {
+    "v": "2026-12-04.3",
+    "changes": ["The world map is always the globe: the flat map is gone from Map layers."]
+  },
+  {
+    "v": "2026-12-04.2",
+    "changes": [
+      "Picking a city or an option no longer scrolls the side list back to the top, and the city search keeps its text."
+    ]
+  },
+  {
+    "v": "2026-12-04.1",
+    "changes": ["Dragging left or right in the AERIAL and CHASE cameras now turns the view the way you drag."]
+  },
+  {
+    "v": "2026-12-03.1",
+    "changes": ["The ground around Sebring no longer has dark and pale blotches over it."]
+  },
+  {
+    "v": "2026-12-01.6",
+    "changes": [
+      "The globe is now pixel art: zooming in shows sharp map squares instead of a blurry photo.",
+      "Borders are drawn as map squares too; zooming out, squares group together so the map stays pixel art.",
+      "Zoom stops once there is no more detail to see, and the camera always looks straight down.",
+      "Circuits no longer appear on the globe.",
+      "The route to Sebring is drawn in thick map pixels and flights lie flat on the map.",
+      "Spinning the globe keeps north up, however you drag it.",
+      "Map squares stay square near the poles, without stretched stripes.",
+      "City names on the globe never overlap.",
+      "Borders stay thin lines when zoomed out; tiny islands appear as you zoom in.",
+      "The globe has a blue atmosphere glow on its edge.",
+      "The globe stays still: it only turns when you drag it.",
+      "Zooming with the mouse wheel or a pinch goes towards the pointer."
+    ]
+  },
+  {
+    "v": "2026-12-01.5",
+    "changes": [
+      "New career flow in seven steps: team, base, class, drivers, entry, kit and transport.",
+      "A new game asks for your team name and your team principal.",
+      "Sebring only shows up once you choose the race.",
+      "Pick your base by tapping a city on the map.",
+      "Hire a trucking company, or by air a truck, an airline and another truck.",
+      "Your car stays at your base until it reaches Sebring."
+    ]
+  },
+  {
+    "v": "2026-12-01.4",
+    "changes": ["Fixed a black screen when loading a race saved before the English version."]
+  },
   {
     "v": "2026-12-01.3",
     "changes": [
@@ -137,9 +227,7 @@
   },
   {
     "v": "2026-12-01.1",
-    "changes": [
-      "The whole game is now in English."
-    ]
+    "changes": ["The whole game is now in English."]
   },
   {
     "v": "2026-11-30.14",
@@ -180,9 +268,7 @@
   },
   {
     "v": "2026-11-30.9",
-    "changes": [
-      "Trees across the whole forest around the circuit, not just near the track"
-    ]
+    "changes": ["Trees across the whole forest around the circuit, not just near the track"]
   },
   {
     "v": "2026-11-30.8",
@@ -216,9 +302,7 @@
   },
   {
     "v": "2026-11-30.4",
-    "changes": [
-      "The Sebring finish line now crosses the track side to side (before it was skewed)"
-    ]
+    "changes": ["The Sebring finish line now crosses the track side to side (before it was skewed)"]
   },
   {
     "v": "2026-11-30.3",
@@ -230,9 +314,7 @@
   },
   {
     "v": "2026-11-30.2",
-    "changes": [
-      "Update notice: the game tells you when there is a new version and loads it without losing your game"
-    ]
+    "changes": ["Update notice: the game tells you when there is a new version and loads it without losing your game"]
   },
   {
     "v": "2026-11-30.1",

@@ -29,18 +29,19 @@ const M = 10, // metres per scene unit
     `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`,
   OVERTURE = 'https://tiles.overturemaps.org/2026-11-18.0/', // PMTiles, one file per theme, read by HTTP range
   SKY = 0x8fc3e8,
-  GRASS = ['#5f9a3c', '#6aa443', '#7aa94a', '#8fae58'],
-  FOREST = '#3f7535',
-  DRY = '#a8a66e',
+  GRASS = ['#4c6a30', '#566f36', '#62773f', '#747d4c'], // muted olive, like the Sebring ground
+  FOREST = '#2a4524',
+  DRY = '#8f8a62',
   ROCK = '#8c8478',
   SNOW = '#eef1f4',
-  SEA = ['#2f6f96', '#3b80a6', '#4f95b4'],
-  URBAN = '#7c7e80', // built-up land between the buildings
-  CROP = '#a5ad5c',
-  BARE = '#b9ab86',
-  WET = '#5b8a5e',
+  SEA = ['#36607e', '#3e6a88', '#4a7792'], // grey-blue, like the references
+  URBAN = '#84837c', // built-up land between the buildings
+  CROP = '#88875a',
+  BARE = '#ab9e7e',
+  WET = '#46604a',
   ROAD = '#4a4c50',
-  BUILD = [0x9c9ea2, 0x8e9196, 0xaaa79f, 0x8a8d94, 0xa39d93, 0x8f959e],
+  WALL = [0xe6dcc6, 0xd9cdb5, 0xcfc8bc, 0xe2d2b4], // cream walls
+  ROOF = [0x9e5a48, 0x8f5242, 0xa86a52, 0x9a958e, 0x85888c], // terracotta tiles, some flat grey
   GLOW = [0xffd27a, 0xffb347, 0xfff2d0, 0xffe0a0, 0xbfd8ff],
   RUNWAY = '#3a3c40',
   APRON = '#9a9a94',
@@ -48,9 +49,9 @@ const M = 10, // metres per scene unit
   COVER: Record<string, string> = {
     forest: FOREST,
     mangrove: FOREST,
-    shrub: '#7d9a4a',
+    shrub: '#5b6a3c',
     grass: GRASS[1],
-    moss: '#7f9a6a',
+    moss: '#66705a',
     crop: CROP,
     barren: BARE,
     wetland: WET,
@@ -227,7 +228,7 @@ export const siteSpot = () => {
 const scene = new THREE.Scene(),
   cam = new THREE.PerspectiveCamera(50, 1, 5, 40000),
   sun = new THREE.DirectionalLight(0xffffff, 0.85),
-  hemi = new THREE.HemisphereLight(0xcfe6ff, 0x3a5a2a, 0.6),
+  hemi = new THREE.HemisphereLight(0xcfe6ff, 0x5a5448, 0.6),
   fog = new THREE.Fog(SKY, 3000, 9000),
   dome = new THREE.Mesh(sky.geometry, (sky.material as THREE.MeshBasicMaterial).clone()), // the circuit's sky
   // under everything, so the ground not loaded yet is plain land (the mean colour of what has loaded) and not sky
@@ -631,11 +632,16 @@ function town(c: Chunk, blds: Feat[], roads: Feat[]) {
       ht = ((Number(f.p.height) || Number(f.p.num_floors) * 3.2 || 5 + 9 * hv) / M) * RELIEF,
       y0 = ySample(c, m[0], m[1]) - 0.3,
       y1 = y0 + 0.3 + ht;
-    k.set(BUILD[Math.floor(hv * 97) % BUILD.length]);
-    const sr = k.r,
-      sg = k.g,
-      sb = k.b,
-      shade = (s: number) => col.push(sr * s, sg * s, sb * s);
+    const wall = new THREE.Color(WALL[Math.floor(hv * 97) % WALL.length]),
+      // houses: tiled roofs; tall or big blocks (area: twice the footprint, > 2000 m²): flat grey
+      roofC = k.set(
+        ROOF[
+          ht * M > 15 * RELIEF || Math.abs(area) * M * M > 4000
+            ? 3 + (Math.floor(hv * 53) % 2)
+            : Math.floor(hv * 53) % 3
+        ]
+      ),
+      shade = (s: number, c = wall) => col.push(c.r * s, c.g * s, c.b * s);
     // walls
     for (let i = 0; i < n; i++) {
       const ax = r[i * 2],
@@ -654,7 +660,7 @@ function town(c: Chunk, blds: Feat[], roads: Feat[]) {
       ring: THREE.Vector2[] = [];
     for (let i = 0; i < n; i++) {
       pos.push(r[i * 2], y1, r[i * 2 + 1]);
-      shade(1.05);
+      shade(1, roofC);
       ring.push(new THREE.Vector2(r[i * 2], r[i * 2 + 1]));
     }
     for (const [a, b, d] of THREE.ShapeUtils.triangulateShape(ring, [])) {
