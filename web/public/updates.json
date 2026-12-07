@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-07.4", "changes": [
+    "Base step: on the city map, tap where your team's facilities will stand; a workshop with an amber roof goes there, tap elsewhere to move it. Continue waits until they are placed."
+  ]},
   {"v": "2026-12-07.3", "changes": [
     "Base city map: cars keep one size as you zoom (a bit bigger up close); from afar each one is a single headlight pixel.",
     "Base city map: cars no longer pop in and out: at the end of a street they drive on into the next one, picking a way at junctions, or turn round at a dead end."

@@ -20,6 +20,7 @@ import {
   esc,
   fmt,
   km0,
+  siteApKm,
   legsOf,
   modes,
   plan,
@@ -287,11 +288,19 @@ export function renderSide() {
     else if (G.step === 'base')
       list = !G.site
         ? basePicker()
-        : `<div class="grp">Base city · drag to orbit, right-drag or Shift to pan, scroll to zoom</div>${rowHTML({
+        : `<div class="grp">Base city · tap the map to place your facilities · drag to orbit, right-drag or Shift to pan, scroll to zoom</div>${rowHTML(
+            {
+              static: true,
+              t: esc(base.n),
+              em: esc(base.cc),
+              s: `nearest large airport ${esc(base.ap)} · ${km0(base.apKm)} by truck`
+            }
+          )}${rowHTML({
             static: true,
-            t: esc(base.n),
-            em: esc(base.cc),
-            s: `nearest large airport ${esc(base.ap)} · ${km0(base.apKm)} by truck`
+            t: 'Facilities',
+            s: base.site
+              ? `${km0(siteApKm(base))} from ${esc(base.ap)} in a straight line · tap elsewhere to move them`
+              : 'tap the map where your team will work'
           })}${rowHTML({t: 'Change city', s: 'back to the globe', data: 'data-recity'})}`;
     else if (G.step === 'class') {
       list =
@@ -684,7 +693,9 @@ function ctaState() {
     return !save.base
       ? {t: 'Pick your base', s: 'search it or tap a city on the map', dis: true}
       : G.site
-        ? go
+        ? save.base.site
+          ? go
+          : {t: 'Place your facilities', s: 'tap the map', dis: true}
         : {
             t: 'Continue',
             s: `next: see ${save.base.n} and its airport`,

@@ -12,7 +12,8 @@ export type Base = LatLon & {
   apKm: number;
   code: string;
   geom?: number[][];
-}; // geom: OSRM road [lat, lon] points
+  site?: LatLon;
+}; // geom: OSRM road [lat, lon] points; site: where the team's facilities stand, picked on the city map
 export type Leg = ReturnType<typeof truckLeg> | ReturnType<typeof airLeg>;
 /** The hired transport: mode, its legs, total hours, cost and delay risk. */
 export type Trans = {
@@ -133,6 +134,11 @@ export const airLeg = (id: string, km: number) => {
 const flyKm = (b: Base | null) => {
   const ap = b && APC.get(b.ap);
   return ap ? KM(ap, MCO) : 0;
+};
+/** Straight-line km from the team's facilities to its airport (0 before they are placed). */
+export const siteApKm = (b: Base) => {
+  const a = APC.get(b.ap);
+  return a && b.site ? KM(b.site, a) : 0;
 };
 export const modes = (b: Base | null) => (b ? [b.road ? 'road' : '', flyKm(b) > 300 ? 'air' : ''].filter(Boolean) : []);
 export const legsOf = (b: Base, mode: string): [string, 'road' | 'air', number][] =>

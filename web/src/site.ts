@@ -10,9 +10,9 @@ import {PMTiles} from 'pmtiles';
 import {VectorTile} from '@mapbox/vector-tile';
 import {PbfReader} from 'pbf';
 import {$, KM, esc, km0} from './data';
-import {G, duskF, nightF, save} from './save';
+import {G, duskF, nightF, persist, save} from './save';
 import {renderer, sky} from './track';
-import {skyDay, skyDusk, skyK, skyNight, viewOffset} from './main';
+import {renderAll, skyDay, skyDusk, skyK, skyNight, viewOffset} from './main';
 
 const M = 10, // metres per scene unit
   RELIEF = 1.5,
@@ -135,7 +135,21 @@ const scene = new THREE.Scene(),
   carMat = new THREE.MeshLambertMaterial(),
   skyC = new THREE.Color();
 dome.renderOrder = -1;
-scene.add(sun, sun.target, hemi, dome, floor);
+// the team's facilities: a workshop block with an amber roof, where the player taps (save.base.site)
+const hq = new THREE.Group(),
+  ray = new THREE.Raycaster(),
+  ndc = new THREE.Vector2();
+hq.add(
+  new THREE.Mesh(
+    new THREE.BoxGeometry(6, 1.2, 4).translate(0, 0.6, 0),
+    new THREE.MeshLambertMaterial({color: 0xd8dade})
+  ),
+  new THREE.Mesh(
+    new THREE.BoxGeometry(6.2, 0.15, 4.2).translate(0, 1.27, 0),
+    new THREE.MeshLambertMaterial({color: 0xf0b43c})
+  )
+);
+scene.add(sun, sun.target, hemi, dome, floor, hq);
 scene.fog = fog;
 
 let city = '', // the city the chunks belong to
@@ -148,6 +162,19 @@ let city = '', // the city the chunks belong to
   ctr = {lat: 0, lon: 0},
   ap = {code: '', lat: 0, lon: 0, km: 0, far: false};
 const O = {x: 0, z: 0, d: 1000, yaw: Math.PI / 2, pitch: 0.45}; // orbit: centre, distance, angles
+/** A tap on the city map at screen point (x, y): the team's facilities go on the ground there. */
+export function sitePick(x: number, y: number) {
+  if (!siteReady()) return;
+  ndc.set((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2);
+  ray.setFromCamera(ndc, cam);
+  const hit = ray.intersectObjects([...chunks.values()].filter(c => c.Y).map(c => c.objs[0]))[0];
+  if (!hit) return;
+  const {x: px, z: pz} = hit.point;
+  save.base!.site = {lat: ctr.lat - (pz * M) / 110574, lon: ctr.lon + (px * M) / (111320 * cosC())};
+  persist();
+  renderAll();
+}
+
 export const siteReady = () => ready && city === `${save.base!.lat},${save.base!.lon}`;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
@@ -967,7 +994,10 @@ function tags() {
     [bx, bz] = toXZ(b.lat, b.lon);
   return (
     tag(bx, bz, 'w', esc(b.n.toUpperCase())) +
-    tag(ax, az, '', ap.far ? `${esc(ap.code)} · ${km0(ap.km)}` : esc(ap.code))
+    tag(ax, az, '', ap.far ? `${esc(ap.code)} · ${km0(ap.km)}` : esc(ap.code)) +
+    (b.site
+      ? tag(...(toXZ(b.site.lat, b.site.lon) as [number, number]), 'a', esc((save.team || 'Base').toUpperCase()))
+      : '')
   );
 }
 
@@ -1010,6 +1040,11 @@ export function frameSite() {
   dome.position.copy(cam.position);
   dome.scale.setScalar((cam.far * 0.9) / 4500); // the dome's radius
   floor.position.set(O.x, bottom - 6, O.z);
+  hq.visible = !!b.site;
+  if (b.site) {
+    const [x, z] = toXZ(b.site.lat, b.site.lon);
+    hq.position.set(x, yAt(x, z), z);
+  }
   viewOffset(cam); // centred in the space the side panel leaves
   cam.updateProjectionMatrix();
   sun.target.position.set(O.x, 0, O.z);
