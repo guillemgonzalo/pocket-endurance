@@ -453,7 +453,7 @@ const yBi = (c: Chunk, gx: number, gy: number) => {
 const yAt = (x: number, z: number) => {
   const [gx, gy] = xzM(x, z),
     c = chunks.get(`${Math.floor(gx * NZ)},${Math.floor(gy * NZ)}`);
-  return c && c.Y ? ySample(c, gx, gy) : 0;
+  return c && c.Y ? yBi(c, gx, gy) : 0; // between vertices, as the roads are draped
 };
 
 /** The ground of a chunk: a cell per elevation sample, then Overture's land cover and use, water, roads and the
@@ -1304,7 +1304,7 @@ export function frameSite() {
       : head + Math.atan2(Math.sin(t.yaw - head), Math.cos(t.yaw - head)) * Math.min(1, dt * 1.5);
     O.x = t.x;
     O.z = t.z;
-    truck.position.set(t.x, yAt(t.x, t.z), t.z);
+    truck.position.set(t.x, yAt(t.x, t.z) + 0.45, t.z); // on the road ribbon (lift 0.3 + width)
     truck.rotation.y = -head;
     truck.scale.setScalar(carG());
   }
