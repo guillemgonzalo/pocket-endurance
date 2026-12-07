@@ -1010,11 +1010,13 @@ function move(t: Traffic, i: number) {
   t.at[i] = clamp(t.at[i], 0, l.s[l.s.length - 1]);
 }
 
-/** Move the cars near the camera on by dt seconds. Close up a block car (three times real size, the roads are wide too);
+/** Car (and truck) size: three times real size from afar (the roads are wide too), down to 1.5 close up. */
+const carG = () => clamp(O.d / 30, 1.5, 3);
+/** Move the cars near the camera on by dt seconds. Close up a block car (carG times real size);
     from afar, where it would be under a pixel, one pixel for its headlight; farther still, none. Cars go on from road
     to road (see link()); ponytail: they drive through each other, no queues or lights. */
 function drive(dt: number) {
-  const g = 3,
+  const g = carG(),
     near = O.d < CARS_NEAR,
     [ox, oy] = xzM(O.x, O.z),
     ts = chunkM() / M;
@@ -1273,6 +1275,7 @@ export function frameSite() {
     O.z = t.z;
     truck.position.set(t.x, yAt(t.x, t.z), t.z);
     truck.rotation.y = -head;
+    truck.scale.setScalar(carG());
   }
   // load around the camera's target: on a trip only once the road says where the truck is (before that the map
   // would load at the start of the leg and call itself ready while the truck is far down the road)
@@ -1291,6 +1294,7 @@ export function frameSite() {
   );
   cam.lookAt(O.x, gy, O.z);
   cam.far = R * 1.5 + O.d * 2;
+  cam.near = clamp(O.d * 0.05, 0.2, 5); // zoomed in on the truck the near plane must not cut the street
   // the edge of what is built fades into the haze
   fog.near = O.d * 0.6;
   fog.far = R * 0.9 + O.d * Math.cos(p);
