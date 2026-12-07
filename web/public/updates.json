@@ -1,5 +1,13 @@
 [
   {
+    "v": "2026-12-07.14",
+    "changes": [
+      "Trip: choose 3D (follow the cargo on the map) or ROUTE (the route map, with the cargo moving along it)",
+      "World view at the circuit: just your base and Sebring, no trip line",
+      "City map: denser forests"
+    ]
+  },
+  {
     "v": "2026-12-07.13",
     "changes": ["City map: 3D trees on forests and in parks"]
   },

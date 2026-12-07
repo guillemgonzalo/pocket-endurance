@@ -341,9 +341,11 @@ export function buildRoute(recenter = true) {
 const roadMode = () => !!(save.base && (G.trans ? G.trans.kind : G.mode) === 'road');
 export const raceOn = () => G.phase !== 'paddock' || G.entered || G.step === 'entry'; // Sebring shows up once you choose the race
 const picking = () => G.phase === 'paddock' && (G.step === 'base' || G.step === 'team'); // picking the base: the map shows cities, no airports
+// at the circuit (arrived, racing, results): the globe shows only where we are (the car) and the base, no trip
+const there = () => G.phase !== 'paddock' && G.phase !== 'trip';
 const legNow = () => {
   const T = G.trans;
-  if (!T) return '';
+  if (!T || there()) return '';
   let h = cargoP() * T.h;
   for (const l of T.legs) {
     if (h < l.h) return l.kind;
@@ -619,13 +621,18 @@ function globeTags() {
   if (raceOn()) place(P(SEB.lat, SEB.lon), '', 'SEBRING 12H');
   const n = routePts.length - 1,
     i = Math.round(cargoP() * n),
-    here = G.phase === 'paddock' ? b && screen(P(b.lat, b.lon)) : screen(routePts[i]); // at the base: on the ground, like its city tag
+    here =
+      G.phase === 'paddock'
+        ? b && screen(P(b.lat, b.lon))
+        : there()
+          ? screen(P(SEB.lat, SEB.lon))
+          : screen(routePts[i]); // at the base: on the ground, like its city tag
   if (here) {
     // fixed-size flat marker: plane or truck pointing to the next point
     const ahead = screen(routePts[Math.min(n, i + Math.max(1, n >> 5))]) || screen(routePts[Math.max(0, i - 1)]),
-      dir = i < n && ahead ? ahead : null;
+      dir = i < n && ahead && !there() ? ahead : null;
     const ang = dir ? (Math.atan2(dir[1] - here[1], dir[0] - here[0]) * 180) / Math.PI : 0;
-    const y = here[1] + (G.phase === 'paddock' ? 24 : 0); // at the base: below the city name, not over it
+    const y = here[1] + (G.phase === 'trip' ? 0 : 24); // at the base or the circuit: below its name, not over it
     out.push(
       `<div class="gmark" style="left:${here[0]}px;top:${y}px"><svg viewBox="0 0 20 20" style="transform:${legNow() === 'air' ? `rotate(${ang}deg)">${ICON.plane}` : legNow() ? `rotate(${ang}deg)">${ICON.truck}` : `none">${ICON.car}`}</svg></div>`
     );
@@ -634,7 +641,7 @@ function globeTags() {
         `<div class="alab gml" style="left:${here[0]}px;top:${here[1]}px">CARGO ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))}</div>`
       );
   }
-  if (G.phase !== 'trip' && G.trans && MAP.route) place(routePts[n >> 1], 'a', `${G.trans.tg} ${fmt(G.trans.cost)}`);
+  if (G.phase === 'paddock' && G.trans && MAP.route) place(routePts[n >> 1], 'a', `${G.trans.tg} ${fmt(G.trans.cost)}`);
   $('tags').innerHTML = out.join('');
   const [la, lo] = centerLatLon(),
     c = $('coords');
@@ -666,7 +673,7 @@ export function drawRoute() {
     c.width = w;
     c.height = h;
   } else x.clearRect(0, 0, w, h);
-  if (G.view !== 'globe' || siteView() || !MAP.route || !raceOn()) return;
+  if (G.view !== 'globe' || siteView() || !MAP.route || !raceOn() || there()) return;
   const v = new THREE.Vector3(),
     cp = gcam.position,
     k = Math.round(cargoP() * (routePts.length - 1));

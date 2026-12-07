@@ -1,4 +1,4 @@
-import {$, CIRCUIT, esc, km0, legEnds, legsOf, modes, road, type LatLon} from './data';
+import {$, CIRCUIT, esc, km0, legEnds, legsOf, modes, road, tripLeg, type LatLon} from './data';
 import {G, save} from './save';
 /* ================= 2D route map (Transport step) =================
    While the transport is planned: a flat pixel map (Natural Earth borders, web/public/world.js) with the chosen
@@ -9,7 +9,9 @@ import {G, save} from './save';
 const PX = 2, // screen pixels per map pixel
   TRACE = 1.2; // seconds to trace a leg
 export const routeMapOn = () =>
-  !!save.base && G.phase === 'paddock' && G.step === 'transport' && modes(save.base).includes(G.mode);
+  !!save.base &&
+  ((G.phase === 'paddock' && G.step === 'transport' && modes(save.base).includes(G.mode)) ||
+    (G.phase === 'trip' && !!G.trans && G.tripMap === '2d'));
 let key = '',
   done: number[] = [], // how much of each leg is traced, 0-1
   box: number[][] | null = null, // [lon min, lon max, lat min, lat max] of each border line
@@ -86,42 +88,46 @@ export function frameRouteMap(dt: number) {
     H = Math.ceil(innerHeight / PX),
     x = c.getContext('2d')!;
   if (c.width !== W || c.height !== H) Object.assign(c, {width: W, height: H});
-  const legs = legsOf(b, G.mode).map(([, kind, km, wait], i) => {
-    const [f, t] = legEnds(b, G.mode, i),
-      r = kind === 'road' ? road(f, t) : null;
-    return {
-      f,
-      t,
-      kind,
-      km,
-      wait,
-      pts: unwrap(
-        kind === 'air'
-          ? arc(f, t)
-          : r && r !== 'wait'
-            ? r.pts
-            : [
-                [f.lat, f.lon],
-                [t.lat, t.lon]
-              ]
-      )
-    };
-  });
-  if (key !== G.mode + b.n) {
-    key = G.mode + b.n;
+  const trip = G.phase === 'trip' ? tripLeg() : null, // on the way: the legs drawn as far as the cargo has gone
+    mode = trip ? G.trans!.kind : G.mode,
+    pick = trip ? trip.i : G.leg, // on the way: the leg the cargo is on
+    legs = legsOf(b, mode).map(([, kind, km, wait], i) => {
+      const [f, t] = legEnds(b, mode, i),
+        r = kind === 'road' ? road(f, t) : null;
+      return {
+        f,
+        t,
+        kind,
+        km,
+        wait,
+        pts: unwrap(
+          kind === 'air'
+            ? arc(f, t)
+            : r && r !== 'wait'
+              ? r.pts
+              : [
+                  [f.lat, f.lon],
+                  [t.lat, t.lon]
+                ]
+        )
+      };
+    });
+  if (key !== mode + b.n) {
+    key = mode + b.n;
     done = legs.map(() => 0);
     cam = null;
   }
   // trace the legs in order, each once its route is in (a failed one as a straight line)
   const i = done.findIndex(d => d < 1);
-  if (i >= 0 && !legs[i].wait) done[i] = Math.min(1, done[i] + dt / TRACE);
+  if (trip) done = legs.map((_, n) => (n < trip.i ? 1 : n > trip.i ? 0 : trip.p));
+  else if (i >= 0 && !legs[i].wait) done[i] = Math.min(1, done[i] + dt / TRACE);
   // frame the picked leg, or the whole trip; the legs join, so shift each to start where the last one ended
   let o = 0;
   legs.forEach((l, k) => {
     if (k) o += Math.round((legs[k - 1].pts.at(-1)![1] - l.pts[0][1]) / 360) * 360;
     l.pts = l.pts.map(([la, lo]) => [la, lo + o]);
   });
-  const show = G.leg >= 0 && legs[G.leg] ? [legs[G.leg]] : legs,
+  const show = pick >= 0 && legs[pick] ? [legs[pick]] : legs,
     all = show.flatMap(l => l.pts),
     la0 = Math.min(...all.map(p => p[0])),
     la1 = Math.max(...all.map(p => p[0])),
@@ -202,7 +208,7 @@ export function frameRouteMap(dt: number) {
       x.stroke();
     };
   legs.forEach((l, n) => {
-    const lit = G.leg < 0 || G.leg === n,
+    const lit = pick < 0 || pick === n,
       col = l.kind === 'air' ? '#7cc4ff' : '#f6b83c',
       cum = [0];
     for (let m = 1; m < l.pts.length; m++)
@@ -215,17 +221,23 @@ export function frameRouteMap(dt: number) {
       u = (d - cum[m - 1]) / (cum[m] - cum[m - 1] || 1),
       head = l.pts[m - 1].map((v, q) => v + (l.pts[m][q] - v) * u);
     x.globalAlpha = lit ? 1 : 0.35;
-    x.strokeStyle = col;
+    x.strokeStyle = trip ? '#f6b83c' : col; // on the way: still to go amber, travelled white (like the globe)
     x.setLineDash([2, 2]);
     x.globalAlpha *= 0.4;
     line(l.pts);
     x.globalAlpha = lit ? 1 : 0.35;
-    x.setLineDash(l.kind === 'air' ? [4, 3] : []);
+    x.setLineDash(l.kind === 'air' && !trip ? [4, 3] : []);
+    if (trip) x.strokeStyle = '#fff';
     x.lineWidth = 2;
     if (done[n] > 0) line([...l.pts.slice(0, m), head]);
     x.lineWidth = 1;
     const hp = P(head[0], head[1]);
-    if (done[n] > 0 && done[n] < 1) {
+    if (trip && n === trip.i) {
+      // the cargo: a truck or plane, and the time left
+      x.fillStyle = l.kind === 'air' ? '#7cc4ff' : '#f6b83c';
+      x.fillRect(Math.round(hp[0]) - 3, Math.round(hp[1]) - 3, 7, 7);
+      tag(hp, 'a', `${l.kind === 'air' ? 'FLIGHT' : 'TRUCK'} ${km0(l.km * done[n])} / ${km0(l.km)}`);
+    } else if (!trip && done[n] > 0 && done[n] < 1) {
       x.fillStyle = '#fff';
       x.fillRect(Math.round(hp[0]) - 1, Math.round(hp[1]) - 1, 3, 3);
       if (lit) tag(hp, 'w', km0(l.km * done[n]));

@@ -34,6 +34,7 @@ export const G = {
   step: !save.team ? 'team' : save.base ? 'class' : 'base',
   site: false, // Base step, second part: the 3D map of the base city (site.ts)
   leg: -1, // Transport step: the leg the route map frames (routemap.ts), -1 = the whole trip
+  tripMap: '3d', // trip: '3d' = the truck on the city map (the globe while flying), '2d' = the route map (routemap.ts)
   stop: false, // trip by air: the cargo has landed at Orlando with an incident open, shown on its 3D map (site.ts)
   entered: false,
   mode: '',
