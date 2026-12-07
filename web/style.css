@@ -142,6 +142,33 @@ button:focus-visible,
   border-left: 1px solid var(--line);
   z-index: 2;
 }
+/* the tab that folds the side panel away and back */
+#sideT {
+  position: fixed;
+  top: 50%;
+  right: min(440px, 46vw);
+  z-index: 2;
+  width: 22px;
+  height: 56px;
+  margin-top: -28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-right: 0;
+  border-radius: 6px 0 0 6px;
+  background: #13171e;
+  color: var(--amber, #f6b83c);
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+#side[hidden] ~ #sideT {
+  right: 0;
+}
+#sideT[hidden] {
+  display: none;
+}
 #side[hidden] {
   display: none;
 }
@@ -1032,6 +1059,21 @@ button:focus-visible,
   }
   #mini {
     width: 170px;
+  }
+  #sideT {
+    top: auto;
+    right: 10px;
+    bottom: 56%;
+    margin: 0;
+    width: 56px;
+    height: 22px;
+    border: 1px solid var(--line);
+    border-bottom: 0;
+    border-radius: 6px 6px 0 0;
+  }
+  #side[hidden] ~ #sideT {
+    right: 10px;
+    bottom: 0;
   }
   #side:not([hidden]):not(.intro) ~ #mapui,
   #side:not([hidden]):not(.intro) ~ #vmenu {
