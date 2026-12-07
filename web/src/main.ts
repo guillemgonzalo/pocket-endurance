@@ -31,6 +31,7 @@ import {
 import {AMAX, buildMap, clampN, drag, drawRoute, earthReady, frameGlobe, paintEarth, renderMapUI} from './globe';
 import {frameGarage, garageReady} from './garage'; // after track and globe: it uses their renderer
 import {frameSite, siteReady, siteSpot, siteView} from './site';
+import {frameRouteMap, routeMapOn} from './routemap';
 /* ================= loop ================= */
 export const skyK = new THREE.Color(255 / 0x8f, 255 / 0xc3, 255 / 0xe8),
   skyDay = new THREE.Color(0x8fc3e8),
@@ -132,12 +133,17 @@ function frame(now: number) {
   }
   if (G.phase === 'trip') tickTrip(dt);
   tickPrompt();
+  const rm = !showroom() && !siteView() && routeMapOn();
+  if ($('rmap').hidden === rm) $('rmap').hidden = !rm;
   if (showroom()) {
     $('tags').innerHTML = '';
     frameGarage(dt);
   } else if (siteView()) {
     drawRoute(); // clears the globe's route
     frameSite();
+  } else if (routeMapOn()) {
+    $('mapui').hidden = true;
+    frameRouteMap(dt);
   } else if (G.view === 'globe') {
     frameGlobe(dt);
   } else {
@@ -380,6 +386,13 @@ $('tags').addEventListener('pointerdown', (e: PointerEvent) => {
   if (t) setBase(CITIES.c[Number(t.dataset.ci)], false);
 });
 addEventListener('pagehide', persistState);
+addEventListener('pe-road', () => {
+  // a road route came in: its real km change the transport's prices
+  if (G.phase === 'paddock' && G.step === 'transport') {
+    G.trans = plan();
+    renderAll();
+  }
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) persistState();
 });

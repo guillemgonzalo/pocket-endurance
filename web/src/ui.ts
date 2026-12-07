@@ -427,7 +427,8 @@ export function renderSide() {
               s:
                 (m === 'air'
                   ? `truck to ${esc(base.ap)} · flight to ${MCO.code} · truck to Sebring · 3 companies`
-                  : `${km0(base.road)} by truck · 1 company`) + (on && ms.length > 1 ? ' · tap to change' : ''),
+                  : `${km0(legsOf(base, 'road')[0][2])} by truck · 1 company`) +
+                (on && ms.length > 1 ? ' · tap to change' : ''),
               sel: G.mode === m,
               data: `data-mode="${m}"`
             })
@@ -560,7 +561,7 @@ export function renderSide() {
       (b.onclick = () => {
         const [i, id] = b.dataset.co!.split(':');
         G.co[+i] = id;
-        G.leg = legsOf(save.base!, G.mode)[+i][1] === 'road' ? +i : -1; // a truck leg: its road route on the 3D map
+        G.leg = +i; // the route map frames its leg
         pick();
       })
   );
@@ -718,6 +719,8 @@ function ctaState() {
       ? {t: 'Not enough money', s: fmt(entryCost()) + ' needed', dis: true}
       : {t: 'Enter the race', s: `${fmt(entryCost())} · entry fee and drivers`, go: enterRace};
   if (G.step === 'transport') {
+    if (save.base && legsOf(save.base, G.mode).some(l => l[3]))
+      return {t: 'Calculating the route', s: 'real road distance', dis: true};
     if (!G.trans) return {t: G.mode ? 'Hire every leg' : 'Pick road or air', s: 'Transport', dis: true};
     return shipCost() > save.money
       ? {t: 'Not enough money', s: fmt(shipCost()) + ' needed', dis: true}

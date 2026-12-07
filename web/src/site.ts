@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import {PMTiles} from 'pmtiles';
 import {VectorTile} from '@mapbox/vector-tile';
 import {PbfReader} from 'pbf';
-import {$, CIRCUIT, KM, esc, km0, legEnds, legsOf, modes, tripLeg, type LatLon, type Spot} from './data';
+import {$, CIRCUIT, KM, esc, km0, legEnds, road, tripLeg, type LatLon, type Spot} from './data';
 import {G, duskF, nightF, persist, save} from './save';
 import {renderer, sky} from './track';
 import {renderAll, skyDay, skyDusk, skyK, skyNight, viewOffset} from './main';
@@ -152,7 +152,7 @@ const frame = (a: LatLon, b: LatLon | undefined) => {
     ? {lat: (a.lat + b!.lat) / 2, lon: (a.lon + b!.lon) / 2, span: (d * 1000) / M, far: false}
     : {lat: a.lat, lon: a.lon, span: 1200, far: true};
 };
-/** The view of the current moment: a road leg being hired, the cargo's stop at the circuit's airport, or the base. */
+/** The view of the current moment: the cargo on a truck, its stop at the circuit's airport, or the base. */
 function view(): View {
   const b = save.base!,
     team = (save.team || 'Base').toUpperCase();
@@ -195,28 +195,6 @@ function view(): View {
       follow: k.p
     };
   }
-  if (G.phase === 'paddock' && G.step === 'transport' && G.leg >= 0) {
-    // a truck leg: from its start, the road route to its end
-    const [f, t] = legEnds(b, G.mode, G.leg),
-      km = legsOf(b, G.mode)[G.leg][2],
-      home = G.leg === 0 && !!b.site,
-      v = frame(f, t);
-    return {
-      key: `leg:${G.mode}${G.leg}:${f.lat},${f.lon}`,
-      lat: v.lat,
-      lon: v.lon,
-      n: f.n,
-      cc: f.cc,
-      ap: f.ap || t.ap || b.ap,
-      span: v.span,
-      pins: [
-        {...f, cls: home ? 'a' : 'w', text: home ? esc(team) : esc(f.n.toUpperCase())},
-        {...t, cls: '', text: esc(t.n.toUpperCase()) + (v.far ? ` · ${km0(km)}` : '')}
-      ],
-      route: [f, t],
-      hq: home ? b.site : undefined
-    };
-  }
   // the base: the city and its airport, where a tap places the team's facilities
   const a = apLL(b.ap),
     v = frame(b, a);
@@ -239,9 +217,7 @@ function view(): View {
 }
 export const siteView = () =>
   !!save.base &&
-  ((G.phase === 'paddock' && G.step === 'base' && G.site) ||
-    (G.phase === 'trip' && (G.stop || !!tripLeg()?.road)) ||
-    (G.phase === 'paddock' && G.step === 'transport' && modes(save.base).includes(G.mode) && !!G.co[G.leg]));
+  ((G.phase === 'paddock' && G.step === 'base' && G.site) || (G.phase === 'trip' && (G.stop || !!tripLeg()?.road)));
 /** The map's key and name (the loading screen). */
 export const siteSpot = () => {
   const v = view();
@@ -1158,25 +1134,6 @@ function tags(v: View) {
     })
     .join('');
 }
-const roads = new Map<string, number[][] | null>(); // OSRM road routes, [lat, lon]; null while asked or if it failed
-/** The real road route between two places (OSRM, one request each; a reload asks again after a failure). */
-function road(f: LatLon, t: LatLon) {
-  const k = `${f.lon},${f.lat};${t.lon},${t.lat}`;
-  if (!roads.has(k)) {
-    roads.set(k, null);
-    fetch(`https://router.project-osrm.org/route/v1/driving/${k}?overview=full&geometries=geojson`)
-      .then(r => r.json())
-      .then(d => {
-        if (d.code === 'Ok')
-          roads.set(
-            k,
-            d.routes[0].geometry.coordinates.map(([lo, la]: number[]) => [la, lo])
-          );
-      })
-      .catch(() => {});
-  }
-  return roads.get(k);
-}
 /** A route on the route overlay (sized and cleared by the globe's drawRoute): amber dashes, like on the globe, up
     to the haze. */
 type At = ReturnType<typeof along>;
@@ -1265,7 +1222,8 @@ export function frameSite() {
   roadMat.color.copy(buildMat.color);
   const now = performance.now(),
     dt = Math.min(0.1, (now - last) / 1000),
-    pts = v.route && road(...v.route);
+    r = v.route && road(...v.route),
+    pts = r && r !== 'wait' ? r.pts : null;
   drive(dt);
   last = now;
   // the truck: the orbit's centre, the camera behind it (drag turns around it)

@@ -33,7 +33,7 @@ export const G = {
   phase: 'paddock',
   step: !save.team ? 'team' : save.base ? 'class' : 'base',
   site: false, // Base step, second part: the 3D map of the base city (site.ts)
-  leg: -1, // Transport step: the hired truck leg shown on the 3D map with its road route (site.ts), -1 = the globe
+  leg: -1, // Transport step: the leg the route map frames (routemap.ts), -1 = the whole trip
   stop: false, // trip by air: the cargo has landed at Orlando with an incident open, shown on its 3D map (site.ts)
   entered: false,
   mode: '',

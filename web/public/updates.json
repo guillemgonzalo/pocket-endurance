@@ -1,4 +1,9 @@
 [
+  {"v": "2026-12-07.10", "changes": [
+    "Transport: a flat route map shows your trip while you plan it, each leg traced as its route comes in (real roads for trucks, an arc for the flight); hiring a company frames its leg.",
+    "Truck legs are priced by the real road distance from your facilities.",
+    "The 3D map now only opens once the truck sets off."
+  ]},
   {"v": "2026-12-07.9", "changes": [
     "Trip: while your car is on a truck (by road, or to and from the airports when flying), the 3D map follows the truck along its real road, white behind it and amber ahead; drag to look around, scroll to zoom."
   ]},
