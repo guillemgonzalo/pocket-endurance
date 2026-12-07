@@ -847,7 +847,18 @@ export function renderTL() {
   } else if (G.phase === 'arrived') {
     h = `<div class="pn hint"><b>READY</b>All the gear is at Sebring<span>Check the setup and press Go on track</span></div>`;
   }
-  if (G.phase !== 'race') $('tlBody').innerHTML = h;
+  // the trip card refreshes every 300 ms: swap only the card, so the 3D / ROUTE buttons under it stay put (a button
+  // rebuilt between press and release loses the click)
+  const card = document.getElementById('race'),
+    ibs = card?.nextElementSibling as HTMLElement | null,
+    sig = h.slice(h.indexOf('<div class="ibs">'));
+  if (G.phase === 'trip' && card && ibs?.className === 'ibs' && ibs.dataset.sig === sig)
+    card.outerHTML = h.slice(0, h.indexOf('<div class="ibs">'));
+  else if (G.phase !== 'race') {
+    $('tlBody').innerHTML = h;
+    const n = $('tlBody').querySelector('.ibs') as HTMLElement | null;
+    if (n) n.dataset.sig = sig;
+  }
   document.querySelectorAll<HTMLElement>('[data-tm]').forEach(
     e =>
       (e.onclick = () => {
