@@ -146,14 +146,41 @@ export const siteApKm = (b: Base) => {
   return a && b.site ? KM(b.site, a) : 0;
 };
 export const modes = (b: Base | null) => (b ? [b.road ? 'road' : '', flyKm(b) > 300 ? 'air' : ''].filter(Boolean) : []);
-export const legsOf = (b: Base, mode: string): [string, 'road' | 'air', number][] =>
-  mode === 'road'
-    ? [[`${b.n} → ${CIRCUIT.n}`, 'road', b.road]] // [label, kind, km] of each leg to hire
-    : [
-        [`${b.n} → ${b.ap}`, 'road', b.apKm],
-        [`${b.ap} → ${CIRCUIT.ap} · 4 h of customs`, 'air', flyKm(b)],
-        [`${CIRCUIT.ap} → ${CIRCUIT.n}`, 'road', CITIES.mco]
-      ];
+/** [label, kind, km, still being routed] of each leg to hire. A truck leg takes the km of its real road route from
+    the team's facilities (OSRM) once it comes, the city's km until then or if it fails. */
+export const legsOf = (b: Base, mode: string): [string, 'road' | 'air', number, boolean][] =>
+  (
+    (mode === 'road'
+      ? [[`${b.n} → ${CIRCUIT.n}`, 'road', b.road]]
+      : [
+          [`${b.n} → ${b.ap}`, 'road', b.apKm],
+          [`${b.ap} → ${CIRCUIT.ap} · 4 h of customs`, 'air', flyKm(b)],
+          [`${CIRCUIT.ap} → ${CIRCUIT.n}`, 'road', CITIES.mco]
+        ]) as [string, 'road' | 'air', number][]
+  ).map(([n, kind, km], i) => {
+    const r = kind === 'road' ? road(...legEnds(b, mode, i)) : null;
+    return [n, kind, r && r !== 'wait' ? Math.round(r.km) : km, r === 'wait'];
+  });
+export type Road = {km: number; pts: number[][]}; // pts: [lat, lon]
+const roads = new Map<string, Road | null | 'wait'>();
+/** The real road route between two places (OSRM, one request each): 'wait' while asked, null if it failed (a reload
+    asks again). An answer fires 'pe-road' on window. */
+export function road(f: LatLon, t: LatLon) {
+  const k = `${f.lon.toFixed(5)},${f.lat.toFixed(5)};${t.lon.toFixed(5)},${t.lat.toFixed(5)}`;
+  if (!roads.has(k)) {
+    roads.set(k, 'wait');
+    fetch(`https://router.project-osrm.org/route/v1/driving/${k}?overview=full&geometries=geojson`)
+      .then(r => r.json())
+      .then(d => {
+        if (d.code !== 'Ok') throw 0;
+        const r = d.routes[0];
+        roads.set(k, {km: r.distance / 1000, pts: r.geometry.coordinates.map(([lo, la]: number[]) => [la, lo])});
+      })
+      .catch(() => roads.set(k, null))
+      .finally(() => dispatchEvent(new Event('pe-road')));
+  }
+  return roads.get(k)!;
+}
 /** Where leg i of a mode starts and ends: the team's facilities (or its city), airports, the circuit. */
 export function legEnds(b: Base, mode: string, i: number): [Spot, Spot] {
   const home = {...(b.site || b), n: b.n, cc: b.cc},

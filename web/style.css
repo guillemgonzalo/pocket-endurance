@@ -45,7 +45,8 @@ button {
   color: inherit;
 }
 #gl,
-#route {
+#route,
+#rmap {
   position: fixed;
   inset: 0;
   width: 100%;
@@ -55,6 +56,12 @@ button {
 }
 #route {
   pointer-events: none;
+}
+#rmap {
+  z-index: 0;
+}
+#rmap[hidden] {
+  display: none;
 }
 .pn {
   background: var(--panel);
