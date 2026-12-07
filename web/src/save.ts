@@ -16,12 +16,14 @@ export const persist = () => {
   } catch (e) {}
 };
 export const licLevel = () => (save.points >= 800 ? 2 : save.points >= 300 ? 1 : 0);
-/** The cargo on its way: progress 0-1, length, start; event = a travel incident will be offered. */
+/** The cargo on its way: progress 0-1, length, start; event = a travel incident will be offered (a storm in the live
+    weather at that point brings one anyway); asked = the point has been checked. */
 export type Trip = {
   p: number;
   hours: number;
   startMs: number;
   event: boolean;
+  at?: number; // by road, where the incident check comes (0-1); by air it is the landing
   asked: boolean;
   road: boolean;
   jump?: boolean;
