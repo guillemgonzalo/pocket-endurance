@@ -33,6 +33,7 @@ export const G = {
   phase: 'paddock',
   step: !save.team ? 'team' : save.base ? 'class' : 'base',
   site: false, // Base step, second part: the 3D map of the base city (site.ts)
+  stop: false, // trip by air: the cargo has landed at Orlando with an incident open, shown on its 3D map (site.ts)
   entered: false,
   mode: '',
   co: [] as string[], // hired company of each leg

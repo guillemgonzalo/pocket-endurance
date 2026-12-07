@@ -136,6 +136,7 @@ function frame(now: number) {
     $('tags').innerHTML = '';
     frameGarage(dt);
   } else if (siteView()) {
+    drawRoute(); // clears the globe's route
     frameSite();
   } else if (G.view === 'globe') {
     frameGlobe(dt);

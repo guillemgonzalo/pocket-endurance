@@ -666,7 +666,7 @@ export function drawRoute() {
     c.width = w;
     c.height = h;
   } else x.clearRect(0, 0, w, h);
-  if (G.view !== 'globe' || !MAP.route || !raceOn()) return;
+  if (G.view !== 'globe' || siteView() || !MAP.route || !raceOn()) return;
   const v = new THREE.Vector3(),
     cp = gcam.position,
     k = Math.round(cargoP() * (routePts.length - 1));
