@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-07.7", "changes": [
+    "Transport: first pick road or air, then hire that route's legs. Tap the chosen mode to change it."
+  ]},
   {"v": "2026-12-07.6", "changes": [
     "Flying the car: a strike at Orlando airport now hits when the plane lands there, and the airport opens in 3D (like your base city map) while you decide.",
     "Travel incidents no longer pop up after the car has reached the circuit (with Skip trip): the car waits until you answer."

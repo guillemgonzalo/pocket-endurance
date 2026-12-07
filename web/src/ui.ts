@@ -409,23 +409,25 @@ export function renderSide() {
           })
         ).join('');
     } else {
-      const ms = modes(base);
-      if (!ms.includes(G.mode) && ms.length === 1) {
+      const ms = modes(base),
+        on = ms.includes(G.mode); // first road or air, then only that mode's legs
+      if (!on && ms.length === 1) {
         G.mode = ms[0];
         G.co = [];
       }
       list =
-        `<div class="grp">Route from ${esc(base.n)} to Sebring · the trip takes real hours</div>` +
+        `<div class="grp">${on || ms.length === 1 ? `Route from ${esc(base.n)} to Sebring · the trip takes real hours` : 'How does the car travel to Sebring?'}</div>` +
         ms
+          .filter(m => !on || m === G.mode)
           .map(m =>
             rowHTML({
               tag: m === 'air' ? 't-blue' : 't-green',
               tg: m === 'air' ? 'AIR' : 'ROAD',
               t: m === 'air' ? 'By air' : 'By road',
               s:
-                m === 'air'
+                (m === 'air'
                   ? `truck to ${esc(base.ap)} · flight to ${MCO.code} · truck to Sebring · 3 companies`
-                  : `${km0(base.road)} by truck · 1 company`,
+                  : `${km0(base.road)} by truck · 1 company`) + (on && ms.length > 1 ? ' · tap to change' : ''),
               sel: G.mode === m,
               data: `data-mode="${m}"`
             })
@@ -547,10 +549,8 @@ export function renderSide() {
   side.querySelectorAll('[data-mode]').forEach(
     (b: HTMLElement) =>
       (b.onclick = () => {
-        if (G.mode !== b.dataset.mode) {
-          G.mode = b.dataset.mode!;
-          G.co = [];
-        }
+        G.mode = G.mode === b.dataset.mode && modes(save.base!).length > 1 ? '' : b.dataset.mode!; // tapping the picked mode goes back to the choice
+        G.co = [];
         pick();
       })
   );
