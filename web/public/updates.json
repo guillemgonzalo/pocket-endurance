@@ -1,5 +1,12 @@
 [
   {
+    "v": "2026-12-07.22",
+    "changes": [
+      "3D map: a piece of map that failed to download loads again instead of staying bare green",
+      "3D map: the camera no longer dips under the ground when low and close"
+    ]
+  },
+  {
     "v": "2026-12-07.21",
     "changes": [
       "Trip incidents use live weather: a real storm where your cargo is holds it up",

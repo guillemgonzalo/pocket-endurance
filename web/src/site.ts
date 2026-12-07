@@ -327,7 +327,7 @@ const patch = (x: number, y: number, k: number) => {
 
 /** Elevation in metres of a z13 tile on a (SEG+1)² grid, from its Terrarium tile; 5×5 median at each sample (the
     data has spikes and pits of hundreds of metres, Tokyo Bay). No network: 1 m. */
-async function elevation(tx: number, ty: number) {
+async function elevation(tx: number, ty: number, soft: boolean) {
   const h = new Float32Array((SEG + 1) ** 2).fill(1);
   try {
     const r = await fetch(TER(Z, tx, ty));
@@ -352,7 +352,7 @@ async function elevation(tx: number, ty: number) {
         h[r * (SEG + 1) + c] = w.sort((a, b) => a - b)[12];
       }
   } catch (e) {
-    // no network: flat
+    if (!soft) throw e; // retried; after that, flat
   }
   return h;
 }
@@ -361,7 +361,7 @@ async function elevation(tx: number, ty: number) {
 type Feat = {layer: string; p: Record<string, string | number | boolean>; type: number; g: Float64Array[]};
 const files: Record<string, PMTiles> = {},
   tiles = new Map<string, Promise<Feat[]>>(); // per city: parent tiles are shared by their chunks
-/** Overture features of one tile of a theme. A tile that fails gives none. */
+/** Overture features of one tile of a theme; a failed tile rejects and is asked again next time. */
 function overture(theme: string, z: number, tx: number, ty: number) {
   const key = `${theme}/${z}/${tx}/${ty}`;
   let t = tiles.get(key);
@@ -393,7 +393,11 @@ function overture(theme: string, z: number, tx: number, ty: number) {
         }
         return out;
       },
-      () => []
+      e => {
+        tiles.delete(key); // not cached: the chunk asks again
+        if (files[theme] === f) delete files[theme]; // and a failed header would stay in the PMTiles cache
+        throw e;
+      }
     );
     tiles.set(key, t);
   }
@@ -760,17 +764,30 @@ function town(c: Chunk, blds: Feat[], roads: Feat[]) {
 }
 
 /** Fetch and build one chunk. The airport's layout (Overture base at z13, heavy) only near the airport. */
+/** Failed loads per chunk: a chunk whose data fails is dropped and asked again (a transient error would leave it bare
+    for good); after FAILS tries it is built with what came (no network: flat land) and asked again every 20 s. */
+const fails = new Map<string, number>(),
+  FAILS = 3;
 async function load(c: Chunk) {
-  const key = city,
+  let bare = false;
+  const k = `${c.tx},${c.ty}`,
+    soft = (fails.get(k) || 0) >= FAILS,
+    ov = (theme: string, z: number, tx: number, ty: number) =>
+      overture(theme, z, tx, ty).catch(e => {
+        if (!soft) throw e;
+        bare = true;
+        return [] as Feat[];
+      }),
+    key = city,
     [gx, gy] = llM(ap.lat, ap.lon),
     nearAp = Math.abs(gx * NZ - c.tx - 0.5) < 1.6 && Math.abs(gy * NZ - c.ty - 0.5) < 1.6,
     [h, base, roads, infra, blds] = await Promise.all([
-      elevation(c.tx, c.ty),
-      overture('base', Z - 1, c.tx >> 1, c.ty >> 1),
+      elevation(c.tx, c.ty, soft),
+      ov('base', Z - 1, c.tx >> 1, c.ty >> 1),
       // streets only carry their class at z14: the chunk's four z14 tiles
-      Promise.all([0, 1, 2, 3].map(i => overture('transportation', Z + 1, c.tx * 2 + (i & 1), c.ty * 2 + (i >> 1)))),
-      nearAp ? overture('base', Z, c.tx, c.ty).then(fs => fs.filter(f => f.layer === 'infrastructure')) : [],
-      overture('buildings', Z, c.tx, c.ty)
+      Promise.all([0, 1, 2, 3].map(i => ov('transportation', Z + 1, c.tx * 2 + (i & 1), c.ty * 2 + (i >> 1)))),
+      nearAp ? ov('base', Z, c.tx, c.ty).then(fs => fs.filter(f => f.layer === 'infrastructure')) : [],
+      ov('buildings', Z, c.tx, c.ty)
     ]);
   if (c.gone || key !== city) return;
   // sea where Overture has ocean, land elsewhere (reclaimed land such as Haneda's runways is at ≤ 0 m in the
@@ -801,6 +818,7 @@ async function load(c: Chunk) {
   const tex = paint(c, h, base, all, infra);
   c.objs = [ground(c, tex), ...trees(c, tex.image), ...town(c, blds, all), ...streets(c, roads)];
   scene.add(...c.objs);
+  if (bare) setTimeout(() => !c.gone && key === city && drop(k, c), 20000); // built without its map: ask again
 }
 
 /** The streets of a chunk as ribbons over the ground at their width (sharp up close, where the ground texture
@@ -1102,7 +1120,12 @@ function stream() {
     chunks.set(`${tx},${ty}`, c);
     loading++;
     load(c)
-      .catch(e => console.error(e))
+      .catch(e => {
+        console.warn('chunk', tx, ty, e);
+        const k = `${tx},${ty}`;
+        fails.set(k, (fails.get(k) || 0) + 1);
+        setTimeout(() => !c.gone && key === city && drop(k, c), 3000); // stream() asks for it again
+      })
       .finally(() => {
         if (key === city) loading--;
       });
@@ -1118,6 +1141,7 @@ async function start() {
   starting = true;
   for (const [k, c] of chunks) drop(k, c);
   tiles.clear();
+  fails.clear();
   city = key;
   cur = v;
   ready = false;
@@ -1140,7 +1164,7 @@ async function start() {
   head = NaN;
   // heights from the lowest land at the centre
   const [gx, gy] = xzM(0, 0),
-    h = await elevation(Math.floor(gx * NZ), Math.floor(gy * NZ));
+    h = await elevation(Math.floor(gx * NZ), Math.floor(gy * NZ), true);
   if (city !== key) return;
   low = Math.min(...h.map(e => Math.max(0, e)));
   starting = false;
@@ -1294,11 +1318,11 @@ export function frameSite() {
     gy = yAt(O.x, O.z),
     R = reach(),
     yaw = O.yaw + (v.follow === undefined ? 0 : head + Math.PI);
-  cam.position.set(
-    O.x + Math.cos(yaw) * Math.cos(p) * O.d,
-    gy + Math.sin(p) * O.d,
-    O.z + Math.sin(yaw) * Math.cos(p) * O.d
-  );
+  const cx = O.x + Math.cos(yaw) * Math.cos(p) * O.d,
+    cz = O.z + Math.sin(yaw) * Math.cos(p) * O.d;
+  // never below the ground under the camera: low and close, a slope behind the truck would hide the map (the
+  // terrain seen from below is not drawn, only the flat floor)
+  cam.position.set(cx, Math.max(gy + Math.sin(p) * O.d, yAt(cx, cz) + 1.5), cz);
   cam.lookAt(O.x, gy, O.z);
   cam.far = R * 1.5 + O.d * 2;
   cam.near = clamp(O.d * 0.05, 0.2, 5); // zoomed in on the truck the near plane must not cut the street
