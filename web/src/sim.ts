@@ -12,9 +12,15 @@ import {
   TEAMS,
   apAt,
   apTo,
+  cargoAt,
+  CIRCUIT,
   esc,
   fmt,
-  townOf
+  nearTown,
+  storm,
+  townOf,
+  weatherAt,
+  type Wx
 } from './data';
 import {CAUTION_PACE, FAIL_PER_LAP, TYRE_DEG, TYRE_LIFE, pitTime, prizeFor} from './rules';
 export {prizeFor};
@@ -32,6 +38,7 @@ import {
   save,
   sebClock,
   setR,
+  type Trip,
   shipCost
 } from './save';
 import {header, renderRaceUI, rowHTML, setSide} from './ui';
@@ -46,7 +53,15 @@ export function sendCargo() {
     hours = tr.h + (Math.random() < tr.risk ? tr.delay : 0);
   G.phase = 'trip';
   G.view = 'globe';
-  G.trip = {p: 0, hours, startMs: Date.now(), event: Math.random() < 0.55, asked: false, road: tr.kind === 'road'};
+  G.trip = {
+    p: 0,
+    hours,
+    startMs: Date.now(),
+    event: Math.random() < 0.55,
+    at: 0.3 + Math.random() * 0.4,
+    asked: false,
+    road: tr.kind === 'road'
+  };
   persistState();
   renderAll();
 }
@@ -65,37 +80,21 @@ export function tickTrip(dt: number) {
   // by road halfway; by air when the plane lands near the circuit, and the airport's map opens while the team decides
   const legs = G.trans?.legs,
     landed = !t.road && legs && legs.length > 2 ? (legs[0].h + legs[1].h - 4) / G.trans!.h : 0.5;
-  if (t.event && !t.asked && t.p >= landed) {
+  if (!t.asked && t.p >= (t.road ? (t.at ?? 0.5) : landed)) {
     t.asked = true;
-    const town = townOf(apTo(), apAt(apTo())).n;
-    deciding = !CATCHUP;
-    if (!t.road && !CATCHUP) G.stop = true;
-    ask(
-      {
-        title: t.road ? 'Roadworks on the I-95' : `Strike at ${town} airport`,
-        text: t.road
-          ? 'You can pay for a safe detour or risk the planned route.'
-          : `The car has landed at ${town}, but the ground crews are on strike. Pay another handler or wait it out.`,
-        a: {t: t.road ? 'Take the risk' : 'Wait it out', d: `50% chance of arriving 4 h late`},
-        b: {t: t.road ? 'Pay the detour' : 'Pay another handler', d: '8,000 cr, no delay'}
-      },
-      ch => {
-        G.stop = deciding = false;
-        if (ch === 'a') {
-          if (Math.random() < 0.5) t.hours += 4;
-        } else {
-          save.money -= 8000;
-          G.extra = 8000;
-          persist();
-        }
-        persistState();
-        if (!CATCHUP) renderAll();
-      }
-    );
-    if (G.stop) renderAll(); // the airport's map instead of the globe
+    // live weather where the cargo is (the arrival airport by air): a storm there is the incident, whatever the dice
+    // said; with the page closed there is no weather to ask, so only the random incident
+    if (CATCHUP) return void (t.event && incident(t, ''));
+    deciding = true;
+    const p = t.road ? cargoAt() : apAt(apTo());
+    (p ? weatherAt(p) : Promise.resolve(null)).then(w => {
+      const wx = storm(w);
+      if (wx || t.event) incident(t, wx, w);
+      else deciding = false;
+    });
     return;
   }
-  if (t.p >= 1 && !(t.event && !t.asked) && !deciding) {
+  if (t.p >= 1 && t.asked && !deciding) {
     G.arrival = t.hours;
     G.phase = 'arrived';
     persistState();
@@ -107,6 +106,97 @@ export function tickTrip(dt: number) {
     }, 1200);
     renderAll();
   }
+}
+
+/** A travel incident on the radio: a = risk (half the time `late` hours late), b = safe (pay `cost`, or `wait` hours). */
+type Incident = {title: string; text: string; a: string; late: number; b: string; cost: number; wait?: number};
+function incident(t: Trip, wx: string, w?: Wx | null) {
+  const air = !t.road,
+    town = air ? townOf(apTo(), apAt(apTo())).n : nearTown(cargoAt() || CIRCUIT),
+    sky = w ? ` (${Math.round(w.temp)} °C, gusts ${Math.round(w.gust)} km/h)` : '',
+    pool: Incident[] = wx
+      ? [
+          air
+            ? {
+                title: `${wx} over ${town} airport`,
+                text: `The cargo plane is holding over ${town}: ${wx.toLowerCase()}${sky}. Keep holding or divert to another airport and truck the car from there.`,
+                a: 'Keep holding',
+                late: 4,
+                b: 'Divert',
+                cost: 7000
+              }
+            : {
+                title: `${wx} near ${town}`,
+                text: `Live weather on the route: ${wx.toLowerCase()}${sky}. Drive on through it or stop until it passes.`,
+                a: 'Drive on',
+                late: 4,
+                b: 'Stop until it passes',
+                cost: 0,
+                wait: 2
+              }
+        ]
+      : air
+        ? [
+            {
+              title: `Strike at ${town} airport`,
+              text: `The car has landed at ${town}, but the ground crews are on strike. Pay another handler or wait it out.`,
+              a: 'Wait it out',
+              late: 4,
+              b: 'Pay another handler',
+              cost: 8000
+            },
+            {
+              title: `Customs check at ${town} airport`,
+              text: `Customs at ${town} picked the car for a full inspection. Wait in the queue or hire a customs broker.`,
+              a: 'Wait for the inspection',
+              late: 6,
+              b: 'Hire a customs broker',
+              cost: 5000
+            }
+          ]
+        : [
+            {
+              title: `Roadworks near ${town}`,
+              text: 'The motorway is closed ahead. Pay for a safe detour or risk the planned route.',
+              a: 'Take the risk',
+              late: 4,
+              b: 'Pay the detour',
+              cost: 8000
+            },
+            {
+              title: `Truck breakdown near ${town}`,
+              text: 'The truck has broken down on the hard shoulder. Wait for the roadside mechanic or pay for a replacement truck.',
+              a: 'Wait for the mechanic',
+              late: 5,
+              b: 'Replacement truck',
+              cost: 6000
+            }
+          ],
+    q = pool[Math.floor(Math.random() * pool.length)];
+  deciding = !CATCHUP;
+  if (air && !CATCHUP) G.stop = true; // the arrival airport's 3D map while the team decides
+  ask(
+    {
+      title: q.title,
+      text: q.text,
+      a: {t: q.a, d: `50% chance of arriving ${q.late} h late`},
+      b: {t: q.b, d: q.cost ? `${fmt(q.cost)}, no delay` : `${q.wait} h late, no risk`}
+    },
+    ch => {
+      G.stop = deciding = false;
+      if (ch === 'a') {
+        if (Math.random() < 0.5) t.hours += q.late;
+      } else {
+        t.hours += q.wait || 0;
+        save.money -= q.cost;
+        G.extra = q.cost;
+        persist();
+      }
+      persistState();
+      if (!CATCHUP) renderAll();
+    }
+  );
+  if (G.stop) renderAll();
 }
 
 /* ================= simulation ================= */

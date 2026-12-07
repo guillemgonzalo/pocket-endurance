@@ -252,6 +252,57 @@ export function tripLeg() {
   }
   return null;
 }
+/** Where the cargo is now: along its leg's OSRM route by road (by point), straight between the ends otherwise. */
+export function cargoAt(): LatLon | null {
+  const l = tripLeg();
+  if (!l || !save.base) return null;
+  const [f, t] = legEnds(save.base, G.mode, l.i),
+    r = l.road ? road(f, t) : null;
+  if (r && r !== 'wait') {
+    const [lat, lon] = r.pts[Math.round(l.p * (r.pts.length - 1))];
+    return {lat, lon};
+  }
+  return {lat: f.lat + (t.lat - f.lat) * l.p, lon: f.lon + (t.lon - f.lon) * l.p};
+}
+/** The nearest city to a point. */
+export function nearTown(p: LatLon) {
+  let best = CITIES.c[0],
+    d = 1e9;
+  for (const c of CITIES.c) {
+    const k = KM(p, {lat: c[2], lon: c[3]});
+    if (k < d) [d, best] = [k, c];
+  }
+  return best[0];
+}
+/** Live weather at a point from Open-Meteo (NOAA GFS and other models), null offline: the WMO code, gusts km/h, °C. */
+export type Wx = {code: number; gust: number; temp: number};
+export const weatherAt = (p: LatLon): Promise<Wx | null> =>
+  fetch(
+    `https://api.open-meteo.com/v1/forecast?latitude=${p.lat.toFixed(2)}&longitude=${p.lon.toFixed(2)}&current=weather_code,wind_gusts_10m,temperature_2m`
+  )
+    .then(r => r.json())
+    .then(d => ({code: d.current.weather_code, gust: d.current.wind_gusts_10m, temp: d.current.temperature_2m}))
+    .catch(() => null);
+/** WMO weather codes bad enough to hold the cargo up (light rain and drizzle are not). */
+const STORM: Record<number, string> = {
+  63: 'Heavy rain',
+  65: 'Heavy rain',
+  66: 'Freezing rain',
+  67: 'Freezing rain',
+  71: 'Snow',
+  73: 'Snow',
+  75: 'Heavy snow',
+  77: 'Snow',
+  81: 'Heavy showers',
+  82: 'Violent showers',
+  85: 'Snow showers',
+  86: 'Heavy snow showers',
+  95: 'Thunderstorm',
+  96: 'Thunderstorm with hail',
+  99: 'Thunderstorm with hail'
+};
+/** The storm's name if the weather stops the cargo ('' if not): the codes above or gusts of 70 km/h or more. */
+export const storm = (w: Wx | null) => (!w ? '' : STORM[w.code] || (w.gust >= 70 ? 'Strong wind' : ''));
 export function plan(): Trans | null {
   // the hired transport, or null while a leg is missing
   const b = save.base;

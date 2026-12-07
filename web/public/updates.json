@@ -1,5 +1,12 @@
 [
   {
+    "v": "2026-12-07.21",
+    "changes": [
+      "Trip incidents use live weather: a real storm where your cargo is holds it up",
+      "New incidents: truck breakdown on the road, customs check at the airport"
+    ]
+  },
+  {
     "v": "2026-12-07.20",
     "changes": ["Trip: the 3D and ROUTE buttons switch on the first tap"]
   },
