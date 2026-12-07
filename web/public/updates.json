@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-07.16",
+    "changes": ["Trip 3D view: the map now loads where the truck is, no more empty map after the loading screen"]
+  },
+  {
     "v": "2026-12-07.15",
     "changes": ["Side panel: the tab on its edge folds it away to see the whole map, and brings it back"]
   },

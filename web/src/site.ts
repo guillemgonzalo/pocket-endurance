@@ -1254,7 +1254,6 @@ function along(pts: number[][], d: number) {
 export function frameSite() {
   const v = view();
   if (v.key !== city) start();
-  if (!starting) stream();
   // the city's own time of day (solar time from its longitude)
   const hr = (((Date.now() / 3.6e6 + v.lon / 15) % 24) + 24) % 24,
     night = clamp(nightF(hr), 0, 1),
@@ -1289,6 +1288,9 @@ export function frameSite() {
     truck.position.set(t.x, yAt(t.x, t.z), t.z);
     truck.rotation.y = -head;
   }
+  // load around the camera's target: on a trip only once the road says where the truck is (before that the map
+  // would load at the start of the leg and call itself ready while the truck is far down the road)
+  if (!starting && !(v.follow !== undefined && r === 'wait')) stream();
   glowMat.opacity = clamp(night * 1.2 + dusk * 0.3, 0, 1);
   glowMat.visible = glowMat.opacity > 0.02;
   cam.aspect = innerWidth / innerHeight;
