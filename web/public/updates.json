@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-07.23",
+    "changes": ["3D map: the truck drives on the road on hills, no longer sinking under it"]
+  },
+  {
     "v": "2026-12-07.22",
     "changes": [
       "3D map: a piece of map that failed to download loads again instead of staying bare green",
