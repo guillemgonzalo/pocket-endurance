@@ -12,8 +12,9 @@ export type Base = LatLon & {
   apKm: number;
   code: string;
   geom?: number[][];
-  site?: LatLon;
-}; // geom: OSRM road [lat, lon] points; site: where the team's facilities stand, picked on the city map
+  site?: LatLon & {rot?: number};
+}; // geom: OSRM road [lat, lon] points; site: where the team's facilities stand (and their turn, radians),
+// picked on the city map
 export type Leg = ReturnType<typeof truckLeg> | ReturnType<typeof airLeg>;
 /** The hired transport: mode, its legs, total hours, cost and delay risk. */
 export type Trans = {

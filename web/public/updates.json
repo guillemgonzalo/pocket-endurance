@@ -1,5 +1,13 @@
 [
   {
+    "v": "2026-12-09.11",
+    "changes": [
+      "City 3D map: your facilities only go on free ground, not on buildings, roads, water or the airport",
+      "City 3D map: a green or red shadow shows where they fit; they turn by themselves to fit, or with A / D and the Turn button",
+      "City 3D map: at night only some windows are lit"
+    ]
+  },
+  {
     "v": "2026-12-09.10",
     "changes": [
       "City 3D map: blocks of flats fill the residential areas with no buildings in the map",

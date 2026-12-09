@@ -52,6 +52,9 @@ const M = 10, // metres per scene unit
   GLOW = [0xffd27a, 0xffb347, 0xfff2d0, 0xffe0a0, 0xbfd8ff],
   RUNWAY = '#3a3c40',
   APRON = '#9a9a94',
+  // painted ground the facilities cannot stand on, and why (a real building is the 4th)
+  LOT_NO = [SEA, [ROAD], [RUNWAY, APRON, '#e8e8e8']],
+  LOT_WHY = ['water', 'a road', 'the airport', 'a building'],
   // Overture land cover and land use → ground colour
   COVER: Record<string, string> = {
     forest: FOREST,
@@ -130,7 +133,7 @@ type View = LatLon & {
   span: number;
   pins: Pin[];
   route?: [LatLon, LatLon];
-  hq?: LatLon;
+  hq?: LatLon & {rot?: number};
   pick?: boolean;
   follow?: number; // a truck on the route, this far along it (0-1), with a chase camera
 };
@@ -261,7 +264,13 @@ dome.renderOrder = -1;
 // the team's facilities: a workshop block with an amber roof, where the player taps (save.base.site)
 const hq = new THREE.Group(),
   ray = new THREE.Raycaster(),
-  ndc = new THREE.Vector2();
+  ndc = new THREE.Vector2(),
+  // its shadow under the pointer: green where it fits, red where not
+  ghost = new THREE.Mesh(
+    new THREE.BoxGeometry(6.4, 1.4, 4.4).translate(0, 0.7, 0),
+    new THREE.MeshBasicMaterial({color: 0x5cff7a, transparent: true, opacity: 0.45, depthWrite: false})
+  );
+ghost.visible = false;
 hq.add(
   new THREE.Mesh(
     new THREE.BoxGeometry(6, 1.2, 4).translate(0, 0.6, 0),
@@ -285,7 +294,7 @@ truck.add(
   )
 );
 truck.scale.setScalar(3);
-scene.add(sun, sun.target, hemi, dome, floor, hq, truck);
+scene.add(sun, sun.target, hemi, dome, floor, hq, ghost, truck);
 scene.fog = fog;
 
 let city = '', // the city the chunks belong to
@@ -298,21 +307,26 @@ let city = '', // the city the chunks belong to
   ctr = {lat: 0, lon: 0},
   cur: View | null = null, // what the loaded map shows
   ap = {code: '', lat: 0, lon: 0};
-/** The buildings' wall texture (16 px, repeated): a floor of wall with two windows; lit = its night, the windows
-    only. White where the vertex colour tints it. */
+/** The buildings' wall texture: 8 × 8 bays of a floor with two windows (16 px each, repeated); lit = its night, about
+    one window in three lit, at random. White where the vertex colour tints it. */
 function tile(lit: boolean) {
   const cv = document.createElement('canvas');
-  cv.width = cv.height = 16;
+  cv.width = cv.height = 128;
   const g = cv.getContext('2d')!;
   g.fillStyle = lit ? '#000' : '#fff';
-  g.fillRect(0, 0, 16, 16);
-  g.fillStyle = lit ? '#ffc96a' : '#4b5560';
-  g.fillRect(3, 6, 3, 5);
-  if (!lit) g.fillRect(10, 6, 3, 5); // at night one window of two is dark
+  g.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 16)
+    for (let x = 0; x < 128; x += 16)
+      for (const w of [3, 10]) {
+        if (lit && Math.random() > 0.33) continue; // (built at load, before hash exists)
+        g.fillStyle = lit ? '#' + GLOW[Math.floor(Math.random() * 2)].toString(16) : '#4b5560';
+        g.fillRect(x + w, y + 6, 3, 5);
+      }
   const t = new THREE.CanvasTexture(cv);
   t.magFilter = THREE.NearestFilter;
   t.minFilter = THREE.NearestFilter;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(1 / 8, 1 / 8); // a bay a texture unit (the emissive map takes the map's repeat)
   return t;
 }
 
@@ -367,16 +381,120 @@ const ZOOM = [100, 600], // 1-6 km: farther, the edge of the loaded chunks and t
   CHASE = [10, 500];
 export const O = {x: 0, z: 0, d: 1000, yaw: Math.PI / 2, pitch: 0.45}; // orbit: centre, distance, angles
 /** A tap on the city map at screen point (x, y): the team's facilities go on the ground there. */
-export function sitePick(x: number, y: number) {
-  if (!siteReady() || !cur?.pick) return; // facilities only at the base
+/** The ground under a screen point, or null. */
+function groundAt(x: number, y: number) {
   ndc.set((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2);
   ray.setFromCamera(ndc, cam);
-  const hit = ray.intersectObjects([...chunks.values()].filter(c => c.Y).map(c => c.objs[0]))[0];
-  if (!hit) return;
-  const {x: px, z: pz} = hit.point;
-  save.base!.site = {lat: ctr.lat - (pz * M) / 110574, lon: ctr.lon + (px * M) / (111320 * cosC())};
+  return ray.intersectObjects([...chunks.values()].filter(c => c.Y).map(c => c.objs[0]))[0]?.point || null;
+}
+/** Why the facilities (60 × 40 m, turned r) do not fit at x, z, or '' when they do: sampled every 5 m over their
+    footprint and 5 m around it. */
+function fits(x: number, z: number, r: number) {
+  const cs = Math.cos(r),
+    sn = Math.sin(r);
+  for (let a = -3.5; a <= 3.5; a += 0.5)
+    for (let b = -2.5; b <= 2.5; b += 0.5) {
+      // three's turn about y: local x goes to (cos, -sin)
+      const [gx, gy] = xzM(x + cs * a + sn * b, z - sn * a + cs * b),
+        c = chunks.get(`${Math.floor(gx * NZ)},${Math.floor(gy * NZ)}`);
+      if (!c?.free) return 'the map still loading';
+      const k = c.free[Math.floor((gy * NZ - c.ty) * TEXC) * TEXC + Math.floor((gx * NZ - c.tx) * TEXC)];
+      if (k) return LOT_WHY[k - 1];
+    }
+  return '';
+}
+/** The facilities' turn on the map, radians, and the last reason they did not fit (shown in the side panel). */
+let turn = 0;
+export let siteMsg = '';
+const say = (m: string) => {
+  if (m === siteMsg) return;
+  siteMsg = m;
+  renderAll();
+};
+/** The pointer over the city map (no button): the facilities' shadow there, green if they fit. */
+export function siteHover(x: number, y: number) {
+  const p = siteReady() && cur?.pick ? groundAt(x, y) : null;
+  ghost.visible = !!p;
+  if (!p) return;
+  ghost.position.set(p.x, yAt(p.x, p.z), p.z);
+  ghost.rotation.y = turn;
+  ghost.material.color.set(fits(p.x, p.z, turn) ? 0xff4a4a : 0x5cff7a);
+}
+/** A tap: the facilities there, turned as they are or, if they do not fit, the nearest turn that does. */
+export function sitePick(x: number, y: number) {
+  if (!siteReady() || !cur?.pick) return; // facilities only at the base
+  const p = groundAt(x, y);
+  if (!p) return;
+  let why = '';
+  for (const t of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6]) {
+    const r = turn + (t * Math.PI) / 12; // 15° steps, half a turn (a rectangle turned 180° is itself)
+    const w = fits(p.x, p.z, r);
+    if (w) {
+      why ||= w;
+      continue;
+    }
+    turn = r;
+    save.base!.site = {lat: ctr.lat - (p.z * M) / 110574, lon: ctr.lon + (p.x * M) / (111320 * cosC()), rot: turn};
+    ghost.visible = false;
+    siteMsg = '';
+    clearLot();
+    persist();
+    return renderAll();
+  }
+  ghost.visible = true;
+  ghost.position.set(p.x, yAt(p.x, p.z), p.z);
+  ghost.material.color.set(0xff4a4a);
+  say(`Not here: ${why}`);
+}
+/** Turn the facilities by 15° (A/D keys, the panel's button): the shadow under the pointer, or the placed ones if
+    they still fit. */
+export function siteTurn(d: number) {
+  if (!siteReady() || !cur?.pick) return;
+  const s = save.base!.site,
+    r = (ghost.visible || !s ? turn : s.rot || 0) + (d * Math.PI) / 12;
+  if (ghost.visible) {
+    turn = r;
+    ghost.rotation.y = r;
+    ghost.material.color.set(fits(ghost.position.x, ghost.position.z, r) ? 0xff4a4a : 0x5cff7a);
+    return;
+  }
+  if (!s) return;
+  const [x, z] = toXZ(s.lat, s.lon),
+    w = fits(x, z, r);
+  if (w) return say(`Cannot turn: ${w}`);
+  turn = r;
+  s.rot = r;
+  siteMsg = '';
+  clearLot();
   persist();
   renderAll();
+}
+/** Hide the trees and filler blocks under the facilities (and show again the ones they left). */
+function clearLot(only?: Chunk) {
+  const s = cur?.hq,
+    [hx, hz] = s ? toXZ(s.lat, s.lon) : [0, 0],
+    r = (s && (s as {rot?: number}).rot) || 0,
+    cs = Math.cos(r),
+    sn = Math.sin(r),
+    zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  for (const c of only ? [only] : chunks.values()) {
+    const touched = new Set<THREE.InstancedMesh>();
+    for (const p of c.props || []) {
+      const dx = p.x - hx,
+        dz = p.z - hz,
+        under = !!s && Math.abs(cs * dx - sn * dz) < 4.5 && Math.abs(sn * dx + cs * dz) < 3.5;
+      if (under === !!p.o) continue;
+      if (under) {
+        p.m.getMatrixAt(p.i, (p.o = new THREE.Matrix4()));
+        p.m.setMatrixAt(p.i, zero);
+      } else {
+        p.m.setMatrixAt(p.i, p.o!);
+        p.o = undefined;
+      }
+      touched.add(p.m);
+    }
+    for (const m of touched) m.instanceMatrix.needsUpdate = true;
+  }
 }
 
 export const siteReady = () => ready && city === view().key;
@@ -499,7 +617,11 @@ type Chunk = {
   objs: THREE.Object3D[];
   cars: Traffic | null;
   gone: boolean;
+  free?: Uint8Array; // per ground texture pixel, what stops the facilities there (LOT_NO index + 1), 0 = free
+  props?: Prop[]; // trees and filler blocks, hidden under the facilities
 };
+/** An instance of a tree or filler block: hidden (its matrix kept in o) where the facilities stand. */
+type Prop = {m: THREE.InstancedMesh; i: number; x: number; z: number; o?: THREE.Matrix4};
 const chunks = new Map<string, Chunk>(),
   lands = new Map<string, Chunk>(); // far land: big tiles under the chunks, out to the horizon
 let loading = 0,
@@ -658,6 +780,7 @@ function treeMesh(c: Chunk, at: number[][]) {
     m4.compose(sv.set(x, ySample(c, gx, gy), z), q.setFromAxisAngle(up, h * 6.3), new THREE.Vector3(s, s, s));
     m.setMatrixAt(n, m4);
     m.setColorAt(n, cc.setHSL(0.25 + h * 0.07, 0.35 + h * 0.15, 0.13 + hash(px, py) * 0.07));
+    c.props?.push({m, i: n, x, z});
   });
   return [m];
 }
@@ -701,6 +824,13 @@ function houses(c: Chunk, cv: HTMLCanvasElement, base: Feat[], blds: Feat[], roa
     o.fill('evenodd');
   }
   const res = o.getImageData(0, 0, TEXC, TEXC).data;
+  // where the facilities cannot stand: water, roads, the airport, real buildings
+  const no = LOT_NO.map(cs => cs.map(k => new THREE.Color(k).getHex()));
+  c.free = new Uint8Array(TEXC * TEXC);
+  for (let i = 0; i < TEXC * TEXC; i++) {
+    const k = (d[i * 4] << 16) | (d[i * 4 + 1] << 8) | d[i * 4 + 2];
+    c.free[i] = occ[i * 4] > 127 ? 4 : no.findIndex(cs => cs.includes(k)) + 1;
+  }
   // the streets' main direction, modulo 90°
   let sc = 0,
     ss = 0;
@@ -773,6 +903,7 @@ function houses(c: Chunk, cv: HTMLCanvasElement, base: Feat[], blds: Feat[], roa
       );
       m.setMatrixAt(n, m4);
       m.setColorAt(n, cc.setScalar(0.9 + hash(h, 7) * 0.1));
+      c.props?.push({m, i: n, x, z});
     });
     out.push(m);
   });
@@ -879,7 +1010,7 @@ function town(c: Chunk, blds: Feat[], roads: Feat[]) {
         ROOF[floors > 5 || Math.abs(area) * M * M > 4000 ? 3 + (Math.floor(hv * 53) % 2) : Math.floor(hv * 53) % 3]
       );
     // walls, the texture running on round the building
-    let u = 0;
+    let u = Math.floor(hv * 8); // a different stretch of the lit windows each
     for (let i = 0; i < n; i++) {
       const ax = r[i * 2],
         az = r[i * 2 + 1],
@@ -1098,6 +1229,7 @@ async function load(c: Chunk) {
     ...streets(c, roads)
   ];
   scene.add(...c.objs);
+  clearLot(c);
   if (bare) setTimeout(() => !c.gone && key === city && drop(k, c), 20000); // built without its map: ask again
 }
 
@@ -1402,7 +1534,7 @@ function stream() {
   want.sort((a, b) => a[0] - b[0]);
   for (const [, tx, ty] of want) {
     if (loading >= LOADS) break;
-    const c: Chunk = {z: Z, tx, ty, Y: null, objs: [], cars: null, gone: false},
+    const c: Chunk = {z: Z, tx, ty, Y: null, objs: [], cars: null, gone: false, props: []},
       key = city;
     chunks.set(`${tx},${ty}`, c);
     loading++;
@@ -1441,7 +1573,7 @@ function streamFar() {
   want.sort((a, b) => a[0] - b[0]);
   for (const [, tx, ty] of want) {
     if (floading >= FLOADS) break;
-    const c: Chunk = {z: FZ, tx, ty, Y: null, objs: [], cars: null, gone: false},
+    const c: Chunk = {z: FZ, tx, ty, Y: null, objs: [], cars: null, gone: false, props: []},
       key = city;
     lands.set(`${tx},${ty}`, c);
     floading++;
@@ -1480,6 +1612,8 @@ async function start() {
   const v = view(),
     key = v.key;
   starting = true;
+  turn = v.hq?.rot || 0;
+  siteMsg = '';
   for (const [k, c] of chunks) drop(k, c);
   for (const [k, c] of lands) drop(k, c);
   floading = 0;
@@ -1686,7 +1820,9 @@ export function frameSite() {
   if (v.hq) {
     const [x, z] = toXZ(v.hq.lat, v.hq.lon);
     hq.position.set(x, yAt(x, z), z);
+    hq.rotation.y = v.hq.rot || 0;
   }
+  if (!v.pick) ghost.visible = false;
   viewOffset(cam); // centred in the space the side panel leaves
   cam.updateProjectionMatrix();
   sun.target.position.set(O.x, 0, O.z);
