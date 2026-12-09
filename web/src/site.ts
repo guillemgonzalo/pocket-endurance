@@ -7,122 +7,69 @@
    circuit's AERIAL. */
 import * as THREE from 'three';
 import {PMTiles} from 'pmtiles';
-import {VectorTile} from '@mapbox/vector-tile';
-import {PbfReader} from 'pbf';
 import {$, CIRCUIT, KM, apTo, esc, km0, legEnds, road, townOf, tripLeg, type LatLon, type Spot} from './data';
 import {G, duskF, nightF, persist, save} from './save';
 import {renderer, sky} from './track';
+import {
+  M,
+  RELIEF,
+  RAD,
+  Z,
+  NZ,
+  FZ,
+  FAR,
+  FLOADS,
+  SEG,
+  TEXC,
+  TREE,
+  FLOOR,
+  BAY,
+  LOT,
+  LOTS,
+  LOADS,
+  STASH,
+  LITE_M2,
+  SEEN,
+  PAN,
+  CARS_NEAR,
+  CARS_FAR,
+  TER,
+  OVERTURE,
+  SKY,
+  GRASS,
+  FOREST,
+  LAND,
+  SNOW,
+  SEA,
+  URBAN,
+  CROP,
+  BARE,
+  WET,
+  ROAD,
+  WALL,
+  ROOF,
+  GLOW,
+  RUNWAY,
+  APRON,
+  LOT_NO,
+  LOT_WHY,
+  COVER,
+  USE,
+  ROADW,
+  MAIN,
+  HIGHWAY,
+  CARS,
+  CARC,
+  LEFT,
+  hash,
+  parse,
+  seed,
+  setSeed,
+  type Feat,
+  type Painted,
+  type Job
+} from './paint';
 import {renderAll, skyDay, skyDusk, skyK, skyNight, viewOffset} from './main';
-
-const M = 10, // metres per scene unit
-  RELIEF = 1.5,
-  RAD = Math.PI / 180,
-  Z = 13, // chunk zoom
-  NZ = 2 ** Z,
-  FZ = 10, // far land zoom: one tile = 8 × 8 chunks (≈ 30-40 km), relief and painted ground only
-  FAR = 9000, // how far the far land goes around the camera's target, units (90 km: to the horizon)
-  FLOADS = 2, // far tiles loading at once
-  SEG = 32, // chunk mesh cells per side
-  TEXC = 512, // chunk ground texture, px
-  TREE = 3, // tree grid on it, px (≈ 25 m)
-  FLOOR = 0.3 * RELIEF, // a floor's height (3 m), units: one row of windows
-  BAY = 0.8, // the wall texture's width (8 m, two windows), units
-  LOT = 5, // filler houses: one per lot, px (≈ 40 m)
-  LOTS = 8000, // at most per chunk
-  LOADS = 8, // chunks loading at once
-  STASH = 60, // chunks kept built out of sight
-  LITE_M2 = 200, // lite chunks leave out buildings with less floor than this, m²
-  SEEN = 6000, // chunks are built out to here where the camera sees them (beyond: far land only), units
-  PAN = 6000, // how far the camera may wander from the centre, units
-  CARS_NEAR = 250, // camera distance under which cars are blocks (farther, a pixel each)
-  CARS_FAR = 1500, // and over which they are not drawn
-  TER = (z: number, x: number, y: number) =>
-    `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`,
-  OVERTURE = 'https://tiles.overturemaps.org/2026-11-18.0/', // PMTiles, one file per theme, read by HTTP range
-  SKY = 0x8fc3e8,
-  GRASS = ['#4c6a30', '#566f36', '#62773f', '#747d4c'], // muted olive, like the Sebring ground
-  FOREST = '#2a4524',
-  LAND = '#5f7040', // land with no cover data
-  SNOW = '#eef1f4',
-  SEA = ['#36607e', '#3e6a88', '#4a7792'], // grey-blue, like the references
-  URBAN = '#84837c', // built-up land between the buildings
-  CROP = '#88875a',
-  BARE = '#ab9e7e',
-  WET = '#46604a',
-  ROAD = '#4a4c50',
-  WALL = [0xe6dcc6, 0xd9cdb5, 0xcfc8bc, 0xe2d2b4], // cream walls
-  ROOF = [0x9e5a48, 0x8f5242, 0xa86a52, 0x9a958e, 0x85888c], // terracotta tiles, some flat grey
-  GLOW = [0xffd27a, 0xffb347, 0xfff2d0, 0xffe0a0, 0xbfd8ff],
-  RUNWAY = '#3a3c40',
-  APRON = '#9a9a94',
-  // painted ground the facilities cannot stand on, and why (a real building is the 4th)
-  LOT_NO = [SEA, [ROAD], [RUNWAY, APRON, '#e8e8e8']],
-  LOT_WHY = ['water', 'a road', 'the airport', 'a building'],
-  // Overture land cover and land use → ground colour
-  COVER: Record<string, string> = {
-    forest: FOREST,
-    mangrove: FOREST,
-    shrub: '#5b6a3c',
-    grass: GRASS[1],
-    moss: '#66705a',
-    crop: CROP,
-    barren: BARE,
-    wetland: WET,
-    snow: SNOW,
-    urban: URBAN
-  },
-  USE: Record<string, string> = {
-    developed: URBAN,
-    residential: URBAN,
-    education: URBAN,
-    medical: URBAN,
-    military: URBAN,
-    religious: URBAN,
-    entertainment: URBAN,
-    park: GRASS[0],
-    golf: GRASS[1],
-    grass: GRASS[1],
-    recreation: GRASS[0],
-    cemetery: GRASS[2],
-    agriculture: CROP,
-    horticulture: CROP,
-    construction: BARE,
-    landfill: BARE,
-    resource_extraction: BARE
-  },
-  // road width in metres; drawn a little wider than real so the street grid reads from above
-  ROADW: Record<string, number> = {
-    motorway: 30,
-    trunk: 26,
-    primary: 22,
-    secondary: 18,
-    tertiary: 15,
-    residential: 11,
-    unclassified: 10,
-    living_street: 9,
-    unknown: 9,
-    service: 6
-  },
-  MAIN = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'], // streetlights
-  HIGHWAY = '#6e6a62',
-  // traffic: one car per this many metres of road, each way
-  CARS: Record<string, number> = {
-    motorway: 45,
-    trunk: 55,
-    primary: 70,
-    secondary: 100,
-    tertiary: 150,
-    residential: 300,
-    unclassified: 300,
-    unknown: 400
-  },
-  CARC = [0xe4e4e4, 0x2a2c30, 0xb83a32, 0x3a64b0, 0xa0a6ae, 0xe2c044, 0x4a7a4a, 0xf2f2ee],
-  // countries that drive on the left
-  LEFT = new Set(
-    'JP GB IE AU NZ IN ZA HK MO SG MY TH ID PK BD LK NP BT KE TZ UG MZ MW ZM ZW BW NA LS SZ MU JM TT BS BB GY SR CY MT FJ PG TL BN'.split(
-      ' '
-    )
-  );
 
 /** A label on the map. */
 type Pin = LatLon & {cls: string; text: string};
@@ -528,13 +475,7 @@ const llM = (lat: number, lon: number) => [(lon + 180) / 360, (1 - Math.asinh(Ma
 const xzM = (x: number, z: number) => llM(ctr.lat - (z * M) / 110574, ctr.lon + (x * M) / (111320 * cosC()));
 const chunkM = (z = Z) => (40075016 * cosC()) / 2 ** z; // a chunk's (or far tile's) side, metres
 
-/** Cheap repeatable noise in 0-1 (tree jitter, size and tint). */
 let ahead: number[] | null = null; // on a trip, the road one reach ahead of the truck (x, z): loaded early
-let seed = 0; // per city
-const hash = (x: number, y: number) => {
-  const s = Math.sin((x + seed) * 127.1 + (y + seed * 0.7) * 311.7) * 43758.5453;
-  return s - Math.floor(s);
-};
 
 /** Elevation in metres of a z13 tile on a (SEG+1)² grid, from its Terrarium tile; 5×5 median at each sample (the
     data has spikes and pits of hundreds of metres, Tokyo Bay). No network: 1 m. */
@@ -568,10 +509,9 @@ async function elevation(tx: number, ty: number, soft: boolean, z = Z) {
   return h;
 }
 
-/** A feature from the Overture tiles, its rings (polygons) or lines as flat [gx, gy, gx, gy…] in web mercator. */
-type Feat = {layer: string; p: Record<string, string | number | boolean>; type: number; g: Float64Array[]};
 const files: Record<string, PMTiles> = {},
-  tiles = new Map<string, Promise<Feat[]>>(); // per city: parent tiles are shared by their chunks
+  tiles = new Map<string, Promise<Feat[]>>(), // per city: parent tiles are shared by their chunks
+  bytes = new Map<string, ArrayBuffer | null>(); // and their bytes
 /** The browser's tile store (Cache API, kept between visits): the PMTiles range requests take ~1 s each and the
     browser does not keep them. Emptied when OVERTURE moves to another release. */
 const store: Promise<Cache | null> = (async () => {
@@ -601,29 +541,8 @@ function overture(theme: string, z: number, tx: number, ty: number) {
     const f = (files[theme] ||= new PMTiles(OVERTURE + theme + '.pmtiles'));
     t = stored(f, theme, z, tx, ty).then(
       r => {
-        if (!r) return [];
-        const out: Feat[] = [],
-          vt = new VectorTile(new PbfReader(new Uint8Array(r)));
-        for (const [name, l] of Object.entries(vt.layers)) {
-          const k = 1 / (l.extent * 2 ** z);
-          for (let i = 0; i < l.length; i++) {
-            const ft = l.feature(i);
-            out.push({
-              layer: name,
-              p: ft.properties,
-              type: ft.type,
-              g: ft.loadGeometry().map(ring => {
-                const o = new Float64Array(ring.length * 2);
-                ring.forEach((q, j) => {
-                  o[j * 2] = (tx * l.extent + q.x) * k;
-                  o[j * 2 + 1] = (ty * l.extent + q.y) * k;
-                });
-                return o;
-              })
-            });
-          }
-        }
-        return out;
+        bytes.set(key, r); // (sent to the painters, which read it again: cheaper than copying the features)
+        return r ? parse(r, z, tx, ty) : [];
       },
       e => {
         tiles.delete(key); // not cached: the chunk asks again
@@ -699,132 +618,62 @@ const yAt = (x: number, z: number) => {
   return c?.Y ? yBi(c, gx, gy) : f?.Y ? yBi(f, gx, gy) : 0; // between vertices, as the roads are draped
 };
 
-/** The ground of a chunk: a cell per elevation sample, then Overture's land cover and use, water, roads and the
-    airport layout, then OurAirports runways on top. */
-function paint(c: Chunk, h: Float32Array, base: Feat[], roads: Feat[], infra: Feat[]) {
-  const cells = document.createElement('canvas');
-  cells.width = cells.height = SEG + 1;
-  const g = cells.getContext('2d')!;
-  for (let r = 0; r <= SEG; r++)
-    for (let col = 0; col <= SEG; col++) {
-      const e = h[r * (SEG + 1) + col];
-      // only what the data says: sea and its depth from the relief, land a plain colour until Overture's cover
-      // and use are drawn over it (no made-up woods or fields)
-      g.fillStyle = e <= 0 ? SEA[e < -25 ? 0 : e < -6 ? 1 : 2] : LAND;
-      g.fillRect(col, r, 1, 1);
-    }
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = TEXC;
-  const t = cv.getContext('2d', {willReadFrequently: true})!,
-    N = 2 ** c.z,
-    pxM = TEXC / chunkM(c.z), // px per metre
-    P = (gx: number, gy: number): [number, number] => [(gx * N - c.tx) * TEXC, (gy * N - c.ty) * TEXC],
-    path = (rings: Float64Array[]) => {
-      t.beginPath();
-      for (const ring of rings) {
-        t.moveTo(...P(ring[0], ring[1]));
-        for (let i = 2; i < ring.length; i += 2) t.lineTo(...P(ring[i], ring[i + 1]));
-      }
-    },
-    fill = (fs: Feat[], col: (f: Feat) => string | undefined) =>
-      fs.forEach(f => {
-        const k = f.type === 3 && col(f);
-        if (!k) return;
-        t.fillStyle = k;
-        path(f.g);
-        t.fill('evenodd');
-      }),
-    line = (fs: Feat[], col: (f: Feat) => [string, number] | undefined) =>
-      fs.forEach(f => {
-        const k = f.type === 2 && col(f);
-        if (!k) return;
-        t.strokeStyle = k[0];
-        t.lineWidth = Math.max(k[1] * pxM, 1);
-        path(f.g);
-        t.stroke();
-      }),
-    sub = (f: Feat) => String(f.p.subtype),
-    cls = (f: Feat) => String(f.p.class);
-  // cells drawn half a cell out, so that each vertex sits in the middle of its cell
-  const cw = TEXC / SEG;
-  t.imageSmoothingEnabled = false;
-  t.drawImage(cells, -cw / 2, -cw / 2, TEXC + cw, TEXC + cw);
-  t.lineCap = t.lineJoin = 'round';
-  fill(base, f => (f.layer === 'land_cover' ? COVER[sub(f)] : f.layer === 'land_use' ? USE[sub(f)] : undefined));
-  fill(base, f => (f.layer === 'water' ? SEA[f.p.subtype === 'ocean' ? 1 : 2] : undefined));
-  line(base, f => (f.layer === 'water' ? [SEA[2], f.p.subtype === 'river' ? 40 : 12] : undefined));
-  line(roads, f => (f.p.subtype === 'road' && ROADW[cls(f)] ? [ROAD, ROADW[cls(f)]] : undefined));
-  if (c.z === FZ) speckle(c, t);
-  // the airport: aprons, taxiways, runways (Overture, from OpenStreetMap)
-  fill(infra, f => (f.p.subtype === 'airport' && /apron|helipad/.test(cls(f)) ? APRON : undefined));
-  line(infra, f => (/taxi/.test(cls(f)) ? [APRON, 23] : f.p.class === 'runway' ? [RUNWAY, 60] : undefined));
-  // OurAirports runways: dark strip, dashed white centreline
-  t.lineCap = 'butt';
-  for (const w of AIRPORTS.rw[ap.code] || []) {
-    const [x1, y1] = P(...(llM(w[0], w[1]) as [number, number])),
-      [x2, y2] = P(...(llM(w[2], w[3]) as [number, number])),
-      wd = Math.max(2, w[4] * pxM);
-    t.setLineDash([]);
-    t.beginPath();
-    t.moveTo(x1, y1);
-    t.lineTo(x2, y2);
-    t.strokeStyle = RUNWAY;
-    t.lineWidth = wd;
-    t.stroke();
-    t.strokeStyle = '#e8e8e8';
-    t.lineWidth = Math.max(1, wd / 10);
-    t.setLineDash([Math.max(3, wd), Math.max(3, wd)]);
-    t.stroke();
-  }
-  // the mean colour of the ground loaded so far: the floor under it takes it, so what has not loaded yet is plain land
-  const sm = document.createElement('canvas').getContext('2d', {willReadFrequently: true})!;
-  sm.drawImage(cv, 0, 0, 8, 8);
-  const d = sm.getImageData(0, 0, 8, 8).data,
-    rgb = [0, 1, 2].map(j => d.filter((_, i) => i % 4 === j).reduce((a, b) => a + b, 0) / 64 / 255);
-  tone.lerp(new THREE.Color(rgb[0], rgb[1], rgb[2]), 1 / ++tones);
-  const tex = new THREE.CanvasTexture(cv);
+/** The painters: web workers running paint.ts, one per spare core up to 6 (made on first use). */
+let painters: {w: Worker; n: number}[] = [],
+  jobs = 0;
+const waits = new Map<number, [(p: Painted) => void, (e: Error) => void]>();
+/** A chunk's or far tile's ground painted by the least busy painter. */
+function raster(c: Chunk, h: Float32Array, base: string[], roads: string[], infra: string[], blds: string[] | null) {
+  if (!painters.length)
+    painters = Array.from({length: clamp((navigator.hardwareConcurrency || 4) - 1, 1, 6)}, () => {
+      const p = {w: new Worker(new URL('./paint.ts', import.meta.url), {type: 'module'}), n: 0};
+      p.w.onmessage = (e: MessageEvent<Painted>) => {
+        const w = waits.get(e.data.id)!;
+        p.n--;
+        waits.delete(e.data.id);
+        if (e.data.err) w[1](new Error(e.data.err));
+        else w[0](e.data);
+      };
+      return p;
+    });
+  const p = painters.reduce((a, b) => (b.n < a.n ? b : a)),
+    job: Job = {
+      id: ++jobs,
+      z: c.z,
+      tx: c.tx,
+      ty: c.ty,
+      h,
+      tiles: Object.fromEntries([...base, ...roads, ...infra, ...(blds || [])].map(k => [k, bytes.get(k) || null])),
+      base,
+      roads,
+      infra,
+      blds,
+      seed,
+      pxM: TEXC / chunkM(c.z),
+      rw: (AIRPORTS.rw[ap.code] || []).map(w => [...llM(w[0], w[1]), ...llM(w[2], w[3]), w[4]])
+    };
+  p.n++;
+  p.w.postMessage(job);
+  return new Promise<Painted>((ok, no) => waits.set(job.id, [ok, no]));
+}
+/** The texture of a painted ground; the floor under the map takes the mean colour of the ground loaded so far, so what
+    has not loaded yet is plain land. */
+function texOf(pt: Painted) {
+  tone.lerp(new THREE.Color(pt.rgb[0], pt.rgb[1], pt.rgb[2]), 1 / ++tones);
+  const tex = new THREE.DataTexture(pt.px as Uint8ClampedArray<ArrayBuffer>, TEXC, TEXC);
+  tex.flipY = true; // (top row first, like a canvas)
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.NearestFilter;
   tex.anisotropy = 4;
+  tex.needsUpdate = true;
   return tex;
-}
-
-/** A far tile seen like the chunks from afar (a pixel ≈ a block): built-up ground speckled with roofs and walls, forest
-    with crowns of the trees' tints. */
-function speckle(c: Chunk, t: CanvasRenderingContext2D) {
-  const im = t.getImageData(0, 0, TEXC, TEXC),
-    d = im.data,
-    ur = new THREE.Color(URBAN).getHex(),
-    fo = new THREE.Color(FOREST).getHex(),
-    cc = new THREE.Color();
-  for (let y = 0; y < TEXC; y++)
-    for (let x = 0; x < TEXC; x++) {
-      const i = (y * TEXC + x) * 4,
-        k = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2],
-        X = c.tx * TEXC + x,
-        Y = c.ty * TEXC + y,
-        h = hash(X, Y),
-        h2 = hash(Y, X);
-      if (k === ur && h < 0.55)
-        cc.setHex(h < 0.4 ? ROOF[Math.floor(h2 * ROOF.length)] : WALL[Math.floor(h2 * WALL.length)]);
-      else if (k === fo) cc.setHSL(0.25 + h * 0.07, 0.35 + h * 0.15, 0.13 + h2 * 0.07);
-      else continue;
-      d[i] = cc.r * 255;
-      d[i + 1] = cc.g * 255;
-      d[i + 2] = cc.b * 255;
-    }
-  t.putImageData(im, 0, 0);
 }
 
 /** A chunk's trees, read off its painted ground: on a grid of TREE px (jittered), where it is forest, and one in
     six where it is park. */
-/** A chunk texture's pixels, read once (a read is a slow copy). */
-const pixels = (cv: HTMLCanvasElement) =>
-  ((cv as HTMLCanvasElement & {px?: Uint8ClampedArray}).px ||= cv
-    .getContext('2d')!
-    .getImageData(0, 0, TEXC, TEXC).data);
-function trees(c: Chunk, cv: HTMLCanvasElement) {
-  const d = pixels(cv),
-    fo = new THREE.Color(FOREST).getHex(),
+function trees(c: Chunk, d: Uint8ClampedArray) {
+  const fo = new THREE.Color(FOREST).getHex(),
     pk = new THREE.Color(GRASS[0]).getHex(),
     at: number[][] = [],
     G = c.lite ? TREE * 2 : TREE; // lite: a quarter of the trees
@@ -866,48 +715,12 @@ function treeMesh(c: Chunk, at: number[][]) {
     no building, a house on each lot of a grid
     turned to the chunk's main street direction (like the street grid), a tree on some lots; none on a road or within
     a few metres of a real building. */
-function houses(c: Chunk, cv: HTMLCanvasElement, base: Feat[], blds: Feat[], roads: Feat[]) {
-  const d = pixels(cv),
-    urban = new THREE.Color(URBAN).getHex(),
-    P = (gx: number, gy: number) => [(gx * NZ - c.tx) * TEXC, (gy * NZ - c.ty) * TEXC],
-    pxM = TEXC / chunkM();
-  // where the real buildings are, with a margin
-  const oc = document.createElement('canvas');
-  oc.width = oc.height = TEXC;
-  const o = oc.getContext('2d', {willReadFrequently: true})!;
-  o.fillStyle = o.strokeStyle = '#fff';
-  o.lineWidth = 10 * pxM;
-  o.lineJoin = 'round';
-  for (const f of blds) {
-    if (f.type !== 3) continue;
-    o.beginPath();
-    for (const r of f.g) {
-      o.moveTo(...(P(r[0], r[1]) as [number, number]));
-      for (let i = 2; i < r.length; i += 2) o.lineTo(...(P(r[i], r[i + 1]) as [number, number]));
-    }
-    o.fill();
-    o.stroke();
-  }
-  const occ = o.getImageData(0, 0, TEXC, TEXC).data;
-  // where houses go: the residential land use (not the land cover's urban, which takes in car parks and industry)
-  o.clearRect(0, 0, TEXC, TEXC);
-  for (const f of base) {
-    if (f.type !== 3 || f.layer !== 'land_use' || f.p.subtype !== 'residential') continue;
-    o.beginPath();
-    for (const r of f.g) {
-      o.moveTo(...(P(r[0], r[1]) as [number, number]));
-      for (let i = 2; i < r.length; i += 2) o.lineTo(...(P(r[i], r[i + 1]) as [number, number]));
-    }
-    o.fill('evenodd');
-  }
-  const res = o.getImageData(0, 0, TEXC, TEXC).data;
-  // where the facilities cannot stand: water, roads, the airport, real buildings
-  const no = LOT_NO.map(cs => cs.map(k => new THREE.Color(k).getHex()));
-  c.free = new Uint8Array(TEXC * TEXC);
-  for (let i = 0; i < TEXC * TEXC; i++) {
-    const k = (d[i * 4] << 16) | (d[i * 4 + 1] << 8) | d[i * 4 + 2];
-    c.free[i] = occ[i * 4] > 127 ? 4 : no.findIndex(cs => cs.includes(k)) + 1;
-  }
+function houses(c: Chunk, pt: Painted, roads: Feat[]) {
+  const d = pt.px,
+    occ = pt.occ!,
+    res = pt.res!,
+    urban = new THREE.Color(URBAN).getHex();
+  c.free = pt.free;
   // the streets' main direction, modulo 90°
   let sc = 0,
     ss = 0;
@@ -930,7 +743,7 @@ function houses(c: Chunk, cv: HTMLCanvasElement, base: Feat[], blds: Feat[], roa
         Y = Math.round(y);
       if (X < 0 || Y < 0 || X >= TEXC || Y >= TEXC) return false;
       const i = (Y * TEXC + X) * 4;
-      return !occ[i] && res[i] > 0 && ((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]) === urban;
+      return !occ[Y * TEXC + X] && res[Y * TEXC + X] && ((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]) === urban;
     },
     hs: number[][] = [],
     ts: number[][] = [],
@@ -1283,30 +1096,38 @@ async function load(c: Chunk) {
     key = city,
     [gx, gy] = llM(ap.lat, ap.lon),
     nearAp = Math.abs(gx * NZ - c.tx - 0.5) < 1.6 && Math.abs(gy * NZ - c.ty - 0.5) < 1.6,
-    [h, base, roads, infra, blds] = await Promise.all([
+    [h, base, roads, , blds] = await Promise.all([
       elevation(c.tx, c.ty, soft),
       ov('base', Z - 1, c.tx >> 1, c.ty >> 1),
       // streets only carry their class at z14: the chunk's four z14 tiles
       Promise.all([0, 1, 2, 3].map(i => ov('transportation', Z + 1, c.tx * 2 + (i & 1), c.ty * 2 + (i >> 1)))),
-      nearAp ? ov('base', Z, c.tx, c.ty).then(fs => fs.filter(f => f.layer === 'infrastructure')) : [],
+      nearAp ? ov('base', Z, c.tx, c.ty) : [], // (for the painters)
       ov('buildings', Z, c.tx, c.ty)
     ]);
   if (c.gone || key !== city) return;
   coast(c, h, base);
   await level(c, h);
   if (c.gone || key !== city) return;
+  const all = roads.flat(),
+    t13 = `${Z}/${c.tx}/${c.ty}`,
+    pt = await raster(
+      c,
+      h,
+      [`base/${Z - 1}/${c.tx >> 1}/${c.ty >> 1}`],
+      [0, 1, 2, 3].map(i => `transportation/${Z + 1}/${c.tx * 2 + (i & 1)}/${c.ty * 2 + (i >> 1)}`),
+      nearAp ? [`base/${t13}`] : [],
+      [`buildings/${t13}`]
+    );
+  if (c.gone || key !== city) return;
   c.Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF);
   bottom = Math.min(bottom, ...c.Y);
-  const all = roads.flat();
-  const tex = paint(c, h, base, all, infra);
   c.objs = [
-    ground(c, tex),
-    ...trees(c, tex.image),
-    ...houses(c, tex.image, base, blds, all),
+    ground(c, texOf(pt)),
+    ...trees(c, pt.px),
+    ...houses(c, pt, all),
     ...town(c, blds, all),
     ...(c.lite ? [] : streets(c, roads))
   ];
-  delete (tex.image as HTMLCanvasElement & {px?: Uint8ClampedArray}).px; // 1 MB a chunk
   scene.add(...c.objs);
   clearLot(c);
   if (bare) setTimeout(() => !c.gone && key === city && drop(k, c), 20000); // built without its map: ask again
@@ -1742,8 +1563,17 @@ async function loadFar(c: Chunk) {
   coast(c, h, base);
   await level(c, h);
   if (c.gone || key !== city) return;
+  const pt = await raster(
+    c,
+    h,
+    [`base/${FZ}/${c.tx}/${c.ty}`],
+    [`transportation/${FZ - 1}/${c.tx >> 1}/${c.ty >> 1}`],
+    [],
+    null
+  );
+  if (c.gone || key !== city) return;
   c.Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF);
-  c.objs = [ground(c, paint(c, h, base, roads, []))];
+  c.objs = [ground(c, texOf(pt))];
   scene.add(...c.objs);
   if (bare) setTimeout(() => !c.gone && key === city && drop(`${c.tx},${c.ty}`, c), 20000);
 }
@@ -1761,6 +1591,7 @@ async function start() {
   floading = 0;
   ahead = null;
   tiles.clear();
+  bytes.clear();
   levels.clear();
   fails.clear();
   ffails.clear();
@@ -1770,7 +1601,7 @@ async function start() {
   loading = 0;
   bottom = 0;
   tones = 0;
-  seed = Math.round(v.lat * 37 + v.lon * 101) % 997;
+  setSeed(Math.round(v.lat * 37 + v.lon * 101) % 997);
   ctr = {lat: v.lat, lon: v.lon};
   ap = {code: v.ap, ...(apLL(v.ap) || ctr)};
   span = v.span;
