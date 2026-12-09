@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-09.12",
+    "changes": ["City 3D map: your facilities are a bigger factory, 120 × 80 m"]
+  },
+  {
     "v": "2026-12-09.11",
     "changes": [
       "City 3D map: your facilities only go on free ground, not on buildings, roads, water or the airport",

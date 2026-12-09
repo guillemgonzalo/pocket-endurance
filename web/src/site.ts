@@ -261,23 +261,25 @@ const scene = new THREE.Scene(),
   houseGeos = [ROOF[0], ROOF[4]].flatMap(r => [3, 4, 5].map(f => gabled(f, r))),
   skyC = new THREE.Color();
 dome.renderOrder = -1;
-// the team's facilities: a workshop block with an amber roof, where the player taps (save.base.site)
-const hq = new THREE.Group(),
+// the team's facilities: a factory block with an amber roof, where the player taps (save.base.site)
+const HQ_L = 12, // 120 × 80 m, units
+  HQ_W = 8,
+  hq = new THREE.Group(),
   ray = new THREE.Raycaster(),
   ndc = new THREE.Vector2(),
   // its shadow under the pointer: green where it fits, red where not
   ghost = new THREE.Mesh(
-    new THREE.BoxGeometry(6.4, 1.4, 4.4).translate(0, 0.7, 0),
+    new THREE.BoxGeometry(HQ_L + 0.4, 2, HQ_W + 0.4).translate(0, 1, 0),
     new THREE.MeshBasicMaterial({color: 0x5cff7a, transparent: true, opacity: 0.45, depthWrite: false})
   );
 ghost.visible = false;
 hq.add(
   new THREE.Mesh(
-    new THREE.BoxGeometry(6, 1.2, 4).translate(0, 0.6, 0),
+    new THREE.BoxGeometry(HQ_L, 1.8, HQ_W).translate(0, 0.9, 0),
     new THREE.MeshLambertMaterial({color: 0xd8dade})
   ),
   new THREE.Mesh(
-    new THREE.BoxGeometry(6.2, 0.15, 4.2).translate(0, 1.27, 0),
+    new THREE.BoxGeometry(HQ_L + 0.2, 0.15, HQ_W + 0.2).translate(0, 1.87, 0),
     new THREE.MeshLambertMaterial({color: 0xf0b43c})
   )
 );
@@ -387,13 +389,13 @@ function groundAt(x: number, y: number) {
   ray.setFromCamera(ndc, cam);
   return ray.intersectObjects([...chunks.values()].filter(c => c.Y).map(c => c.objs[0]))[0]?.point || null;
 }
-/** Why the facilities (60 × 40 m, turned r) do not fit at x, z, or '' when they do: sampled every 5 m over their
+/** Why the facilities (HQ_L × HQ_W, turned r) do not fit at x, z, or '' when they do: sampled every 5 m over their
     footprint and 5 m around it. */
 function fits(x: number, z: number, r: number) {
   const cs = Math.cos(r),
     sn = Math.sin(r);
-  for (let a = -3.5; a <= 3.5; a += 0.5)
-    for (let b = -2.5; b <= 2.5; b += 0.5) {
+  for (let a = -HQ_L / 2 - 0.5; a <= HQ_L / 2 + 0.5; a += 0.5)
+    for (let b = -HQ_W / 2 - 0.5; b <= HQ_W / 2 + 0.5; b += 0.5) {
       // three's turn about y: local x goes to (cos, -sin)
       const [gx, gy] = xzM(x + cs * a + sn * b, z - sn * a + cs * b),
         c = chunks.get(`${Math.floor(gx * NZ)},${Math.floor(gy * NZ)}`);
@@ -482,7 +484,7 @@ function clearLot(only?: Chunk) {
     for (const p of c.props || []) {
       const dx = p.x - hx,
         dz = p.z - hz,
-        under = !!s && Math.abs(cs * dx - sn * dz) < 4.5 && Math.abs(sn * dx + cs * dz) < 3.5;
+        under = !!s && Math.abs(cs * dx - sn * dz) < HQ_L / 2 + 1.5 && Math.abs(sn * dx + cs * dz) < HQ_W / 2 + 1.5;
       if (under === !!p.o) continue;
       if (under) {
         p.m.getMatrixAt(p.i, (p.o = new THREE.Matrix4()));
