@@ -283,7 +283,7 @@ let city = '', // the city the chunks belong to
   ap = {code: '', lat: 0, lon: 0};
 /** Camera distance limits, units: the city map [near, far]; following the truck [near, far]. Farther out the edge
     of what is loaded (reach) shows as an island in the air; closer in the blocks fill the screen. */
-const ZOOM = [60, 900], // out to 9 km: farther, the edge of the loaded chunks and the far land show
+const ZOOM = [60, 1000], // out to 10 km: farther, the edge of the loaded chunks and the far land show
   CHASE = [10, 500];
 export const O = {x: 0, z: 0, d: 1000, yaw: Math.PI / 2, pitch: 0.45}; // orbit: centre, distance, angles
 /** A tap on the city map at screen point (x, y): the team's facilities go on the ground there. */
