@@ -19,6 +19,9 @@ const M = 10, // metres per scene unit
   RAD = Math.PI / 180,
   Z = 13, // chunk zoom
   NZ = 2 ** Z,
+  FZ = 10, // far land zoom: one tile = 8 × 8 chunks (≈ 30-40 km), relief and painted ground only
+  FAR = 9000, // how far the far land goes around the camera's target, units (90 km: to the horizon)
+  FLOADS = 2, // far tiles loading at once
   SEG = 32, // chunk mesh cells per side
   TEXC = 512, // chunk ground texture, px
   TREE = 3, // tree grid on it, px (≈ 25 m)
@@ -283,7 +286,7 @@ let city = '', // the city the chunks belong to
     of what is loaded (reach) shows as an island in the air; closer in the blocks fill the screen. */
 const ZOOM = [60, 2000],
   CHASE = [10, 500];
-const O = {x: 0, z: 0, d: 1000, yaw: Math.PI / 2, pitch: 0.45}; // orbit: centre, distance, angles
+export const O = {x: 0, z: 0, d: 1000, yaw: Math.PI / 2, pitch: 0.45}; // orbit: centre, distance, angles
 /** A tap on the city map at screen point (x, y): the team's facilities go on the ground there. */
 export function sitePick(x: number, y: number) {
   if (!siteReady() || !cur?.pick) return; // facilities only at the base
@@ -306,9 +309,10 @@ const toXZ = (lat: number, lon: number) => [((lon - ctr.lon) * 111320 * cosC()) 
 const mXZ = (gx: number, gy: number) => toXZ(Math.atan(Math.sinh(Math.PI * (1 - 2 * gy))) / RAD, gx * 360 - 180);
 const llM = (lat: number, lon: number) => [(lon + 180) / 360, (1 - Math.asinh(Math.tan(lat * RAD)) / Math.PI) / 2];
 const xzM = (x: number, z: number) => llM(ctr.lat - (z * M) / 110574, ctr.lon + (x * M) / (111320 * cosC()));
-const chunkM = () => (40075016 * cosC()) / NZ; // a chunk's side, metres
+const chunkM = (z = Z) => (40075016 * cosC()) / 2 ** z; // a chunk's (or far tile's) side, metres
 
 /** Cheap repeatable noise in 0-1 for a cell (and a coarser patch noise from it). */
+let ahead: number[] | null = null; // on a trip, the road one reach ahead of the truck (x, z): loaded early
 let seed = 0; // per city, so each map has its own fields and woods
 const hash = (x: number, y: number) => {
   const s = Math.sin((x + seed) * 127.1 + (y + seed * 0.7) * 311.7) * 43758.5453;
@@ -327,10 +331,10 @@ const patch = (x: number, y: number, k: number) => {
 
 /** Elevation in metres of a z13 tile on a (SEG+1)² grid, from its Terrarium tile; 5×5 median at each sample (the
     data has spikes and pits of hundreds of metres, Tokyo Bay). No network: 1 m. */
-async function elevation(tx: number, ty: number, soft: boolean) {
+async function elevation(tx: number, ty: number, soft: boolean, z = Z) {
   const h = new Float32Array((SEG + 1) ** 2).fill(1);
   try {
-    const r = await fetch(TER(Z, tx, ty));
+    const r = await fetch(TER(z, tx, ty));
     if (!r.ok) return h;
     const img = await createImageBitmap(await r.blob(), {colorSpaceConversion: 'none', premultiplyAlpha: 'none'}),
       cv = document.createElement('canvas');
@@ -419,6 +423,7 @@ type Traffic = {
   v: Float32Array;
 };
 type Chunk = {
+  z: number; // Z (a chunk) or FZ (far land)
   tx: number;
   ty: number;
   Y: Float32Array | null;
@@ -426,18 +431,21 @@ type Chunk = {
   cars: Traffic | null;
   gone: boolean;
 };
-const chunks = new Map<string, Chunk>();
-let loading = 0;
+const chunks = new Map<string, Chunk>(),
+  lands = new Map<string, Chunk>(); // far land: big tiles under the chunks, out to the horizon
+let loading = 0,
+  floading = 0;
 
 /** Ground height of a chunk at a mercator point (nearest vertex, clamped to the chunk). */
 const ySample = (c: Chunk, gx: number, gy: number) =>
   c.Y![
-    clamp(Math.round((gy * NZ - c.ty) * SEG), 0, SEG) * (SEG + 1) + clamp(Math.round((gx * NZ - c.tx) * SEG), 0, SEG)
+    clamp(Math.round((gy * 2 ** c.z - c.ty) * SEG), 0, SEG) * (SEG + 1) +
+      clamp(Math.round((gx * 2 ** c.z - c.tx) * SEG), 0, SEG)
   ];
 /** Ground height of a chunk at a mercator point, between its vertices. */
 const yBi = (c: Chunk, gx: number, gy: number) => {
-  const u = clamp((gx * NZ - c.tx) * SEG, 0, SEG),
-    v = clamp((gy * NZ - c.ty) * SEG, 0, SEG),
+  const u = clamp((gx * 2 ** c.z - c.tx) * SEG, 0, SEG),
+    v = clamp((gy * 2 ** c.z - c.ty) * SEG, 0, SEG),
     i = Math.min(Math.floor(u), SEG - 1),
     j = Math.min(Math.floor(v), SEG - 1),
     fu = u - i,
@@ -449,11 +457,12 @@ const yBi = (c: Chunk, gx: number, gy: number) => {
     (Y[(j + 1) * W + i] * (1 - fu) + Y[(j + 1) * W + i + 1] * fu) * fv
   );
 };
-/** Ground height under a point of the map; 0 where nothing is loaded. */
+/** Ground height under a point of the map: its chunk, else the far land, else 0. */
 const yAt = (x: number, z: number) => {
   const [gx, gy] = xzM(x, z),
-    c = chunks.get(`${Math.floor(gx * NZ)},${Math.floor(gy * NZ)}`);
-  return c && c.Y ? yBi(c, gx, gy) : 0; // between vertices, as the roads are draped
+    c = chunks.get(`${Math.floor(gx * NZ)},${Math.floor(gy * NZ)}`),
+    f = lands.get(`${Math.floor(gx * 2 ** FZ)},${Math.floor(gy * 2 ** FZ)}`);
+  return c?.Y ? yBi(c, gx, gy) : f?.Y ? yBi(f, gx, gy) : 0; // between vertices, as the roads are draped
 };
 
 /** The ground of a chunk: a cell per elevation sample, then Overture's land cover and use, water, roads and the
@@ -486,8 +495,9 @@ function paint(c: Chunk, h: Float32Array, base: Feat[], roads: Feat[], infra: Fe
   const cv = document.createElement('canvas');
   cv.width = cv.height = TEXC;
   const t = cv.getContext('2d')!,
-    pxM = TEXC / chunkM(), // px per metre
-    P = (gx: number, gy: number): [number, number] => [(gx * NZ - c.tx) * TEXC, (gy * NZ - c.ty) * TEXC],
+    N = 2 ** c.z,
+    pxM = TEXC / chunkM(c.z), // px per metre
+    P = (gx: number, gy: number): [number, number] => [(gx * N - c.tx) * TEXC, (gy * N - c.ty) * TEXC],
     path = (rings: Float64Array[]) => {
       t.beginPath();
       for (const ring of rings) {
@@ -595,12 +605,13 @@ function trees(c: Chunk, cv: HTMLCanvasElement) {
 /** A chunk's ground mesh: (SEG+1)² vertices on the relief, and a skirt hanging from its edges that hides the gaps
     with neighbours whose heights were sampled a pixel apart. */
 function ground(c: Chunk, tex: THREE.Texture) {
+  const N = 2 ** c.z;
   const S = SEG + 3, // a ring of skirt vertices around the grid
     pos = new Float32Array(S * S * 3),
     uv = new Float32Array(S * S * 2),
     nrm = new Float32Array(S * S * 3),
     idx: number[] = [],
-    cw = chunkM() / M / SEG, // a cell's side, units
+    cw = chunkM(c.z) / M / SEG, // a cell's side, units
     h = (r: number, col: number) => c.Y![clamp(r, 0, SEG) * (SEG + 1) + clamp(col, 0, SEG)],
     nv = new THREE.Vector3();
   for (let r = 0; r < S; r++)
@@ -608,9 +619,9 @@ function ground(c: Chunk, tex: THREE.Texture) {
       const rr = clamp(r - 1, 0, SEG),
         cc = clamp(col - 1, 0, SEG),
         skirt = rr !== r - 1 || cc !== col - 1,
-        [x, z] = mXZ((c.tx + cc / SEG) / NZ, (c.ty + rr / SEG) / NZ),
+        [x, z] = mXZ((c.tx + cc / SEG) / N, (c.ty + rr / SEG) / N),
         i = r * S + col;
-      pos.set([x, c.Y![rr * (SEG + 1) + cc] - (skirt ? 4 : 0), z], i * 3);
+      pos.set([x, c.Y![rr * (SEG + 1) + cc] - (skirt ? (c.z === Z ? 4 : 30) : 0), z], i * 3);
       uv.set([cc / SEG, 1 - rr / SEG], i * 2);
       // normals from the relief alone (the skirt's walls would tilt the edge ones: a light band along every chunk's
       // edge); a skirt vertex takes its edge vertex's
@@ -626,7 +637,22 @@ function ground(c: Chunk, tex: THREE.Texture) {
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
   geo.setIndex(idx);
-  return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({map: tex}));
+  // a chunk marks its pixels in the stencil; far land is only drawn where no chunk is, so it never shows through
+  // (nor pokes up through) the chunks laid over it
+  const far = c.z !== Z,
+    m = new THREE.Mesh(
+      geo,
+      new THREE.MeshLambertMaterial({
+        map: tex,
+        stencilWrite: true,
+        stencilRef: 1,
+        stencilFunc: far ? THREE.NotEqualStencilFunc : THREE.AlwaysStencilFunc,
+        stencilZPass: far ? THREE.KeepStencilOp : THREE.ReplaceStencilOp,
+        stencilZFail: far ? THREE.KeepStencilOp : THREE.ReplaceStencilOp
+      })
+    );
+  m.renderOrder = far ? 1 : 0;
+  return m;
 }
 
 /** Every building of a chunk, extruded from its Overture footprint to its height (or a few floors when it has none),
@@ -763,6 +789,31 @@ function town(c: Chunk, blds: Feat[], roads: Feat[]) {
   return out;
 }
 
+/** Sea where Overture has ocean, land elsewhere (reclaimed land such as Haneda's runways is at ≤ 0 m in the
+    elevation data); without Overture, sea where the elevation is ≤ 0 m. */
+function coast(c: Chunk, h: Float32Array, base: Feat[]) {
+  if (!base.length) return;
+  const N = 2 ** c.z;
+  const mk = document.createElement('canvas');
+  mk.width = mk.height = SEG + 1;
+  const g = mk.getContext('2d', {willReadFrequently: true})!,
+    P = (ring: Float64Array, i: number): [number, number] => [
+      (ring[i] * N - c.tx) * SEG + 0.5,
+      (ring[i + 1] * N - c.ty) * SEG + 0.5
+    ];
+  g.fillStyle = '#fff';
+  g.beginPath();
+  for (const f of base)
+    if (f.layer === 'water' && f.p.subtype === 'ocean' && f.type === 3)
+      for (const ring of f.g) {
+        g.moveTo(...P(ring, 0));
+        for (let i = 2; i < ring.length; i += 2) g.lineTo(...P(ring, i));
+      }
+  g.fill('evenodd');
+  const m = g.getImageData(0, 0, SEG + 1, SEG + 1).data;
+  for (let i = 0; i < h.length; i++) h[i] = m[i * 4] > 127 ? Math.min(h[i], 0) : Math.max(h[i], 1);
+}
+
 /** Fetch and build one chunk. The airport's layout (Overture base at z13, heavy) only near the airport. */
 /** Failed loads per chunk: a chunk whose data fails is dropped and asked again (a transient error would leave it bare
     for good); after FAILS tries it is built with what came (no network: flat land) and asked again every 20 s. */
@@ -790,28 +841,7 @@ async function load(c: Chunk) {
       ov('buildings', Z, c.tx, c.ty)
     ]);
   if (c.gone || key !== city) return;
-  // sea where Overture has ocean, land elsewhere (reclaimed land such as Haneda's runways is at ≤ 0 m in the
-  // elevation data); without Overture, sea where the elevation is ≤ 0 m
-  if (base.length) {
-    const mk = document.createElement('canvas');
-    mk.width = mk.height = SEG + 1;
-    const g = mk.getContext('2d', {willReadFrequently: true})!,
-      P = (ring: Float64Array, i: number): [number, number] => [
-        (ring[i] * NZ - c.tx) * SEG + 0.5,
-        (ring[i + 1] * NZ - c.ty) * SEG + 0.5
-      ];
-    g.fillStyle = '#fff';
-    g.beginPath();
-    for (const f of base)
-      if (f.layer === 'water' && f.p.subtype === 'ocean' && f.type === 3)
-        for (const ring of f.g) {
-          g.moveTo(...P(ring, 0));
-          for (let i = 2; i < ring.length; i += 2) g.lineTo(...P(ring, i));
-        }
-    g.fill('evenodd');
-    const m = g.getImageData(0, 0, SEG + 1, SEG + 1).data;
-    for (let i = 0; i < h.length; i++) h[i] = m[i * 4] > 127 ? Math.min(h[i], 0) : Math.max(h[i], 1);
-  }
+  coast(c, h, base);
   c.Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF);
   bottom = Math.min(bottom, ...c.Y);
   const all = roads.flat();
@@ -1080,7 +1110,7 @@ function drive(dt: number) {
 
 function drop(k: string, c: Chunk) {
   c.gone = true;
-  chunks.delete(k);
+  (c.z === Z ? chunks : lands).delete(k);
   for (const o of c.objs) {
     scene.remove(o);
     const m = o as THREE.Mesh;
@@ -1096,26 +1126,33 @@ function drop(k: string, c: Chunk) {
 /** How far the ground is built around the camera's target, units (the fog hides the edge). */
 const reach = () => clamp(O.d * 2.5, 1500, 2400);
 
-/** Keep the chunks within reach loaded, nearest first, and drop the ones well out of it. */
+/** Keep the chunks within reach loaded, nearest first, and drop the ones well out of it. On a trip also the road
+    ahead of the truck (half the reach around the point one reach ahead, after the ones around the truck), so they are
+    in when it gets there. */
 function stream() {
-  const [gx, gy] = xzM(O.x, O.z),
-    cx = gx * NZ,
-    cy = gy * NZ,
-    ts = chunkM() / M, // chunk side, units
+  const ts = chunkM() / M, // chunk side, units
     R = reach(),
-    n = Math.ceil(R / ts) + 1,
-    dist = (tx: number, ty: number) => Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy) * ts,
+    spots = [[O.x, O.z, R], ...(ahead ? [[ahead[0], ahead[1], R / 2]] : [])].map(([x, z, r]) => {
+      const [gx, gy] = xzM(x, z);
+      return {cx: gx * NZ, cy: gy * NZ, r};
+    }),
+    // distance to the nearest spot, past its reach (< 0: within it)
+    past = (tx: number, ty: number) =>
+      Math.min(...spots.map(p => Math.hypot(tx + 0.5 - p.cx, ty + 0.5 - p.cy) * ts - p.r)),
+    dist = (tx: number, ty: number) => Math.hypot(tx + 0.5 - spots[0].cx, ty + 0.5 - spots[0].cy) * ts,
     want: [number, number, number][] = [];
-  for (const [k, c] of chunks) if (dist(c.tx, c.ty) > R + ts) drop(k, c);
-  for (let ty = Math.floor(cy) - n; ty <= Math.floor(cy) + n; ty++)
-    for (let tx = Math.floor(cx) - n; tx <= Math.floor(cx) + n; tx++) {
-      const d = dist(tx, ty);
-      if (d < R + ts / 2 && !chunks.has(`${tx},${ty}`)) want.push([d, tx, ty]);
-    }
+  for (const [k, c] of chunks) if (past(c.tx, c.ty) > ts) drop(k, c);
+  for (const p of spots) {
+    const n = Math.ceil(p.r / ts) + 1;
+    for (let ty = Math.floor(p.cy) - n; ty <= Math.floor(p.cy) + n; ty++)
+      for (let tx = Math.floor(p.cx) - n; tx <= Math.floor(p.cx) + n; tx++)
+        if (past(tx, ty) < ts / 2 && !chunks.has(`${tx},${ty}`) && !want.some(w => w[1] === tx && w[2] === ty))
+          want.push([dist(tx, ty), tx, ty]);
+  }
   want.sort((a, b) => a[0] - b[0]);
   for (const [, tx, ty] of want) {
     if (loading >= LOADS) break;
-    const c: Chunk = {tx, ty, Y: null, objs: [], cars: null, gone: false},
+    const c: Chunk = {z: Z, tx, ty, Y: null, objs: [], cars: null, gone: false},
       key = city;
     chunks.set(`${tx},${ty}`, c);
     loading++;
@@ -1132,6 +1169,58 @@ function stream() {
   }
   // the loading screen stays until the chunks around the first view are in
   if (!ready && ![...chunks.values()].some(c => !c.Y && dist(c.tx, c.ty) < span)) ready = true;
+  if (ready) streamFar();
+}
+
+/** The far land around the camera's target out to FAR, nearest first, once the first view is in. */
+function streamFar() {
+  const [gx, gy] = xzM(O.x, O.z),
+    N = 2 ** FZ,
+    cx = gx * N,
+    cy = gy * N,
+    ts = chunkM(FZ) / M,
+    n = Math.ceil(FAR / ts) + 1,
+    dist = (tx: number, ty: number) => Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy) * ts,
+    want: [number, number, number][] = [];
+  for (const [k, c] of lands) if (dist(c.tx, c.ty) > FAR + ts) drop(k, c);
+  for (let ty = Math.floor(cy) - n; ty <= Math.floor(cy) + n; ty++)
+    for (let tx = Math.floor(cx) - n; tx <= Math.floor(cx) + n; tx++) {
+      const d = dist(tx, ty);
+      if (d < FAR + ts / 2 && !lands.has(`${tx},${ty}`)) want.push([d, tx, ty]);
+    }
+  want.sort((a, b) => a[0] - b[0]);
+  for (const [, tx, ty] of want) {
+    if (floading >= FLOADS) break;
+    const c: Chunk = {z: FZ, tx, ty, Y: null, objs: [], cars: null, gone: false},
+      key = city;
+    lands.set(`${tx},${ty}`, c);
+    floading++;
+    loadFar(c)
+      .catch(e => {
+        console.warn('far land', tx, ty, e);
+        setTimeout(() => !c.gone && key === city && drop(`${tx},${ty}`, c), 3000);
+      })
+      .finally(() => {
+        if (key === city) floading--;
+      });
+  }
+}
+
+/** Fetch and build one far tile: relief and the painted ground (land cover, water), no roads, buildings or trees.
+    Without its map it is built bare and asked again in 20 s. */
+async function loadFar(c: Chunk) {
+  let bare = false;
+  const key = city,
+    [h, base] = await Promise.all([
+      elevation(c.tx, c.ty, true, FZ),
+      overture('base', FZ, c.tx, c.ty).catch(() => ((bare = true), [] as Feat[]))
+    ]);
+  if (c.gone || key !== city) return;
+  coast(c, h, base);
+  c.Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF);
+  c.objs = [ground(c, paint(c, h, base, [], []))];
+  scene.add(...c.objs);
+  if (bare) setTimeout(() => !c.gone && key === city && drop(`${c.tx},${c.ty}`, c), 20000);
 }
 
 /** A new city: drop everything and start again around it. */
@@ -1140,6 +1229,9 @@ async function start() {
     key = v.key;
   starting = true;
   for (const [k, c] of chunks) drop(k, c);
+  for (const [k, c] of lands) drop(k, c);
+  floading = 0;
+  ahead = null;
   tiles.clear();
   fails.clear();
   city = key;
@@ -1295,10 +1387,15 @@ export function frameSite() {
   // the truck: the orbit's centre, the camera behind it (drag turns around it)
   let gap: [At, At] | undefined;
   truck.visible = v.follow !== undefined;
+  if (v.follow === undefined) ahead = null;
   if (v.follow !== undefined) {
     const d = pts ? v.follow * xzOf(pts).cum.at(-1)! : 0,
       t = pts ? along(pts, d) : {x: 0, z: 0, yaw: isNaN(head) ? 0 : head, i: 0};
-    if (pts) gap = [along(pts, d - 4), along(pts, d + 4)];
+    if (pts) {
+      gap = [along(pts, d - 4), along(pts, d + 4)];
+      const a = along(pts, d + reach());
+      ahead = [a.x, a.z];
+    }
     head = isNaN(head)
       ? t.yaw
       : head + Math.atan2(Math.sin(t.yaw - head), Math.cos(t.yaw - head)) * Math.min(1, dt * 1.5);
@@ -1324,11 +1421,11 @@ export function frameSite() {
   // terrain seen from below is not drawn, only the flat floor)
   cam.position.set(cx, Math.max(gy + Math.sin(p) * O.d, yAt(cx, cz) + 1.5), cz);
   cam.lookAt(O.x, gy, O.z);
-  cam.far = R * 1.5 + O.d * 2;
+  cam.far = FAR * 1.2 + O.d * 2; // the far land to the horizon
   cam.near = clamp(O.d * 0.05, 0.2, 5); // zoomed in on the truck the near plane must not cut the street
-  // the edge of what is built fades into the haze
-  fog.near = O.d * 0.6;
-  fog.far = R * 0.9 + O.d * Math.cos(p);
+  // a light haze over the chunks, thicker over the far land; its edge fades into the sky
+  fog.near = O.d * 0.6 + R * 0.5;
+  fog.far = FAR * 1.5 + O.d * Math.cos(p);
   dome.position.copy(cam.position);
   dome.scale.setScalar((cam.far * 0.9) / 4500); // the dome's radius
   floor.position.set(O.x, bottom - 6, O.z);
