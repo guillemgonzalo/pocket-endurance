@@ -77,6 +77,7 @@ import {
 import {PTS, TRACK, paintPlayer, trackPoint2D} from './track';
 import {buildRoute, faceGlobe, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
+import {siteMsg, siteTurn} from './site';
 import {intro as isIntro} from './save';
 /* ================= interface: top-left buttons ================= */
 export function renderIcons() {
@@ -345,10 +346,14 @@ export function renderSide() {
           )}${rowHTML({
             static: true,
             t: 'Facilities',
-            s: base.site
-              ? `${km0(siteApKm(base))} from ${esc(base.ap)} in a straight line · tap elsewhere to move them`
-              : 'tap the map where your team will work'
-          })}${rowHTML({t: 'Change city', s: 'back to the globe', data: 'data-recity'})}`;
+            s: siteMsg
+              ? `<span class="am">${esc(siteMsg)}</span>`
+              : base.site
+                ? `${km0(siteApKm(base))} from ${esc(base.ap)} in a straight line · tap elsewhere to move them`
+                : 'tap free ground (no building, road, water or airport) where your team will work'
+          })}${
+            base.site ? rowHTML({t: 'Turn facilities', s: '15° at a time · or A / D keys', data: 'data-siteturn'}) : ''
+          }${rowHTML({t: 'Change city', s: 'back to the globe', data: 'data-recity'})}`;
     else if (G.step === 'class') {
       list =
         Object.entries(CLASSES)
@@ -648,6 +653,8 @@ export function renderSide() {
   );
   $('cta').onclick = cta.go;
   if ($('bq')) bindPicker();
+  const st = side.querySelector('[data-siteturn]') as HTMLElement | null;
+  if (st) st.onclick = () => siteTurn(1);
   const rc = side.querySelector('[data-recity]');
   if (rc)
     rc.onclick = () => {

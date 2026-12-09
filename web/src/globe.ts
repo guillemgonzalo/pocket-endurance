@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {$, ICON, KM, SEB, esc, fmt, type Base, type LatLon} from './data';
 import {G, hm, intro, showroom, persist, save} from './save';
 import {garageDrag, garageZoom} from './garage';
-import {siteDrag, sitePick, siteView, siteZoom} from './site';
+import {siteDrag, siteHover, sitePick, siteTurn, siteView, siteZoom} from './site';
 import {TER, cam, gcam, globe, renderer, rnd} from './track';
 import {VC, viewOffset} from './main';
 /* ================= 3D: world map (globe) =================
@@ -425,11 +425,17 @@ addEventListener('pointerup', e => {
   touches.delete(e.pointerId);
   drag = touches.size ? drag : null;
 });
+// A / D turn the team's facilities on the city map (also the panel's Turn button)
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if ((k === 'a' || k === 'd') && siteView() && !(e.target instanceof HTMLInputElement)) siteTurn(k === 'a' ? -1 : 1);
+});
 addEventListener('pointercancel', e => {
   touches.delete(e.pointerId);
   drag = null;
 });
 addEventListener('pointermove', e => {
+  if (!drag && e.pointerType === 'mouse' && siteView() && e.target === $('gl')) siteHover(e.clientX, e.clientY);
   if (!drag) return;
   if (touches.has(e.pointerId) && touches.size === 2) {
     // pinch
