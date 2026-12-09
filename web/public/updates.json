@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-09.9",
+    "changes": ["3D map: zoom range is now 1 to 6 km"]
+  },
+  {
     "v": "2026-12-09.8",
     "changes": ["3D map: zooming out stops sooner, so the edge of the loaded map no longer shows"]
   },
