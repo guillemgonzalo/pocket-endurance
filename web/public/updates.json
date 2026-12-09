@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-10.1",
+    "changes": ["City 3D map: the ground is painted on several processor cores at once, so the map stays smooth while it loads"]
+  },
+  {
     "v": "2026-12-09.17",
     "changes": ["City 3D map: buildings, trees and night lights load everywhere the camera looks, out to 60 km, with less detail far away; places you looked at come back at once; map tiles are kept in the browser, so a city loads much faster the second time"]
   },
