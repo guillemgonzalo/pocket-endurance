@@ -1551,8 +1551,10 @@ function stream() {
         if (key === city) loading--;
       });
   }
-  // the loading screen stays until the chunks around the first view are in
-  if (!ready && ![...chunks.values()].some(c => !c.Y && dist(c.tx, c.ty) < span)) ready = true;
+  // the loading screen stays until every chunk the first view sees is in: queued ones too, not only those loading
+  const near = Math.max(span, O.d);
+  if (!ready && !want.some(w => w[0] < near) && ![...chunks.values()].some(c => !c.Y && dist(c.tx, c.ty) < near))
+    ready = true;
   if (ready) streamFar();
 }
 
