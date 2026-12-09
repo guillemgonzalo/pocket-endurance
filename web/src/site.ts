@@ -25,6 +25,10 @@ const M = 10, // metres per scene unit
   SEG = 32, // chunk mesh cells per side
   TEXC = 512, // chunk ground texture, px
   TREE = 3, // tree grid on it, px (≈ 25 m)
+  FLOOR = 0.3 * RELIEF, // a floor's height (3 m), units: one row of windows
+  BAY = 0.8, // the wall texture's width (8 m, two windows), units
+  LOT = 5, // filler houses: one per lot, px (≈ 40 m)
+  LOTS = 8000, // at most per chunk
   LOADS = 8, // chunks loading at once
   PAN = 6000, // how far the camera may wander from the centre, units
   CARS_NEAR = 250, // camera distance under which cars are blocks (farther, a pixel each)
@@ -231,7 +235,17 @@ const scene = new THREE.Scene(),
   // a car seen from afar: one pixel, its headlight (LED white or halogen yellow), day and night
   dotMat = new THREE.PointsMaterial({size: 1, sizeAttenuation: false, vertexColors: true}),
   // buildings: light baked into the vertex colours (a sun from the south-west), dimmed as a whole at night
-  buildMat = new THREE.MeshBasicMaterial({vertexColors: true}),
+  // every building, from the map or filler: walls of windows (one row a floor, lit at night) and plain roofs, the
+  // vertex colours tint them (cream walls, terracotta or grey roofs)
+  wallMat = new THREE.MeshLambertMaterial({
+    vertexColors: true,
+    map: tile(false),
+    emissiveMap: tile(true),
+    emissive: 0xffffff,
+    emissiveIntensity: 0
+  }),
+  roofMat = new THREE.MeshLambertMaterial({vertexColors: true}), // plain: a tile texture shimmers from afar
+  bldMats = [wallMat, roofMat],
   // roads: ribbons just over the ground (a depth offset would also hide the cars on them)
   roadMat = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide}),
   carGeo = new THREE.BoxGeometry(0.46, 0.15, 0.19).translate(0, 0.075, 0), // 4.6 × 1.9 m, x = forward
@@ -239,6 +253,9 @@ const scene = new THREE.Scene(),
   // trees: a faceted crown (like Sebring's), on the forest painted on the ground and here and there in parks
   treeGeo = new THREE.IcosahedronGeometry(0.6, 0).scale(1, 1.25, 1).translate(0, 0.75, 0),
   treeMat = new THREE.MeshLambertMaterial(),
+  // filler houses, where the ground is built-up but the map has no buildings: a gabled house with windows
+  // all the same footprint, 3 to 5 floors, a tiled or a grey roof
+  houseGeos = [ROOF[0], ROOF[4]].flatMap(r => [3, 4, 5].map(f => gabled(f, r))),
   skyC = new THREE.Color();
 dome.renderOrder = -1;
 // the team's facilities: a workshop block with an amber roof, where the player taps (save.base.site)
@@ -281,6 +298,69 @@ let city = '', // the city the chunks belong to
   ctr = {lat: 0, lon: 0},
   cur: View | null = null, // what the loaded map shows
   ap = {code: '', lat: 0, lon: 0};
+/** The buildings' wall texture (16 px, repeated): a floor of wall with two windows; lit = its night, the windows
+    only. White where the vertex colour tints it. */
+function tile(lit: boolean) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 16;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = lit ? '#000' : '#fff';
+  g.fillRect(0, 0, 16, 16);
+  g.fillStyle = lit ? '#ffc96a' : '#4b5560';
+  g.fillRect(3, 6, 3, 5);
+  if (!lit) g.fillRect(10, 6, 3, 5); // at night one window of two is dark
+  const t = new THREE.CanvasTexture(cv);
+  t.magFilter = THREE.NearestFilter;
+  t.minFilter = THREE.NearestFilter;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** A filler block of flats, all alike: 24 × 18 m (≈ 430 m²), `floors` floors and a low gable roof (× RELIEF, like
+    the buildings), x along the ridge, on the ground at y 0 (its walls go 3 m down for slopes). Two groups, walls and
+    roof, for bldMats, the same look as the map's buildings. */
+function gabled(floors: number, roof: number) {
+  const W = 1.2,
+    D = 0.9,
+    H = FLOOR * floors,
+    R = 0.3 * RELIEF,
+    o = 0.06, // eaves
+    pos: number[] = [],
+    uv: number[] = [],
+    tri = (a: number[], b: number[], c: number[]) => {
+      pos.push(...a.slice(0, 3), ...b.slice(0, 3), ...c.slice(0, 3));
+      uv.push(a[3], a[4], b[3], b[4], c[3], c[4]);
+    },
+    quad = (a: number[], b: number[], c: number[], d: number[]) => (tri(a, b, c), tri(a, c, d)),
+    u = (2 * W) / BAY,
+    v = (2 * D) / BAY,
+    t = H / FLOOR,
+    b = -0.3 / FLOOR;
+  quad([-W, -0.3, D, 0, b], [W, -0.3, D, u, b], [W, H, D, u, t], [-W, H, D, 0, t]);
+  quad([W, -0.3, -D, 0, b], [-W, -0.3, -D, u, b], [-W, H, -D, u, t], [W, H, -D, 0, t]);
+  quad([W, -0.3, D, 0, b], [W, -0.3, -D, v, b], [W, H, -D, v, t], [W, H, D, 0, t]);
+  quad([-W, -0.3, -D, 0, b], [-W, -0.3, D, v, b], [-W, H, D, v, t], [-W, H, -D, 0, t]);
+  tri([W, H, D, 0, 0.1], [W, H, -D, 0, 0.1], [W, H + R, 0, 0, 0.1]); // gables: plain wall
+  tri([-W, H, -D, 0, 0.1], [-W, H, D, 0, 0.1], [-W, H + R, 0, 0, 0.1]);
+  const walls = pos.length / 3,
+    e = (R * o) / D;
+  quad([-W - o, H - e, D + o, 0, 0], [W + o, H - e, D + o, 3, 0], [W + o, H + R, 0, 3, 2], [-W - o, H + R, 0, 0, 2]);
+  quad([W + o, H - e, -D - o, 0, 0], [-W - o, H - e, -D - o, 3, 0], [-W - o, H + R, 0, 3, 2], [W + o, H + R, 0, 0, 2]);
+  const g = new THREE.BufferGeometry(),
+    n = pos.length / 3,
+    wc = new THREE.Color(WALL[0]),
+    rc = new THREE.Color(roof),
+    col: number[] = [];
+  for (let i = 0; i < n; i++) col.push(...(i < walls ? wc : rc).toArray());
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.addGroup(0, walls, 0);
+  g.addGroup(walls, n - walls, 1);
+  g.computeVertexNormals(); // not indexed: flat faces
+  return g;
+}
+
 /** Camera distance limits, units: the city map [near, far]; following the truck [near, far]. Farther out the edge
     of what is loaded (reach) shows as an island in the air; closer in the blocks fill the screen. */
 const ZOOM = [100, 600], // 1-6 km: farther, the edge of the loaded chunks and the far land show
@@ -559,6 +639,10 @@ function trees(c: Chunk, cv: HTMLCanvasElement) {
         k = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
       if (k === fo || (k === pk && hash(X + 7, Y) < 0.17)) at.push([px, py, hash(X, Y + 3)]);
     }
+  return treeMesh(c, at);
+}
+/** Trees at texture pixels [px, py, 0-1 for size and tint]. */
+function treeMesh(c: Chunk, at: number[][]) {
   if (!at.length) return []; // (an empty one would build the shared material without instance colours)
   const m = new THREE.InstancedMesh(treeGeo, treeMat, at.length),
     m4 = new THREE.Matrix4(),
@@ -576,6 +660,123 @@ function trees(c: Chunk, cv: HTMLCanvasElement) {
     m.setColorAt(n, cc.setHSL(0.25 + h * 0.07, 0.35 + h * 0.15, 0.13 + hash(px, py) * 0.07));
   });
   return [m];
+}
+
+/** Filler blocks of flats: on residential land (and painted URBAN: no park, water or road over it) where Overture has
+    no building, a house on each lot of a grid
+    turned to the chunk's main street direction (like the street grid), a tree on some lots; none on a road or within
+    a few metres of a real building. */
+function houses(c: Chunk, cv: HTMLCanvasElement, base: Feat[], blds: Feat[], roads: Feat[]) {
+  const d = cv.getContext('2d')!.getImageData(0, 0, TEXC, TEXC).data,
+    urban = new THREE.Color(URBAN).getHex(),
+    P = (gx: number, gy: number) => [(gx * NZ - c.tx) * TEXC, (gy * NZ - c.ty) * TEXC],
+    pxM = TEXC / chunkM();
+  // where the real buildings are, with a margin
+  const oc = document.createElement('canvas');
+  oc.width = oc.height = TEXC;
+  const o = oc.getContext('2d', {willReadFrequently: true})!;
+  o.fillStyle = o.strokeStyle = '#fff';
+  o.lineWidth = 10 * pxM;
+  o.lineJoin = 'round';
+  for (const f of blds) {
+    if (f.type !== 3) continue;
+    o.beginPath();
+    for (const r of f.g) {
+      o.moveTo(...(P(r[0], r[1]) as [number, number]));
+      for (let i = 2; i < r.length; i += 2) o.lineTo(...(P(r[i], r[i + 1]) as [number, number]));
+    }
+    o.fill();
+    o.stroke();
+  }
+  const occ = o.getImageData(0, 0, TEXC, TEXC).data;
+  // where houses go: the residential land use (not the land cover's urban, which takes in car parks and industry)
+  o.clearRect(0, 0, TEXC, TEXC);
+  for (const f of base) {
+    if (f.type !== 3 || f.layer !== 'land_use' || f.p.subtype !== 'residential') continue;
+    o.beginPath();
+    for (const r of f.g) {
+      o.moveTo(...(P(r[0], r[1]) as [number, number]));
+      for (let i = 2; i < r.length; i += 2) o.lineTo(...(P(r[i], r[i + 1]) as [number, number]));
+    }
+    o.fill('evenodd');
+  }
+  const res = o.getImageData(0, 0, TEXC, TEXC).data;
+  // the streets' main direction, modulo 90°
+  let sc = 0,
+    ss = 0;
+  for (const f of roads)
+    if (f.type === 2)
+      for (const l of f.g)
+        for (let i = 2; i < l.length; i += 2) {
+          const dx = l[i] - l[i - 2],
+            dy = l[i + 1] - l[i - 1],
+            a = Math.atan2(dy, dx) * 4,
+            w = Math.hypot(dx, dy);
+          sc += Math.cos(a) * w;
+          ss += Math.sin(a) * w;
+        }
+  const th = Math.atan2(ss, sc) / 4,
+    ux = Math.cos(th),
+    uy = Math.sin(th),
+    built = (x: number, y: number) => {
+      const X = Math.round(x),
+        Y = Math.round(y);
+      if (X < 0 || Y < 0 || X >= TEXC || Y >= TEXC) return false;
+      const i = (Y * TEXC + X) * 4;
+      return !occ[i] && res[i] > 0 && ((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]) === urban;
+    },
+    hs: number[][] = [],
+    ts: number[][] = [],
+    H = TEXC * 0.75; // the grid covers the chunk whatever its turn
+  for (let a = -H; a < H && hs.length < LOTS; a += LOT)
+    for (let b = -H; b < H && hs.length < LOTS; b += LOT) {
+      const x = TEXC / 2 + a * ux - b * uy,
+        y = TEXC / 2 + a * uy + b * ux;
+      if (x < 0 || y < 0 || x >= TEXC || y >= TEXC) continue;
+      const X = c.tx * TEXC + x,
+        Y = c.ty * TEXC + y,
+        h = hash(X, Y);
+      // the lot and its corners: built-up land, no road, no building
+      if (
+        ![
+          [0, 0],
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1]
+        ].every(([i, j]) => built(x + 2 * (i * ux - j * uy), y + 2 * (i * uy + j * ux)))
+      )
+        continue;
+      if (h < 0.12) ts.push([x, y, hash(Y, X)]);
+      else if (h < 0.9) hs.push([x, y, h]);
+    }
+  const out: THREE.Object3D[] = treeMesh(c, ts),
+    m4 = new THREE.Matrix4(),
+    q = new THREE.Quaternion(),
+    up = new THREE.Vector3(0, 1, 0),
+    sv = new THREE.Vector3(),
+    sc3 = new THREE.Vector3(),
+    cc = new THREE.Color();
+  houseGeos.forEach((geo, k) => {
+    const mine = hs.filter(([, , h]) => Math.floor(hash(h, 9) * 3) + (hash(h * 977, 3) < 0.3 ? 3 : 0) === k);
+    if (!mine.length) return;
+    const m = new THREE.InstancedMesh(geo, bldMats, mine.length);
+    mine.forEach(([px, py, h], n) => {
+      const gx = (c.tx + px / TEXC) / NZ,
+        gy = (c.ty + py / TEXC) / NZ,
+        [x, z] = mXZ(gx, gy);
+      // along the street or across it; the mesh's y-rotation turns +x towards -z for +angle (z is south)
+      m4.compose(
+        sv.set(x, ySample(c, gx, gy), z),
+        q.setFromAxisAngle(up, -th + (h > 0.5 ? Math.PI / 2 : 0)),
+        sc3.set(1, 1, 1)
+      );
+      m.setMatrixAt(n, m4);
+      m.setColorAt(n, cc.setScalar(0.9 + hash(h, 7) * 0.1));
+    });
+    out.push(m);
+  });
+  return out;
 }
 
 /** A chunk's ground mesh: (SEG+1)² vertices on the relief, and a skirt hanging from its edges that hides the gaps
@@ -631,13 +832,15 @@ function ground(c: Chunk, tex: THREE.Texture) {
   return m;
 }
 
-/** Every building of a chunk, extruded from its Overture footprint to its height (or a few floors when it has none),
-    in one mesh; and the lights seen at night: a window or a doorway lamp per building, streetlights along the main
-    roads, edge lights along the runways whose middle is in the chunk. */
+/** Every building of a chunk, extruded from its Overture footprint to its height in whole floors (3-5 when it has
+    none), in one mesh with the filler blocks' look (bldMats: rows of windows lit at night, tiled roofs); and the lights
+    seen at night: streetlights along the main roads, edge lights along the runways whose middle is in the chunk. */
 function town(c: Chunk, blds: Feat[], roads: Feat[]) {
   const pos: number[] = [],
     col: number[] = [],
-    idx: number[] = [],
+    uv: number[] = [],
+    wix: number[] = [], // walls
+    rix: number[] = [], // roofs
     pts: number[] = [],
     pcol: number[] = [],
     k = new THREE.Color(),
@@ -646,9 +849,7 @@ function town(c: Chunk, blds: Feat[], roads: Feat[]) {
       k.set(hex);
       pcol.push(k.r, k.g, k.b);
     },
-    mine = (gx: number, gy: number) => Math.floor(gx * NZ) === c.tx && Math.floor(gy * NZ) === c.ty,
-    sx = -0.8,
-    sz = 0.6; // towards the sun, for the walls' shade
+    mine = (gx: number, gy: number) => Math.floor(gx * NZ) === c.tx && Math.floor(gy * NZ) === c.ty;
   for (const f of blds) {
     if (f.type !== 3 || f.p.is_underground) continue;
     const m = f.g[0],
@@ -666,56 +867,58 @@ function town(c: Chunk, blds: Feat[], roads: Feat[]) {
         [r[i * 2 + 1], r[j * 2 + 1]] = [r[j * 2 + 1], r[i * 2 + 1]];
       }
     const hv = hash(r[0], r[1]),
-      ht = ((Number(f.p.height) || Number(f.p.num_floors) * 3.2 || 5 + 9 * hv) / M) * RELIEF,
+      // whole floors, so the rows of windows fit
+      floors = Math.max(1, Math.round(Number(f.p.height) / 3 || Number(f.p.num_floors) || 3 + Math.floor(hv * 3))),
+      ht = floors * FLOOR,
       y0 = ySample(c, m[0], m[1]) - 0.3,
-      y1 = y0 + 0.3 + ht;
+      y1 = y0 + 0.3 + ht,
+      b = -0.3 / FLOOR;
     const wall = new THREE.Color(WALL[Math.floor(hv * 97) % WALL.length]),
-      // houses: tiled roofs; tall or big blocks (area: twice the footprint, > 2000 m²): flat grey
-      roofC = k.set(
-        ROOF[
-          ht * M > 15 * RELIEF || Math.abs(area) * M * M > 4000
-            ? 3 + (Math.floor(hv * 53) % 2)
-            : Math.floor(hv * 53) % 3
-        ]
-      ),
-      shade = (s: number, c = wall) => col.push(c.r * s, c.g * s, c.b * s);
-    // walls
+      // tiled roofs; tall or big blocks (area: twice the footprint, > 2000 m²): grey
+      roofC = new THREE.Color(
+        ROOF[floors > 5 || Math.abs(area) * M * M > 4000 ? 3 + (Math.floor(hv * 53) % 2) : Math.floor(hv * 53) % 3]
+      );
+    // walls, the texture running on round the building
+    let u = 0;
     for (let i = 0; i < n; i++) {
       const ax = r[i * 2],
         az = r[i * 2 + 1],
         bx = r[i * 2 + 2],
         bz = r[i * 2 + 3],
-        len = Math.hypot(bx - ax, bz - az) || 1,
-        s = 0.62 + 0.25 * Math.abs(((bz - az) * sx - (bx - ax) * sz) / len),
+        u2 = u + Math.hypot(bx - ax, bz - az) / BAY,
         v = pos.length / 3;
       pos.push(ax, y0, az, bx, y0, bz, bx, y1, bz, ax, y1, az);
-      for (let j = 0; j < 4; j++) shade(s);
-      idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
+      uv.push(u, b, u2, b, u2, floors, u, floors);
+      for (let j = 0; j < 4; j++) col.push(wall.r, wall.g, wall.b);
+      wix.push(v, v + 1, v + 2, v, v + 2, v + 3);
+      u = u2;
     }
     // roof
     const roof = pos.length / 3,
       ring: THREE.Vector2[] = [];
     for (let i = 0; i < n; i++) {
       pos.push(r[i * 2], y1, r[i * 2 + 1]);
-      shade(1, roofC);
+      uv.push(r[i * 2] / BAY, r[i * 2 + 1] / BAY);
+      col.push(roofC.r, roofC.g, roofC.b);
       ring.push(new THREE.Vector2(r[i * 2], r[i * 2 + 1]));
     }
-    for (const [a, b, d] of THREE.ShapeUtils.triangulateShape(ring, [])) {
-      const up = (ring[b].y - ring[a].y) * (ring[d].x - ring[a].x) - (ring[b].x - ring[a].x) * (ring[d].y - ring[a].y);
-      idx.push(roof + a, roof + (up > 0 ? b : d), roof + (up > 0 ? d : b)); // facing up
-    }
-    if (hv < 0.6) {
-      const i = Math.floor(hash(r[1], r[0]) * n);
-      glow(r[i * 2], y0 + 0.3 + ht * hash(r[2], r[3]) * 0.8, r[i * 2 + 1], GLOW[Math.floor(hv * 50) % GLOW.length]);
+    for (const [a, bb, d] of THREE.ShapeUtils.triangulateShape(ring, [])) {
+      const up =
+        (ring[bb].y - ring[a].y) * (ring[d].x - ring[a].x) - (ring[bb].x - ring[a].x) * (ring[d].y - ring[a].y);
+      rix.push(roof + a, roof + (up > 0 ? bb : d), roof + (up > 0 ? d : bb)); // facing up
     }
   }
   const out: THREE.Object3D[] = [];
-  if (idx.length) {
+  if (wix.length) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.setIndex(idx);
-    out.push(new THREE.Mesh(g, buildMat));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex([...wix, ...rix]);
+    g.addGroup(0, wix.length, 0);
+    g.addGroup(wix.length, rix.length, 1);
+    g.computeVertexNormals();
+    out.push(new THREE.Mesh(g, bldMats));
   }
   // streetlights every 80 m along the main roads, sodium orange
   const step = 80 / chunkM() / NZ; // 80 m in mercator
@@ -887,7 +1090,13 @@ async function load(c: Chunk) {
   bottom = Math.min(bottom, ...c.Y);
   const all = roads.flat();
   const tex = paint(c, h, base, all, infra);
-  c.objs = [ground(c, tex), ...trees(c, tex.image), ...town(c, blds, all), ...streets(c, roads)];
+  c.objs = [
+    ground(c, tex),
+    ...trees(c, tex.image),
+    ...houses(c, tex.image, base, blds, all),
+    ...town(c, blds, all),
+    ...streets(c, roads)
+  ];
   scene.add(...c.objs);
   if (bare) setTimeout(() => !c.gone && key === city && drop(k, c), 20000); // built without its map: ask again
 }
@@ -1155,7 +1364,7 @@ function drop(k: string, c: Chunk) {
   for (const o of c.objs) {
     scene.remove(o);
     const m = o as THREE.Mesh;
-    if (m.geometry === carGeo || m.geometry === treeGeo) continue; // shared
+    if (m.geometry === carGeo || m.geometry === treeGeo || houseGeos.includes(m.geometry)) continue; // shared
     m.geometry.dispose();
     if (m.material instanceof THREE.MeshLambertMaterial) {
       m.material.map?.dispose();
@@ -1420,8 +1629,8 @@ export function frameSite() {
   sun.intensity = 0.85 - night * 0.75;
   sun.color.set(dusk > 0.2 && night < 0.8 ? 0xffc08a : 0xffffff);
   hemi.intensity = 0.6 - night * 0.42;
-  buildMat.color.setScalar(1 - night * 0.8 - dusk * 0.15);
-  roadMat.color.copy(buildMat.color);
+  wallMat.emissiveIntensity = clamp(night * 1.1 + dusk * 0.2, 0, 1);
+  roadMat.color.setScalar(1 - night * 0.8 - dusk * 0.15);
   const now = performance.now(),
     dt = Math.min(0.1, (now - last) / 1000),
     r = v.route && road(...v.route),
