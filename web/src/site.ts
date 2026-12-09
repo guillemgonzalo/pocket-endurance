@@ -30,6 +30,9 @@ const M = 10, // metres per scene unit
   LOT = 5, // filler houses: one per lot, px (≈ 40 m)
   LOTS = 8000, // at most per chunk
   LOADS = 8, // chunks loading at once
+  STASH = 60, // chunks kept built out of sight
+  LITE_M2 = 200, // lite chunks leave out buildings with less floor than this, m²
+  SEEN = 6000, // chunks are built out to here where the camera sees them (beyond: far land only), units
   PAN = 6000, // how far the camera may wander from the centre, units
   CARS_NEAR = 250, // camera distance under which cars are blocks (farther, a pixel each)
   CARS_FAR = 1500, // and over which they are not drawn
@@ -569,17 +572,38 @@ async function elevation(tx: number, ty: number, soft: boolean, z = Z) {
 type Feat = {layer: string; p: Record<string, string | number | boolean>; type: number; g: Float64Array[]};
 const files: Record<string, PMTiles> = {},
   tiles = new Map<string, Promise<Feat[]>>(); // per city: parent tiles are shared by their chunks
+/** The browser's tile store (Cache API, kept between visits): the PMTiles range requests take ~1 s each and the
+    browser does not keep them. Emptied when OVERTURE moves to another release. */
+const store: Promise<Cache | null> = (async () => {
+  if (!self.caches) return null; // (not a secure context)
+  if (localStorage.getItem('pe-tiles') !== OVERTURE) {
+    await caches.delete('pe-tiles');
+    localStorage.setItem('pe-tiles', OVERTURE);
+  }
+  return caches.open('pe-tiles');
+})().catch(() => null);
+// ponytail: no size limit; a few hundred MB after many cities. Evict oldest if it grows too much.
+/** One tile's bytes (null: none there), from the store or from Overture. */
+async function stored(f: PMTiles, theme: string, z: number, tx: number, ty: number) {
+  const url = `${OVERTURE}${theme}/${z}/${tx}/${ty}`,
+    c = await store,
+    hit = await c?.match(url).catch(() => undefined);
+  if (hit) return hit.status === 204 ? null : hit.arrayBuffer();
+  const r = await f.getZxy(z, tx, ty);
+  c?.put(url, r ? new Response(r.data) : new Response(null, {status: 204})).catch(() => {});
+  return r ? r.data : null;
+}
 /** Overture features of one tile of a theme; a failed tile rejects and is asked again next time. */
 function overture(theme: string, z: number, tx: number, ty: number) {
   const key = `${theme}/${z}/${tx}/${ty}`;
   let t = tiles.get(key);
   if (!t) {
     const f = (files[theme] ||= new PMTiles(OVERTURE + theme + '.pmtiles'));
-    t = f.getZxy(z, tx, ty).then(
+    t = stored(f, theme, z, tx, ty).then(
       r => {
         if (!r) return [];
         const out: Feat[] = [],
-          vt = new VectorTile(new PbfReader(new Uint8Array(r.data)));
+          vt = new VectorTile(new PbfReader(new Uint8Array(r)));
         for (const [name, l] of Object.entries(vt.layers)) {
           const k = 1 / (l.extent * 2 ** z);
           for (let i = 0; i < l.length; i++) {
@@ -636,11 +660,13 @@ type Chunk = {
   gone: boolean;
   free?: Uint8Array; // per ground texture pixel, what stops the facilities there (LOT_NO index + 1), 0 = free
   props?: Prop[]; // trees and filler blocks, hidden under the facilities
+  lite?: boolean; // past the reach, only seen from afar: no traffic or street ribbons
 };
 /** An instance of a tree or filler block: hidden (its matrix kept in o) where the facilities stand. */
 type Prop = {m: THREE.InstancedMesh; i: number; x: number; z: number; o?: THREE.Matrix4};
 const chunks = new Map<string, Chunk>(),
-  lands = new Map<string, Chunk>(); // far land: big tiles under the chunks, out to the horizon
+  lands = new Map<string, Chunk>(), // far land: big tiles under the chunks, out to the horizon
+  stash = new Map<string, Chunk>(); // chunks out of sight, still built (see stow())
 let loading = 0,
   floading = 0;
 
@@ -689,7 +715,7 @@ function paint(c: Chunk, h: Float32Array, base: Feat[], roads: Feat[], infra: Fe
     }
   const cv = document.createElement('canvas');
   cv.width = cv.height = TEXC;
-  const t = cv.getContext('2d')!,
+  const t = cv.getContext('2d', {willReadFrequently: true})!,
     N = 2 ** c.z,
     pxM = TEXC / chunkM(c.z), // px per metre
     P = (gx: number, gy: number): [number, number] => [(gx * N - c.tx) * TEXC, (gy * N - c.ty) * TEXC],
@@ -791,17 +817,23 @@ function speckle(c: Chunk, t: CanvasRenderingContext2D) {
 
 /** A chunk's trees, read off its painted ground: on a grid of TREE px (jittered), where it is forest, and one in
     six where it is park. */
+/** A chunk texture's pixels, read once (a read is a slow copy). */
+const pixels = (cv: HTMLCanvasElement) =>
+  ((cv as HTMLCanvasElement & {px?: Uint8ClampedArray}).px ||= cv
+    .getContext('2d')!
+    .getImageData(0, 0, TEXC, TEXC).data);
 function trees(c: Chunk, cv: HTMLCanvasElement) {
-  const d = cv.getContext('2d')!.getImageData(0, 0, TEXC, TEXC).data,
+  const d = pixels(cv),
     fo = new THREE.Color(FOREST).getHex(),
     pk = new THREE.Color(GRASS[0]).getHex(),
-    at: number[][] = [];
-  for (let y = TREE / 2; y < TEXC; y += TREE)
-    for (let x = TREE / 2; x < TEXC; x += TREE) {
+    at: number[][] = [],
+    G = c.lite ? TREE * 2 : TREE; // lite: a quarter of the trees
+  for (let y = G / 2; y < TEXC; y += G)
+    for (let x = G / 2; x < TEXC; x += G) {
       const X = c.tx * TEXC + x,
         Y = c.ty * TEXC + y,
-        px = Math.min(TEXC - 1, Math.floor(x + (hash(X, Y) - 0.5) * TREE)),
-        py = Math.min(TEXC - 1, Math.floor(y + (hash(Y, X) - 0.5) * TREE)),
+        px = Math.min(TEXC - 1, Math.floor(x + (hash(X, Y) - 0.5) * G)),
+        py = Math.min(TEXC - 1, Math.floor(y + (hash(Y, X) - 0.5) * G)),
         i = (py * TEXC + px) * 4,
         k = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
       if (k === fo || (k === pk && hash(X + 7, Y) < 0.17)) at.push([px, py, hash(X, Y + 3)]);
@@ -835,7 +867,7 @@ function treeMesh(c: Chunk, at: number[][]) {
     turned to the chunk's main street direction (like the street grid), a tree on some lots; none on a road or within
     a few metres of a real building. */
 function houses(c: Chunk, cv: HTMLCanvasElement, base: Feat[], blds: Feat[], roads: Feat[]) {
-  const d = cv.getContext('2d')!.getImageData(0, 0, TEXC, TEXC).data,
+  const d = pixels(cv),
     urban = new THREE.Color(URBAN).getHex(),
     P = (gx: number, gy: number) => [(gx * NZ - c.tx) * TEXC, (gy * NZ - c.ty) * TEXC],
     pxM = TEXC / chunkM();
@@ -1037,6 +1069,7 @@ function town(c: Chunk, blds: Feat[], roads: Feat[]) {
     // walls face out only with the ring one way round (drawn one-sided): turn it if it goes the other
     let area = 0;
     for (let i = 0; i < n; i++) area += r[i * 2] * r[i * 2 + 3] - r[i * 2 + 2] * r[i * 2 + 1];
+    if (c.lite && Math.abs(area) * M * M < LITE_M2 * 2) continue; // lite: no small buildings
     if (area > 0)
       for (let i = 0, j = n; i < j; i++, j--) {
         [r[i * 2], r[j * 2]] = [r[j * 2], r[i * 2]];
@@ -1271,8 +1304,9 @@ async function load(c: Chunk) {
     ...trees(c, tex.image),
     ...houses(c, tex.image, base, blds, all),
     ...town(c, blds, all),
-    ...streets(c, roads)
+    ...(c.lite ? [] : streets(c, roads))
   ];
+  delete (tex.image as HTMLCanvasElement & {px?: Uint8ClampedArray}).px; // 1 MB a chunk
   scene.add(...c.objs);
   clearLot(c);
   if (bare) setTimeout(() => !c.gone && key === city && drop(k, c), 20000); // built without its map: ask again
@@ -1535,9 +1569,23 @@ function drive(dt: number) {
   }
 }
 
+/** A built chunk out of sight: kept aside (the last STASH), back at once if the camera turns to it again. */
+function stow(k: string, c: Chunk) {
+  if (!c.Y) return drop(k, c); // still loading
+  chunks.delete(k);
+  scene.remove(...c.objs);
+  stash.set(k, c);
+  for (const [k2, o] of stash) {
+    if (stash.size <= STASH) break;
+    drop(k2, o);
+  }
+}
+
 function drop(k: string, c: Chunk) {
   c.gone = true;
-  (c.z === Z ? chunks : lands).delete(k);
+  const m = c.z === Z ? chunks : lands;
+  if (m.get(k) === c) m.delete(k);
+  if (stash.get(k) === c) stash.delete(k);
   for (const o of c.objs) {
     scene.remove(o);
     const m = o as THREE.Mesh;
@@ -1567,19 +1615,48 @@ function stream() {
     past = (tx: number, ty: number) =>
       Math.min(...spots.map(p => Math.hypot(tx + 0.5 - p.cx, ty + 0.5 - p.cy) * ts - p.r)),
     dist = (tx: number, ty: number) => Math.hypot(tx + 0.5 - spots[0].cx, ty + 0.5 - spots[0].cy) * ts,
-    want: [number, number, number][] = [];
-  for (const [k, c] of chunks) if (past(c.tx, c.ty) > ts) drop(k, c);
+    // past the reach, what the camera sees out to SEEN: lite chunks (no traffic or street ribbons)
+    seen = (tx: number, ty: number, m = 0) => dist(tx, ty) < SEEN + m && inFrame(Z, tx, ty),
+    want: [number, number, number][] = [],
+    asked = new Set<string>(),
+    ask = (tx: number, ty: number) => {
+      const k = `${tx},${ty}`;
+      if (asked.has(k) || chunks.has(k)) return;
+      asked.add(k);
+      want.push([dist(tx, ty), tx, ty]);
+    };
+  aimFrame();
+  for (const [k, c] of chunks) {
+    const p = past(c.tx, c.ty);
+    // out of reach and out of sight; or lite and now within reach (built again whole)
+    if (c.lite && c.Y && p < 0) drop(k, c);
+    else if (p > ts && !seen(c.tx, c.ty, ts)) stow(k, c);
+  }
   for (const p of spots) {
     const n = Math.ceil(p.r / ts) + 1;
     for (let ty = Math.floor(p.cy) - n; ty <= Math.floor(p.cy) + n; ty++)
-      for (let tx = Math.floor(p.cx) - n; tx <= Math.floor(p.cx) + n; tx++)
-        if (past(tx, ty) < ts / 2 && !chunks.has(`${tx},${ty}`) && !want.some(w => w[1] === tx && w[2] === ty))
-          want.push([dist(tx, ty), tx, ty]);
+      for (let tx = Math.floor(p.cx) - n; tx <= Math.floor(p.cx) + n; tx++) if (past(tx, ty) < ts / 2) ask(tx, ty);
   }
+  const n = Math.ceil(SEEN / ts) + 1,
+    cx = Math.floor(spots[0].cx),
+    cy = Math.floor(spots[0].cy);
+  for (let ty = cy - n; ty <= cy + n; ty++) for (let tx = cx - n; tx <= cx + n; tx++) if (seen(tx, ty)) ask(tx, ty);
   want.sort((a, b) => a[0] - b[0]);
   for (const [, tx, ty] of want) {
-    if (loading >= LOADS) break;
-    const c: Chunk = {z: Z, tx, ty, Y: null, objs: [], cars: null, gone: false, props: []},
+    const lite = past(tx, ty) >= ts / 2,
+      k = `${tx},${ty}`,
+      s = stash.get(k);
+    if (s) {
+      stash.delete(k);
+      if (s.lite === lite) {
+        chunks.set(k, s);
+        scene.add(...s.objs);
+        continue;
+      }
+      drop(k, s);
+    }
+    if (loading >= LOADS) continue;
+    const c: Chunk = {z: Z, tx, ty, Y: null, objs: [], cars: null, gone: false, props: [], lite},
       key = city;
     chunks.set(`${tx},${ty}`, c);
     loading++;
@@ -1597,15 +1674,17 @@ function stream() {
   // the loading screen stays until every chunk in the frame is in (queued ones too); at least one is in, so the camera
   // has moved to this city's view
   if (!ready) {
-    aimFrame();
     const vals = [...chunks.values()];
+    // the lite ones past the reach come in after it (the far land is under them)
     ready =
-      vals.some(c => c.Y) && !want.some(w => inFrame(Z, w[1], w[2])) && !vals.some(c => !c.Y && inFrame(Z, c.tx, c.ty));
+      vals.some(c => c.Y) &&
+      !want.some(w => past(w[1], w[2]) < ts / 2 && inFrame(Z, w[1], w[2])) &&
+      !vals.some(c => !c.Y && !c.lite && inFrame(Z, c.tx, c.ty));
   }
-  if (ready) streamFar();
+  streamFar();
 }
 
-/** The far land around the camera's target out to FAR, nearest first, once the first view is in. */
+/** The far land around the camera's target out to FAR, nearest first (slowly until the first view is in). */
 const ffails = new Set<string>(); // far tiles that failed once
 function streamFar() {
   const [gx, gy] = xzM(O.x, O.z),
@@ -1626,11 +1705,12 @@ function streamFar() {
   if (!shown) {
     aimFrame();
     shown =
+      ready &&
       !want.some(w => inFrame(FZ, w[1], w[2])) &&
       ![...lands].some(([k, c]) => !c.Y && !ffails.has(k) && inFrame(FZ, c.tx, c.ty));
   }
   for (const [, tx, ty] of want) {
-    if (floading >= (shown ? FLOADS : FLOADS * 3)) break;
+    if (floading >= (shown || !ready ? FLOADS : FLOADS * 3)) break; // before the chunks are in: slowly
     const c: Chunk = {z: FZ, tx, ty, Y: null, objs: [], cars: null, gone: false, props: []},
       key = city;
     lands.set(`${tx},${ty}`, c);
@@ -1676,6 +1756,7 @@ async function start() {
   turn = v.hq?.rot || 0;
   siteMsg = '';
   for (const [k, c] of chunks) drop(k, c);
+  for (const [k, c] of stash) drop(k, c);
   for (const [k, c] of lands) drop(k, c);
   floading = 0;
   ahead = null;
