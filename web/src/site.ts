@@ -35,8 +35,7 @@ const M = 10, // metres per scene unit
   SKY = 0x8fc3e8,
   GRASS = ['#4c6a30', '#566f36', '#62773f', '#747d4c'], // muted olive, like the Sebring ground
   FOREST = '#2a4524',
-  DRY = '#8f8a62',
-  ROCK = '#8c8478',
+  LAND = '#5f7040', // land with no cover data
   SNOW = '#eef1f4',
   SEA = ['#36607e', '#3e6a88', '#4a7792'], // grey-blue, like the references
   URBAN = '#84837c', // built-up land between the buildings
@@ -311,22 +310,12 @@ const llM = (lat: number, lon: number) => [(lon + 180) / 360, (1 - Math.asinh(Ma
 const xzM = (x: number, z: number) => llM(ctr.lat - (z * M) / 110574, ctr.lon + (x * M) / (111320 * cosC()));
 const chunkM = (z = Z) => (40075016 * cosC()) / 2 ** z; // a chunk's (or far tile's) side, metres
 
-/** Cheap repeatable noise in 0-1 for a cell (and a coarser patch noise from it). */
+/** Cheap repeatable noise in 0-1 (tree jitter, size and tint). */
 let ahead: number[] | null = null; // on a trip, the road one reach ahead of the truck (x, z): loaded early
-let seed = 0; // per city, so each map has its own fields and woods
+let seed = 0; // per city
 const hash = (x: number, y: number) => {
   const s = Math.sin((x + seed) * 127.1 + (y + seed * 0.7) * 311.7) * 43758.5453;
   return s - Math.floor(s);
-};
-const patch = (x: number, y: number, k: number) => {
-  const fx = x / k,
-    fy = y / k,
-    ix = Math.floor(fx),
-    iy = Math.floor(fy),
-    u = fx - ix,
-    v = fy - iy,
-    l = (a: number, b: number, t: number) => a + (b - a) * t * t * (3 - 2 * t);
-  return l(l(hash(ix, iy), hash(ix + 1, iy), u), l(hash(ix, iy + 1), hash(ix + 1, iy + 1), u), v);
 };
 
 /** Elevation in metres of a z13 tile on a (SEG+1)² grid, from its Terrarium tile; 5×5 median at each sample (the
@@ -473,23 +462,10 @@ function paint(c: Chunk, h: Float32Array, base: Feat[], roads: Feat[], infra: Fe
   const g = cells.getContext('2d')!;
   for (let r = 0; r <= SEG; r++)
     for (let col = 0; col <= SEG; col++) {
-      const e = h[r * (SEG + 1) + col],
-        X = c.tx * SEG + col, // world cell, so the noise runs on across chunks
-        Yc = c.ty * SEG + r,
-        n = hash(X, Yc),
-        p = patch(X, Yc, 9);
-      g.fillStyle =
-        e <= 0
-          ? SEA[e < -25 ? 0 : e < -6 ? 1 : 2]
-          : e > 3000
-            ? SNOW
-            : e > 1800
-              ? ROCK
-              : p > 0.68
-                ? FOREST
-                : p < 0.18
-                  ? DRY
-                  : GRASS[Math.floor((p * 0.7 + n * 0.3) * GRASS.length)];
+      const e = h[r * (SEG + 1) + col];
+      // only what the data says: sea and its depth from the relief, land a plain colour until Overture's cover
+      // and use are drawn over it (no made-up woods or fields)
+      g.fillStyle = e <= 0 ? SEA[e < -25 ? 0 : e < -6 ? 1 : 2] : LAND;
       g.fillRect(col, r, 1, 1);
     }
   const cv = document.createElement('canvas');

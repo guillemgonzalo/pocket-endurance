@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-09.5",
+    "changes": ["3D map: the ground only shows what the map data says, no made-up woods, fields or rock"]
+  },
+  {
     "v": "2026-12-09.4",
     "changes": ["3D map: airports are flat, runways no longer follow the bumps of the relief data"]
   },
