@@ -728,6 +728,7 @@ function paint(c: Chunk, h: Float32Array, base: Feat[], roads: Feat[], infra: Fe
   fill(base, f => (f.layer === 'water' ? SEA[f.p.subtype === 'ocean' ? 1 : 2] : undefined));
   line(base, f => (f.layer === 'water' ? [SEA[2], f.p.subtype === 'river' ? 40 : 12] : undefined));
   line(roads, f => (f.p.subtype === 'road' && ROADW[cls(f)] ? [ROAD, ROADW[cls(f)]] : undefined));
+  if (c.z === FZ) speckle(c, t);
   // the airport: aprons, taxiways, runways (Overture, from OpenStreetMap)
   fill(infra, f => (f.p.subtype === 'airport' && /apron|helipad/.test(cls(f)) ? APRON : undefined));
   line(infra, f => (/taxi/.test(cls(f)) ? [APRON, 23] : f.p.class === 'runway' ? [RUNWAY, 60] : undefined));
@@ -759,6 +760,33 @@ function paint(c: Chunk, h: Float32Array, base: Feat[], roads: Feat[], infra: Fe
   tex.magFilter = THREE.NearestFilter;
   tex.anisotropy = 4;
   return tex;
+}
+
+/** A far tile seen like the chunks from afar (a pixel ≈ a block): built-up ground speckled with roofs and walls, forest
+    with crowns of the trees' tints. */
+function speckle(c: Chunk, t: CanvasRenderingContext2D) {
+  const im = t.getImageData(0, 0, TEXC, TEXC),
+    d = im.data,
+    ur = new THREE.Color(URBAN).getHex(),
+    fo = new THREE.Color(FOREST).getHex(),
+    cc = new THREE.Color();
+  for (let y = 0; y < TEXC; y++)
+    for (let x = 0; x < TEXC; x++) {
+      const i = (y * TEXC + x) * 4,
+        k = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2],
+        X = c.tx * TEXC + x,
+        Y = c.ty * TEXC + y,
+        h = hash(X, Y),
+        h2 = hash(Y, X);
+      if (k === ur && h < 0.55)
+        cc.setHex(h < 0.4 ? ROOF[Math.floor(h2 * ROOF.length)] : WALL[Math.floor(h2 * WALL.length)]);
+      else if (k === fo) cc.setHSL(0.25 + h * 0.07, 0.35 + h * 0.15, 0.13 + h2 * 0.07);
+      else continue;
+      d[i] = cc.r * 255;
+      d[i + 1] = cc.g * 255;
+      d[i + 2] = cc.b * 255;
+    }
+  t.putImageData(im, 0, 0);
 }
 
 /** A chunk's trees, read off its painted ground: on a grid of TREE px (jittered), where it is forest, and one in
@@ -1619,21 +1647,23 @@ function streamFar() {
   }
 }
 
-/** Fetch and build one far tile: relief and the painted ground (land cover, water), no roads, buildings or trees.
-    Without its map it is built bare and asked again in 20 s. */
+/** Fetch and build one far tile: relief and the painted ground (land cover, water, the main roads; towns and forest
+    speckled, see speckle()), no 3D buildings or trees. Without its map it is built bare and asked again in 20 s. */
 async function loadFar(c: Chunk) {
   let bare = false;
   const key = city,
-    [h, base] = await Promise.all([
+    [h, base, roads] = await Promise.all([
       elevation(c.tx, c.ty, true, FZ),
-      overture('base', FZ, c.tx, c.ty).catch(() => ((bare = true), [] as Feat[]))
+      overture('base', FZ, c.tx, c.ty).catch(() => ((bare = true), [] as Feat[])),
+      // main roads only: those with a class at this zoom; the parent tile, shared by four far tiles
+      overture('transportation', FZ - 1, c.tx >> 1, c.ty >> 1).catch(() => [] as Feat[])
     ]);
   if (c.gone || key !== city) return;
   coast(c, h, base);
   await level(c, h);
   if (c.gone || key !== city) return;
   c.Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF);
-  c.objs = [ground(c, paint(c, h, base, [], []))];
+  c.objs = [ground(c, paint(c, h, base, roads, []))];
   scene.add(...c.objs);
   if (bare) setTimeout(() => !c.gone && key === city && drop(`${c.tx},${c.ty}`, c), 20000);
 }
