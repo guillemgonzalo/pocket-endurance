@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-09.15",
+    "changes": ["City 3D map: the loading screen no longer gives up after 8 s; the map opens loaded to the horizon"]
+  },
+  {
     "v": "2026-12-09.14",
     "changes": ["City 3D map: the loading screen waits for everything in the camera's frame, far land included"]
   },
