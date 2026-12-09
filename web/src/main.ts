@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import './update';
 import {$, ICON, PRESETS, RACE, STEPS, plan} from './data';
 import {G, showroom, MULT, R, duskF, nightF, persistState, raceMs, save, sebHour, setCatchup, setR} from './save';
-import {miniSVG, renderIcons, renderRaceUI, renderSide, renderTL, setBase} from './ui';
+import {markBase, miniSVG, renderIcons, renderRaceUI, renderSide, renderTL, setBase} from './ui';
 import {raining, startRace, step, tickPrompt, tickTrip} from './sim';
 import {
   CAR_S,
@@ -385,7 +385,7 @@ function restore() {
 }
 $('tags').addEventListener('pointerdown', (e: PointerEvent) => {
   const t = (e.target as Element).closest<HTMLElement>('[data-ci]');
-  if (t) setBase(CITIES.c[Number(t.dataset.ci)], false);
+  if (t) markBase(Number(t.dataset.ci), false);
 });
 addEventListener('pagehide', persistState);
 addEventListener('pe-road', () => {
