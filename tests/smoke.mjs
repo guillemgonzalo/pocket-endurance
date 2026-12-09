@@ -96,8 +96,8 @@ try {
   await pg.waitForTimeout(2500);
   await shot(pg, '2-globe');
   await pg.evaluate("PE.G.step = 'base'; PE.G.site = true; PE.renderAll()"); // base step, 2nd part: the city map
-  await pg.waitForFunction("document.getElementById('load').hidden", null, {timeout: 30000});
-  await pg.waitForTimeout(1500);
+  // the map itself, to the horizon (the loading screen is not up yet on the first frame)
+  await pg.waitForFunction("PE.siteReady() && document.getElementById('load').hidden", null, {timeout: 120000});
   await shot(pg, '2-site');
   await pg.evaluate("PE.G.step = 'class'; PE.G.site = false; PE.renderAll()");
   await click(pg, '[data-ib=menu]');

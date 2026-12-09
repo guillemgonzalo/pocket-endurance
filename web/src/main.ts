@@ -116,7 +116,8 @@ export function viewOffset(c: THREE.PerspectiveCamera) {
   else c.clearViewOffset();
 }
 const LOAD_MS = 1000,
-  LOAD_MAX = 8000;
+  LOAD_MAX = 8000,
+  SITE_MAX = 90000; // the city map waits for everything to the horizon: its chunks fall back to bare land on errors
 let loadKey = '',
   loadT = 0; // loadT: when the loading screen came up, 0 = hidden
 function frame(now: number) {
@@ -205,7 +206,8 @@ function frame(now: number) {
     }
   }
   // loading screen when entering a view whose imagery is not there yet (globe, or the circuit's ground; MAP needs none),
-  // at least LOAD_MS so it doesn't flicker, at most LOAD_MAX on a slow network (the rest streams in while playing);
+  // at least LOAD_MS so it doesn't flicker, at most LOAD_MAX on a slow network (the rest streams in while playing; the
+  // city map SITE_MAX: it opens whole);
   // not while moving the camera inside the view (tiles stream in then)
   // the garage (new game) always has one before and after: the car, then the globe
   const key = showroom()
@@ -236,7 +238,7 @@ function frame(now: number) {
           : key === 'globe'
             ? 'LOADING THE WORLD'
             : 'LOADING SEBRING';
-  } else if (loadT && now - loadT > (ready ? LOAD_MS : LOAD_MAX)) loadT = 0;
+  } else if (loadT && now - loadT > (ready ? LOAD_MS : key.startsWith('site') ? SITE_MAX : LOAD_MAX)) loadT = 0;
   if ($('load').hidden !== !loadT) $('load').hidden = !loadT;
   if (now - uiT > 300) {
     uiT = now;
@@ -415,6 +417,7 @@ window.PE = {
   renderAll,
   setBase,
   siteO: O,
+  siteReady,
   get R() {
     return R;
   }
