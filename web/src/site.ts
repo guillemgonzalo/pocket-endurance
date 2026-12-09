@@ -814,6 +814,69 @@ function coast(c: Chunk, h: Float32Array, base: Feat[]) {
   for (let i = 0; i < h.length; i++) h[i] = m[i * 4] > 127 ? Math.min(h[i], 0) : Math.max(h[i], 1);
 }
 
+/** Airports are flat: one height per airport (the median of the relief along its runways, the same in every chunk),
+    the ground at it within FLAT_IN m of a runway, blending back into the relief out to FLAT_OUT m (the relief data
+    is rough over runways: Mexico City's is a washboard). Runways of the large airports, from OurAirports. */
+const FLAT_IN = 600,
+  FLAT_OUT = 1500,
+  levels = new Map<string, Promise<number>>(); // per airport, m
+let strips: {code: string; lat: number; lon: number; rw: number[][]}[] | null = null;
+function apLevel(code: string, rw: number[][]) {
+  let p = levels.get(code);
+  if (!p) {
+    const pts = rw.flatMap(w => [0, 0.25, 0.5, 0.75, 1].map(f => [w[0] + (w[2] - w[0]) * f, w[1] + (w[3] - w[1]) * f]));
+    p = Promise.all(
+      pts.map(async ([lat, lon]) => {
+        const [gx, gy] = llM(lat, lon),
+          tx = Math.floor(gx * NZ),
+          ty = Math.floor(gy * NZ),
+          h = await elevation(tx, ty, true);
+        return h[Math.round((gy * NZ - ty) * SEG) * (SEG + 1) + Math.round((gx * NZ - tx) * SEG)];
+      })
+    ).then(e => Math.max(1, e.sort((a, b) => a - b)[e.length >> 1]));
+    levels.set(code, p);
+  }
+  return p;
+}
+async function level(c: Chunk, h: Float32Array) {
+  strips ||= Object.entries(AIRPORTS.rw).map(([code, rw]) => ({
+    code,
+    lat: (rw[0][0] + rw[0][2]) / 2,
+    lon: (rw[0][1] + rw[0][3]) / 2,
+    rw
+  }));
+  const N = 2 ** c.z,
+    ll = (gx: number, gy: number) => [Math.atan(Math.sinh(Math.PI * (1 - 2 * gy))) / RAD, gx * 360 - 180],
+    [lat0, lon0] = ll(c.tx / N, c.ty / N),
+    [lat1, lon1] = ll((c.tx + 1) / N, (c.ty + 1) / N),
+    pad = 0.06; // degrees (≈ 6 km: the runways themselves are up to 4 km long)
+  for (const a of strips) {
+    if (a.lat > lat0 + pad || a.lat < lat1 - pad || a.lon < lon0 - pad || a.lon > lon1 + pad) continue;
+    const e = await apLevel(a.code, a.rw),
+      kx = 111320 * Math.cos(a.lat * RAD),
+      ky = 110574;
+    for (let r = 0; r <= SEG; r++)
+      for (let col = 0; col <= SEG; col++) {
+        const [lat, lon] = ll((c.tx + col / SEG) / N, (c.ty + r / SEG) / N);
+        let d = Infinity; // metres to the nearest runway centreline
+        for (const w of a.rw) {
+          const ax = (w[1] - lon) * kx,
+            ay = (w[0] - lat) * ky,
+            bx = (w[3] - lon) * kx,
+            by = (w[2] - lat) * ky,
+            vx = bx - ax,
+            vy = by - ay,
+            t = clamp(-(ax * vx + ay * vy) / (vx * vx + vy * vy || 1), 0, 1);
+          d = Math.min(d, Math.hypot(ax + vx * t, ay + vy * t));
+        }
+        if (d >= FLAT_OUT) continue;
+        const u = clamp((FLAT_OUT - d) / (FLAT_OUT - FLAT_IN), 0, 1),
+          i = r * (SEG + 1) + col;
+        h[i] += (e - h[i]) * u * u * (3 - 2 * u);
+      }
+  }
+}
+
 /** Fetch and build one chunk. The airport's layout (Overture base at z13, heavy) only near the airport. */
 /** Failed loads per chunk: a chunk whose data fails is dropped and asked again (a transient error would leave it bare
     for good); after FAILS tries it is built with what came (no network: flat land) and asked again every 20 s. */
@@ -842,6 +905,8 @@ async function load(c: Chunk) {
     ]);
   if (c.gone || key !== city) return;
   coast(c, h, base);
+  await level(c, h);
+  if (c.gone || key !== city) return;
   c.Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF);
   bottom = Math.min(bottom, ...c.Y);
   const all = roads.flat();
@@ -1217,6 +1282,8 @@ async function loadFar(c: Chunk) {
     ]);
   if (c.gone || key !== city) return;
   coast(c, h, base);
+  await level(c, h);
+  if (c.gone || key !== city) return;
   c.Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF);
   c.objs = [ground(c, paint(c, h, base, [], []))];
   scene.add(...c.objs);
@@ -1233,6 +1300,7 @@ async function start() {
   floading = 0;
   ahead = null;
   tiles.clear();
+  levels.clear();
   fails.clear();
   city = key;
   cur = v;
