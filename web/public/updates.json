@@ -1,5 +1,12 @@
 [
   {
+    "v": "2026-12-09.3",
+    "changes": [
+      "3D map: the land now runs on to the horizon instead of fading into haze a few km away",
+      "3D map: on a trip the road ahead of the truck loads before it gets there"
+    ]
+  },
+  {
     "v": "2026-12-09.2",
     "changes": ["Garage: the turntable is now a piece of road that rolls under the car, as if it were driving"]
   },
