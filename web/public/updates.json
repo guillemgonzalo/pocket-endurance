@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-09.6",
+    "changes": ["Base city: the first tap marks a city, tap it again (or the button) to choose it"]
+  },
+  {
     "v": "2026-12-09.5",
     "changes": ["3D map: the ground only shows what the map data says, no made-up woods, fields or rock"]
   },

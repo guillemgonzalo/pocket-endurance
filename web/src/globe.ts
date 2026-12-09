@@ -482,7 +482,7 @@ addEventListener('pointermove', e => {
     {passive: false}
   )
 ); // also over the city tags
-function faceGlobe(lat: number, lon: number) {
+export function faceGlobe(lat: number, lon: number) {
   // (lat, lon) in the middle with north always up: dragging in circles never tilts the axis
   const q = new THREE.Quaternion().setFromUnitVectors(ll(0, lon).normalize(), new THREE.Vector3(0, 0, 1));
   gGroup.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), (clampN(lat, -80, 80) * Math.PI) / 180).multiply(q);
@@ -593,7 +593,7 @@ function globeTags() {
       n++;
       if (i === mine) used.push([s[0], s[1] + 26, 28, 26]); // room below for your car
       out.push(
-        `<button class="ctag k${c[7]}${b && b.lat === c[2] && b.lon === c[3] ? ' on' : ''}" data-ci="${i}" style="left:${s[0]}px;top:${s[1]}px">${esc(c[0])}</button>`
+        `<button class="ctag k${c[7]}${(G.cand < 0 ? i === mine : i === G.cand) ? ' on' : ''}" data-ci="${i}" style="left:${s[0]}px;top:${s[1]}px">${esc(c[0])}</button>`
       );
     }
   } else if (MAP.names && MAP.ap !== 'none') {

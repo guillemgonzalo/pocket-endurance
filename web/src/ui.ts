@@ -75,7 +75,7 @@ import {
   toPaddock
 } from './sim';
 import {PTS, TRACK, paintPlayer, trackPoint2D} from './track';
-import {buildRoute, raceOn} from './globe';
+import {buildRoute, faceGlobe, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
 import {intro as isIntro} from './save';
 /* ================= interface: top-left buttons ================= */
@@ -704,7 +704,7 @@ function bindPicker() {
               t: esc(c[0]),
               em: esc(c[1]),
               s: `nearest large airport ${esc(c[5])} · ${km0(c[6])} by truck`,
-              sel: !!save.base && save.base.n === c[0] && save.base.lat === c[2],
+              sel: G.cand < 0 ? !!save.base && save.base.n === c[0] && save.base.lat === c[2] : i === G.cand,
               data: `data-city="${i}"`
             });
           })
@@ -712,10 +712,24 @@ function bindPicker() {
       : '<div class="js">No city with that name</div>';
     res
       .querySelectorAll('[data-city]')
-      .forEach((b: HTMLElement) => (b.onclick = () => setBase(CITIES.c[Number(b.dataset.city)])));
+      .forEach((b: HTMLElement) => (b.onclick = () => markBase(Number(b.dataset.city))));
   };
   q.oninput = show;
   show();
+}
+/** A tap on a city (map or list): the first one marks it, a second one on the same city chooses it. */
+export function markBase(i: number, recenter = true) {
+  if (i === G.cand) return chooseBase();
+  G.cand = i;
+  if (recenter) faceGlobe(CITIES.c[i][2], CITIES.c[i][3]);
+  renderAll();
+}
+/** The marked city becomes the base, and its 3D map opens. */
+function chooseBase() {
+  const c = CITIES.c[G.cand];
+  G.cand = -1;
+  G.site = true;
+  setBase(c, false);
 }
 export function setBase(c: (typeof CITIES.c)[number], recenter = true) {
   // tapped on the map: the camera stays put
@@ -751,6 +765,8 @@ function ctaState() {
       : !save.team
         ? {t: 'Name your team', s: 'Team', dis: true}
         : go;
+  if (G.step === 'base' && G.cand >= 0)
+    return {t: `Base in ${CITIES.c[G.cand][0]}`, s: 'tap it again or here · see it and its airport', go: chooseBase};
   if (G.step === 'base')
     return !save.base
       ? {t: 'Pick your base', s: 'search it or tap a city on the map', dis: true}
