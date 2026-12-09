@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-09.2",
+    "changes": ["Garage: the turntable is now a piece of road that rolls under the car, as if it were driving"]
+  },
+  {
     "v": "2026-12-09.1",
     "changes": ["The side panel always starts open; fold it away with the tab on its edge"]
   },
