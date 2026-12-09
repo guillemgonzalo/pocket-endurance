@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-09.16",
+    "changes": ["City 3D map: far land looks like the near map: towns with roofs, darker forest and the main roads, to the horizon"]
+  },
+  {
     "v": "2026-12-09.15",
     "changes": ["City 3D map: the loading screen no longer gives up after 8 s; the map opens loaded to the horizon"]
   },
