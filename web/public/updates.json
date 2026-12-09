@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-09.1",
+    "changes": ["The side panel always starts open; fold it away with the tab on its edge"]
+  },
+  {
     "v": "2026-12-07.23",
     "changes": ["3D map: the truck drives on the road on hills, no longer sinking under it"]
   },
