@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-09.13",
+    "changes": ["City 3D map: the loading screen waits for all the ground in view, so no holes in the middle"]
+  },
+  {
     "v": "2026-12-09.12",
     "changes": ["City 3D map: your facilities are a bigger factory, 120 × 80 m"]
   },
