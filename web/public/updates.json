@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-09.7",
+    "changes": ["3D map: zooming out stops sooner, so the edge of the loaded map no longer shows"]
+  },
+  {
     "v": "2026-12-09.6",
     "changes": ["Base city: the first tap marks a city, tap it again (or the button) to choose it"]
   },
