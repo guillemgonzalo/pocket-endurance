@@ -38,10 +38,35 @@ function swapCar() {
   shown = f;
 }
 scene.add(car);
-const plate = new THREE.Mesh(
-  new THREE.CylinderGeometry(3.4, 3.4, 0.08, 48),
+// turntable = a disc of road: asphalt with lane lines that slide under the car, as if it drove straight ahead
+const road = (() => {
+  const c = document.createElement('canvas'),
+    x = c.getContext('2d')!,
+    S = 256,
+    m = S / 6.8; // px per metre over the 6.8 m disc
+  c.width = c.height = S;
+  x.fillStyle = '#2a2d31';
+  x.fillRect(0, 0, S, S);
+  for (let i = 0; i < 2600; i++) {
+    const g = 34 + Math.random() * 22;
+    x.fillStyle = `rgb(${g},${g},${g + 3})`;
+    x.fillRect(Math.random() * S, Math.random() * S, 2, 2);
+  }
+  x.fillStyle = '#d8d8d0';
+  for (const e of [-1, 1]) {
+    x.fillRect(S / 2 + e * 2.9 * m - 0.07 * m, 0, 0.14 * m, S); // edge lines
+    for (let y = 0; y < S; y += S / 2) x.fillRect(S / 2 + e * 1.75 * m - 0.06 * m, y, 0.12 * m, S / 4); // dashed lanes
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.NearestFilter;
+  return t;
+})();
+const plate = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, 0.08, 48), [
+  new THREE.MeshLambertMaterial({color: 0x1c222b}),
+  new THREE.MeshLambertMaterial({map: road}),
   new THREE.MeshLambertMaterial({color: 0x1c222b})
-); // turntable
+]); // side, top, bottom
 plate.position.y = -0.04;
 plate.receiveShadow = true;
 scene.add(plate);
@@ -64,6 +89,7 @@ export function frameGarage(dt: number) {
   if (intro()) ((pitch = 0.25), (zoom = 1)); // New team keeps its fixed view
   if ((idle -= dt) < 0) car.rotation.y += dt * 0.25; // slow turn
   plate.rotation.y = car.rotation.y;
+  road.offset.y -= dt * 1.2; // cap v runs along the car's x (front at −x): the road slides back under it
   cam.aspect = innerWidth / innerHeight;
   const d = 14 * Math.min(1.6, Math.max(1, 1.3 / cam.aspect)); // narrow screens: further back so the car fits
   const D = d * 1.03 * zoom; // 1.03 × d at pitch 0.25: the New team framing
