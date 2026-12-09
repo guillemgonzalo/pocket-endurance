@@ -1,5 +1,12 @@
 [
   {
+    "v": "2026-12-09.10",
+    "changes": [
+      "City 3D map: blocks of flats fill the residential areas with no buildings in the map",
+      "City 3D map: every building has rows of windows, lit at night, and a plain roof"
+    ]
+  },
+  {
     "v": "2026-12-09.9",
     "changes": ["3D map: zoom range is now 1 to 6 km"]
   },
