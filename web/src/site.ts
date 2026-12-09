@@ -301,7 +301,8 @@ scene.fog = fog;
 
 let city = '', // the city the chunks belong to
   starting = false,
-  ready = false,
+  ready = false, // the chunks in the first view are in: the far land starts
+  shown = false, // and the far land in it too: the loading screen goes
   low = 0, // lowest land height at the centre, m (inland cities: Denver is at 1,600 m)
   tones = 0, // chunks in tone
   bottom = 0, // lowest ground loaded, units: the haze floor goes under it (valleys below the centre)
@@ -499,7 +500,21 @@ function clearLot(only?: Chunk) {
   }
 }
 
-export const siteReady = () => ready && city === view().key;
+export const siteReady = () => shown && city === view().key;
+
+/** In the camera's frame (last frame's matrices): a chunk or far tile at zoom z, from the ground to 60 units up. */
+const frust = new THREE.Frustum(),
+  box = new THREE.Box3(),
+  aimFrame = () =>
+    frust.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)),
+  inFrame = (z: number, tx: number, ty: number) => {
+    const N = 2 ** z,
+      [x0, z0] = mXZ(tx / N, ty / N),
+      [x1, z1] = mXZ((tx + 1) / N, (ty + 1) / N);
+    box.min.set(Math.min(x0, x1), -1, Math.min(z0, z1));
+    box.max.set(Math.max(x0, x1), 60, Math.max(z0, z1));
+    return frust.intersectsBox(box);
+  };
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 /* Places: scene x, z (units, local around the centre) ↔ web mercator (0-1 of the world) */
@@ -1551,14 +1566,19 @@ function stream() {
         if (key === city) loading--;
       });
   }
-  // the loading screen stays until every chunk the first view sees is in: queued ones too, not only those loading
-  const near = Math.max(span, O.d);
-  if (!ready && !want.some(w => w[0] < near) && ![...chunks.values()].some(c => !c.Y && dist(c.tx, c.ty) < near))
-    ready = true;
+  // the loading screen stays until every chunk in the frame is in (queued ones too); at least one is in, so the camera
+  // has moved to this city's view
+  if (!ready) {
+    aimFrame();
+    const vals = [...chunks.values()];
+    ready =
+      vals.some(c => c.Y) && !want.some(w => inFrame(Z, w[1], w[2])) && !vals.some(c => !c.Y && inFrame(Z, c.tx, c.ty));
+  }
   if (ready) streamFar();
 }
 
 /** The far land around the camera's target out to FAR, nearest first, once the first view is in. */
+const ffails = new Set<string>(); // far tiles that failed once
 function streamFar() {
   const [gx, gy] = xzM(O.x, O.z),
     N = 2 ** FZ,
@@ -1575,8 +1595,14 @@ function streamFar() {
       if (d < FAR + ts / 2 && !lands.has(`${tx},${ty}`)) want.push([d, tx, ty]);
     }
   want.sort((a, b) => a[0] - b[0]);
+  if (!shown) {
+    aimFrame();
+    shown =
+      !want.some(w => inFrame(FZ, w[1], w[2])) &&
+      ![...lands].some(([k, c]) => !c.Y && !ffails.has(k) && inFrame(FZ, c.tx, c.ty));
+  }
   for (const [, tx, ty] of want) {
-    if (floading >= FLOADS) break;
+    if (floading >= (shown ? FLOADS : FLOADS * 3)) break;
     const c: Chunk = {z: FZ, tx, ty, Y: null, objs: [], cars: null, gone: false, props: []},
       key = city;
     lands.set(`${tx},${ty}`, c);
@@ -1584,6 +1610,7 @@ function streamFar() {
     loadFar(c)
       .catch(e => {
         console.warn('far land', tx, ty, e);
+        ffails.add(`${tx},${ty}`); // the loading screen does not wait for it again
         setTimeout(() => !c.gone && key === city && drop(`${tx},${ty}`, c), 3000);
       })
       .finally(() => {
@@ -1625,9 +1652,10 @@ async function start() {
   tiles.clear();
   levels.clear();
   fails.clear();
+  ffails.clear();
   city = key;
   cur = v;
-  ready = false;
+  ready = shown = false;
   loading = 0;
   bottom = 0;
   tones = 0;
