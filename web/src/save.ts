@@ -62,7 +62,7 @@ export const G = {
   armReset: 0, // time of the first restart tap (0 = not armed)
   showBoard: false,
   showMini: innerWidth > 760,
-  sideOff: localStorage.getItem('pe-side') === '1' // side panel folded away (the tab on its edge)
+  sideOff: false // side panel folded away (the tab on its edge); always open on load
 };
 export let R: any = null; // ponytail: the race state is untyped (built in sim.ts startRace); type it if it keeps growing
 export const MULT = () => (G.dev ? 60 : 1);

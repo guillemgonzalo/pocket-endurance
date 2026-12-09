@@ -313,7 +313,6 @@ export function renderSide() {
   t.ariaLabel = G.sideOff ? 'Show the panel' : 'Hide the panel';
   t.onclick = () => {
     G.sideOff = !G.sideOff;
-    localStorage.setItem('pe-side', G.sideOff ? '1' : '0');
     renderAll();
   };
   side.classList.toggle('intro', intro);
