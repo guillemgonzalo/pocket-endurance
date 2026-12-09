@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-09.17",
+    "changes": ["City 3D map: buildings, trees and night lights load everywhere the camera looks, out to 60 km, with less detail far away; places you looked at come back at once; map tiles are kept in the browser, so a city loads much faster the second time"]
+  },
+  {
     "v": "2026-12-09.16",
     "changes": ["City 3D map: far land looks like the near map: towns with roofs, darker forest and the main roads, to the horizon"]
   },
