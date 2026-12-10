@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-10.3",
+    "changes": ["Trip 3D map: the truck faces the way the road goes, even in curves, and drives in its lane on the right (left where traffic keeps left)"]
+  },
+  {
     "v": "2026-12-10.2",
     "changes": ["City 3D map: you see out to 30 km, then fog: it loads faster and asks less of your graphics card"]
   },
