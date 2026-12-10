@@ -188,6 +188,7 @@ function renderMenu() {
         } else {
           G.menu = '';
           G.garage = '';
+          G.part = 0;
           if (k !== 'setup')
             G.step = k === 'classes' ? 'class' : k === 'drivers' ? 'drivers' : G.entered ? 'transport' : 'entry';
         }
@@ -360,7 +361,11 @@ export function renderSide() {
             base.site ? rowHTML({t: 'Turn facilities', s: '15° at a time · or A / D keys', data: 'data-siteturn'}) : ''
           }${rowHTML({t: 'Change city', s: 'back to the globe', data: 'data-recity'})}`;
     else if (G.step === 'class') {
-      list =
+      // three parts, one at a time (Continue goes through them): the class, its chassis, the livery
+      tabs += `<div class="tabs sub">${CLASS_PARTS.map(
+        (n, i) => `<button data-part="${i}" class="${G.part === i ? 'on' : ''}">2.${i + 1} ${n}</button>`
+      ).join('')}</div>`;
+      const parts = [
         Object.entries(CLASSES)
           .map(([k, c]) =>
             rowHTML({
@@ -377,40 +382,42 @@ export function renderSide() {
               ch: [[c.lic > lv ? 'r' : 'g', c.lic > lv ? 'Requires ' + LIC[c.lic].name + ' licence' : RULES[k]]]
             })
           )
-          .join('') +
+          .join(''),
         `<div class="grp">${esc(G.cls)} chassis · ${CHASSIS[G.cls].length > 1 ? 'small trade-offs, same overall speed' : 'spec class, the same car for all'}</div>` +
-        CHASSIS[G.cls]
-          .map((h, i) => {
-            const pc = (x: number, w: string) =>
-                x === 1
-                  ? ''
-                  : `${x < 1 ? '+' : '−'}${Math.abs(100 - x * 100)
-                      .toFixed(2)
-                      .replace(/0$/, '')}% ${w}`,
-              k = (x: number, w: string) => (x === 1 ? '' : `${w} ×${x}`),
-              txt = [pc(h.pace, 'pace'), k(h.tyre, 'tyres'), k(h.fuel, 'fuel')].filter(Boolean).join(' · ');
-            return rowHTML({
-              tag: CLASSES[G.cls].tag,
-              tg: i + 1 + '/' + CHASSIS[G.cls].length,
-              t: h.name,
-              s: txt || 'Reference car: no extra advantages or risks',
-              sel: chassisOf(G) === h,
-              data: `data-car="${i}"`,
-              ch: h.fail === 1 ? [] : [[h.fail < 1 ? 'g' : 'r', 'Failures ×' + h.fail]]
-            });
-          })
-          .join('') +
+          CHASSIS[G.cls]
+            .map((h, i) => {
+              const pc = (x: number, w: string) =>
+                  x === 1
+                    ? ''
+                    : `${x < 1 ? '+' : '−'}${Math.abs(100 - x * 100)
+                        .toFixed(2)
+                        .replace(/0$/, '')}% ${w}`,
+                k = (x: number, w: string) => (x === 1 ? '' : `${w} ×${x}`),
+                txt = [pc(h.pace, 'pace'), k(h.tyre, 'tyres'), k(h.fuel, 'fuel')].filter(Boolean).join(' · ');
+              return rowHTML({
+                tag: CLASSES[G.cls].tag,
+                tg: i + 1 + '/' + CHASSIS[G.cls].length,
+                t: h.name,
+                s: txt || 'Reference car: no extra advantages or risks',
+                sel: chassisOf(G) === h,
+                data: `data-car="${i}"`,
+                ch: h.fail === 1 ? [] : [[h.fail < 1 ? 'g' : 'r', 'Failures ×' + h.fail]]
+              });
+            })
+            .join(''),
         `<div class="grp">Livery · your car's colour, no effect on speed</div>` +
-        LIVERIES.map((l, i) =>
-          rowHTML({
-            tag: CLASSES[G.cls].tag,
-            tg: 'PAINT',
-            t: l.n,
-            s: `<span style="display:inline-block;width:10px;height:10px;background:${l.c};margin-right:6px"></span>car colour`,
-            sel: G.livery === i,
-            data: `data-l="${i}"`
-          })
-        ).join('');
+          LIVERIES.map((l, i) =>
+            rowHTML({
+              tag: CLASSES[G.cls].tag,
+              tg: 'PAINT',
+              t: l.n,
+              s: `<span style="display:inline-block;width:10px;height:10px;background:${l.c};margin-right:6px"></span>car colour`,
+              sel: G.livery === i,
+              data: `data-l="${i}"`
+            })
+          ).join('')
+      ];
+      list = parts[G.part];
     } else if (G.step === 'drivers') {
       const err = lineupError(
         G.cls,
@@ -578,6 +585,7 @@ export function renderSide() {
       (b.onclick = () => {
         G.step = b.dataset.step!;
         G.site = false;
+        G.part = 0;
         renderAll();
       })
   );
@@ -645,6 +653,13 @@ export function renderSide() {
     (b: HTMLElement) =>
       (b.onclick = () => {
         G.preset = b.dataset.p!;
+        renderAll();
+      })
+  );
+  side.querySelectorAll('[data-part]').forEach(
+    (b: HTMLElement) =>
+      (b.onclick = () => {
+        G.part = +b.dataset.part!;
         renderAll();
       })
   );
@@ -796,6 +811,7 @@ function renderGarage() {
     renderAll();
   };
 }
+const CLASS_PARTS = ['Class', 'Chassis', 'Livery'];
 function ctaState() {
   if (G.phase === 'trip')
     return {
@@ -811,6 +827,16 @@ function ctaState() {
       s: next ? `next: ${isRaceStep(next[0]) && !isRaceStep(G.step) ? 'Races' : next[1]}` : '',
       go: () => {
         G.step = next[0];
+        G.part = 0;
+        renderAll();
+      }
+    };
+  if (G.step === 'class' && G.part < CLASS_PARTS.length - 1)
+    return {
+      t: 'Continue',
+      s: 'next: ' + CLASS_PARTS[G.part + 1],
+      go: () => {
+        G.part++;
         renderAll();
       }
     };

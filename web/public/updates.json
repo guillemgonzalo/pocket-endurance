@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-10.14",
+    "changes": ["Team setup: step 2 Class now goes in three parts, one at a time with Continue: 2.1 Class, 2.2 Chassis, 2.3 Livery"]
+  },
+  {
     "v": "2026-12-10.13",
     "changes": ["City map at night: only 10-20 % of the windows are lit, less light pollution"]
   },

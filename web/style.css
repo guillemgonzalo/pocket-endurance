@@ -262,6 +262,15 @@ button:focus-visible,
   opacity: 0.35;
   cursor: default;
 }
+.tabs.sub {
+  margin: 6px 0 0 12px;
+  padding-left: 8px;
+  border-left: 2px solid var(--line);
+}
+.tabs.sub button {
+  padding: 4px 7px;
+  font-size: 12px;
+}
 .tabs small {
   font-size: 11px;
   margin-left: 3px;
