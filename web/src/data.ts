@@ -428,6 +428,8 @@ export const ICON: Record<string, string> = {
   info: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 6v.5"/></svg>',
   close:
     '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5l10 10M15 5L5 15"/></svg>',
+  garage:
+    '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 18V7l8-5 8 5v11"/><path d="M5 18v-8h10v8M5 13h10M5 15.5h10"/></svg>',
   car: '<g fill="currentColor"><path d="M1.5 9l3-4h8.5l4 4h1.5v5h-17z"/></g><circle cx="5.5" cy="14" r="2" fill="#131a14"/><circle cx="14.5" cy="14" r="2" fill="#131a14"/>',
   back: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4l-6 6 6 6"/></svg>',
   map: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 5l5-2 6 2 5-2v12l-5 2-6-2-5 2z M7 3v12M13 5v12"/></svg>'

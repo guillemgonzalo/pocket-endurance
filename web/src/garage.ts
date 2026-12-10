@@ -1,6 +1,7 @@
 /* Garage: a car turning slowly on a turntable. New game: the GTP under the "New team" card; Class step: your chassis
    beside the side panel */
 import * as THREE from 'three';
+import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader';
 import {$, CLASSES, LIVERIES, chassisOf} from './data';
 import {G, intro} from './save';
 import {MODEL, renderer} from './track';
@@ -22,15 +23,35 @@ scene.add(key);
 // colour, on the Class step your chassis in your livery. "body" takes that colour, the rest keeps the track materials
 const paint = new THREE.MeshLambertMaterial();
 let shown = '';
-const wanted = () => (intro() ? 'gtp' : chassisOf(G).file);
-export const garageReady = () => !!MODEL[wanted()];
+const wanted = () => (G.garage === 'truck' ? 'truck' : intro() ? 'gtp' : chassisOf(G).file);
+// GARAGE: the trip truck too, its cab in the truck colour, shrunk to fit the turntable
+const TRUCK: Record<string, THREE.Object3D> = {};
+new GLTFLoader().load('models/vehicles/casual/truck.glb', gl => {
+  const m = gl.scene;
+  m.traverse(o => {
+    if (!(o instanceof THREE.Mesh) || o.material instanceof THREE.MeshBasicMaterial) return;
+    const t = o.material as THREE.MeshStandardMaterial;
+    if (t.name === 'cab') o.userData.body = true;
+    else o.material = new THREE.MeshLambertMaterial({color: t.color});
+    o.castShadow = true;
+  });
+  const b = new THREE.Box3().setFromObject(m),
+    c = b.getCenter(new THREE.Vector3()),
+    g = new THREE.Group(); // centred on the turntable
+  m.position.set(-c.x, -b.min.y, -c.z);
+  g.add(m);
+  g.userData.fit = Math.min(1, 6.2 / Math.max(b.max.x - b.min.x, b.max.z - b.min.z));
+  TRUCK.truck = g;
+});
+const model = (f: string) => MODEL[f] || TRUCK[f];
+export const garageReady = () => !!model(wanted());
 function swapCar() {
   const f = wanted();
-  paint.color.set(intro() ? CLASSES.GTP.col : LIVERIES[G.livery].c);
-  if (f === shown || !MODEL[f]) return;
+  paint.color.set(intro() ? CLASSES.GTP.col : LIVERIES[f === 'truck' ? G.truckLiv : G.livery].c);
+  if (f === shown || !model(f)) return;
   car.clear();
-  const m = MODEL[f].clone();
-  m.scale.setScalar(1);
+  const m = model(f).clone();
+  m.scale.setScalar(m.userData.fit || 1);
   m.position.set(0, 0, 0);
   m.rotation.set(0, 0, 0);
   m.traverse(o => o.userData.body && ((o as THREE.Mesh).material = paint));

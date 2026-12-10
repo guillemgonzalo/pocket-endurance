@@ -788,7 +788,7 @@ export function drawRoute() {
     c.width = w;
     c.height = h;
   } else x.clearRect(0, 0, w, h);
-  if (G.view !== 'globe' || siteView() || !MAP.route || !raceOn() || there()) return;
+  if (G.view !== 'globe' || showroom() || siteView() || !MAP.route || !raceOn() || there()) return;
   const v = new THREE.Vector3(),
     cp = gcam.position,
     k = cargoI();

@@ -91,7 +91,7 @@ export function renderIcons() {
       (b.onclick = () => {
         const k = b.dataset.ib!;
         if (k === 'menu' || k === 'team') G.menu = G.menu === k ? '' : k;
-        if (k === 'world') G.view = G.view === 'globe' ? 'track' : 'globe';
+        if (k === 'world') ((G.view = G.view === 'globe' ? 'track' : 'globe'), (G.garage = ''));
         renderAll();
       })
   );
@@ -142,11 +142,12 @@ function renderMenu() {
     const pad = G.phase !== 'paddock',
       trip = G.phase === 'trip' && G.trip ? Math.round(G.trip.p * 100) + '%' : '';
     const tile = (k: string, ic: string, n: string, dis?: boolean, badge?: string) =>
-      `<button class="mt" data-mt="${k}" ${dis ? 'disabled' : ''}>${badge ? `<i>${badge}</i>` : ''}${ICON[ic]}<span>${n}</span></button>`;
+      `<button class="mt" data-mt="${k}" ${dis ? 'disabled' : ''}>${badge ? `<i>${badge}</i>` : ''}${ICON[ic].startsWith('<svg') ? ICON[ic] : `<svg viewBox="0 0 20 20">${ICON[ic]}</svg>`}<span>${n}</span></button>`;
     h =
       top('Menu') +
       `<div class="mst">${menuStatus()}</div><div class="mg">` +
       tile('team', 'team', 'TEAM') +
+      tile('garage', 'garage', 'GARAGE', G.phase === 'race') +
       tile('classes', 'car', 'CLASSES', pad || !canStep('class')) +
       tile('drivers', 'wheel', 'DRIVERS', pad || !canStep('drivers')) +
       tile('races', 'flag', 'RACES', pad || !canStep('entry')) +
@@ -179,11 +180,14 @@ function renderMenu() {
       (b.onclick = () => {
         const k = b.dataset.mt!;
         if (k === 'team' || k === 'options' || k === 'credits') G.menu = k;
+        else if (k === 'garage') ((G.menu = ''), (G.garage = 'car'));
         else if (k === 'world') {
+          G.garage = '';
           G.menu = '';
           G.view = 'globe';
         } else {
           G.menu = '';
+          G.garage = '';
           if (k !== 'setup')
             G.step = k === 'classes' ? 'class' : k === 'drivers' ? 'drivers' : G.entered ? 'transport' : 'entry';
         }
@@ -317,6 +321,7 @@ export function renderSide() {
     renderAll();
   };
   side.classList.toggle('intro', intro);
+  if (G.garage) return renderGarage();
   if (G.phase === 'results') return renderResults();
   const lv = G.unlock ? 2 : licLevel(),
     base = save.base!; // ponytail: only read in the steps that need a base (canStep)
@@ -747,6 +752,49 @@ export function setBase(c: (typeof CITIES.c)[number], recenter = true) {
   persist();
   buildRoute(recenter);
   renderAll();
+}
+/** GARAGE: the race car or the trip truck on the turntable, and its colour. No effect on speed */
+function renderGarage() {
+  const truck = G.garage === 'truck',
+    cur = truck ? G.truckLiv : G.livery;
+  setSide(
+    header('GAR', 'Garage', fmt(save.money), `${esc(save.team || 'Your team')} · colours, no effect on speed`) +
+      `<div class="tabs steps"><button data-gv="car" class="${truck ? '' : 'on'}">Race car</button><button data-gv="truck" class="${truck ? 'on' : ''}">Truck</button></div>` +
+      `<div class="list"><div class="grp">${truck ? 'Cab colour · the truck that takes the car to the races' : "Livery · your car's colour"}</div>` +
+      LIVERIES.map((l, i) =>
+        rowHTML({
+          tag: truck ? 't-green' : CLASSES[G.cls].tag,
+          tg: 'PAINT',
+          t: l.n,
+          s: `<span style="display:inline-block;width:10px;height:10px;background:${l.c};margin-right:6px"></span>${truck ? 'cab' : 'car'} colour`,
+          sel: cur === i,
+          data: `data-gl="${i}"`
+        })
+      ).join('') +
+      `</div><div class="ft"><button class="cta" id="cta">Close the garage<small>back to the game</small></button></div>`
+  );
+  const side = $('side');
+  side.querySelectorAll('[data-gv]').forEach(
+    (b: HTMLElement) =>
+      (b.onclick = () => {
+        G.garage = b.dataset.gv as 'car' | 'truck';
+        renderAll();
+      })
+  );
+  side.querySelectorAll('[data-gl]').forEach(
+    (b: HTMLElement) =>
+      (b.onclick = () => {
+        if (truck) G.truckLiv = +b.dataset.gl!;
+        else G.livery = +b.dataset.gl!;
+        paintPlayer();
+        renderAll();
+        persistState();
+      })
+  );
+  $('cta').onclick = () => {
+    G.garage = '';
+    renderAll();
+  };
 }
 function ctaState() {
   if (G.phase === 'trip')

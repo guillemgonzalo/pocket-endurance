@@ -1895,7 +1895,7 @@ export function frameSite() {
     truck.position.set(x, yAt(x, z) + 0.45, z); // on the road ribbon (lift 0.3 + width)
     truck.rotation.y = -face;
     truck.scale.setScalar(g);
-    cabMat.color.set(LIVERIES[G.livery].c);
+    cabMat.color.set(LIVERIES[G.truckLiv].c);
     for (const [w, r] of wheels) w.rotation.z = (d * M) / r; // rolling (nose at the model's −x): metres / radius
   }
   // load around the camera's target: on a trip only once the road says where the truck is (before that the map

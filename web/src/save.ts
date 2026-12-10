@@ -29,7 +29,7 @@ export type Trip = {
   jump?: boolean;
 };
 export const intro = () => G.phase === 'paddock' && G.step === 'team'; // new game: the car under the "New team" card, no globe
-export const showroom = () => G.phase === 'paddock' && (G.step === 'team' || G.step === 'class'); // the garage scene instead of the globe
+export const showroom = () => !!G.garage || (G.phase === 'paddock' && (G.step === 'team' || G.step === 'class')); // the garage scene instead of the globe
 export const G = {
   dev: false,
   phase: 'paddock',
@@ -48,6 +48,8 @@ export const G = {
   car: 0, // chassis of the class (CHASSIS)
   picks: [2, 4, 6],
   livery: 0,
+  truckLiv: 0, // the trip truck's cab colour (LIVERIES)
+  garage: '' as '' | 'car' | 'truck', // GARAGE (menu): the vehicle on the turntable, not saved
   trans: null as Trans | null,
   kit: 'M',
   preset: 'Balanced',
@@ -112,6 +114,7 @@ export function persistState() {
           car: G.car,
           picks: G.picks,
           livery: G.livery,
+          truckLiv: G.truckLiv,
           step: G.step,
           entered: G.entered,
           mode: G.mode,

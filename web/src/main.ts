@@ -138,6 +138,7 @@ function frame(now: number) {
   if ($('rmap').hidden === rm) $('rmap').hidden = !rm;
   if (showroom()) {
     $('tags').innerHTML = '';
+    drawRoute(); // clears the globe's route
     frameGarage(dt);
   } else if (siteView()) {
     drawRoute(); // clears the globe's route
@@ -327,6 +328,7 @@ function restore() {
     car: g.car || 0,
     picks: g.picks || [2, 4, 6],
     livery: g.livery || 0,
+    truckLiv: g.truckLiv || 0,
     kit: g.kit || 'M',
     preset: PRESETS[g.preset] ? g.preset : 'Balanced',
     arrival: g.arrival || 0,

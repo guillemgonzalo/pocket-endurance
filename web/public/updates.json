@@ -1,5 +1,13 @@
 [
   {
+    "v": "2026-12-10.12",
+    "changes": [
+      "New GARAGE in the menu: see your race car or your truck on the turntable and choose each one's colour",
+      "The truck that takes the car to the races has its own colour now",
+      "The CLASSES icon in the menu shows again"
+    ]
+  },
+  {
     "v": "2026-12-10.11",
     "changes": ["World map: tap an airport or the circuit to see its card: what it is, the nearest town, how far it is from your base and from Sebring, and whether it is (or can be) your departure or arrival airport. Tap elsewhere to close it",
       "World map: each airport shows its runways as white marks, at their real heading and layout"]
