@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-10.2",
+    "changes": ["City 3D map: you see out to 30 km, then fog: it loads faster and asks less of your graphics card"]
+  },
+  {
     "v": "2026-12-10.1",
     "changes": ["City 3D map: the ground is painted on several processor cores at once, so the map stays smooth while it loads"]
   },

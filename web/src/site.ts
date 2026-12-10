@@ -1786,7 +1786,7 @@ export function frameSite() {
   cam.near = clamp(O.d * 0.05, 0.2, 5); // zoomed in on the truck the near plane must not cut the street
   // a light haze over the chunks, thicker over the far land; its edge fades into the sky
   fog.near = O.d * 0.6 + R * 0.5;
-  fog.far = FAR * 1.5 + O.d * Math.cos(p);
+  fog.far = FAR + O.d * Math.cos(p); // nothing past FAR shows
   dome.position.copy(cam.position);
   dome.scale.setScalar((cam.far * 0.9) / 4500); // the dome's radius
   floor.position.set(O.x, bottom - 6, O.z);

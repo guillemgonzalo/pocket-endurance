@@ -12,7 +12,7 @@ export const M = 10, // metres per scene unit
   Z = 13, // chunk zoom
   NZ = 2 ** Z,
   FZ = 10, // far land zoom: one tile = 8 × 8 chunks (≈ 30-40 km), relief and painted ground only
-  FAR = 9000, // how far the far land goes around the camera's target, units (90 km: to the horizon)
+  FAR = 3000, // how far the far land goes around the camera's target, units (30 km: the fog closes there)
   FLOADS = 2, // far tiles loading at once
   SEG = 32, // chunk mesh cells per side
   TEXC = 512, // chunk ground texture, px
@@ -24,7 +24,7 @@ export const M = 10, // metres per scene unit
   LOADS = 8, // chunks loading at once
   STASH = 60, // chunks kept built out of sight
   LITE_M2 = 200, // lite chunks leave out buildings with less floor than this, m²
-  SEEN = 6000, // chunks are built out to here where the camera sees them (beyond: far land only), units
+  SEEN = 3000, // chunks are built out to here where the camera sees them (beyond: far land only), units
   PAN = 6000, // how far the camera may wander from the centre, units
   CARS_NEAR = 250, // camera distance under which cars are blocks (farther, a pixel each)
   CARS_FAR = 1500, // and over which they are not drawn
