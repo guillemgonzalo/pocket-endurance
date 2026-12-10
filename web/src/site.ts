@@ -6,6 +6,7 @@
    Lit by the city's real local time: at night, window, street and runway lights. Camera: an orbit like the
    circuit's AERIAL. */
 import * as THREE from 'three';
+import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {PMTiles} from 'pmtiles';
 import {$, CIRCUIT, KM, apTo, esc, km0, legEnds, road, townOf, tripLeg, type LatLon, type Spot} from './data';
 import {G, duskF, nightF, persist, save} from './save';
@@ -186,6 +187,7 @@ const scene = new THREE.Scene(),
   tone = new THREE.Color(),
   glowMat = new THREE.PointsMaterial({size: 1.6, sizeAttenuation: false, vertexColors: true, transparent: true}),
   // a car seen from afar: one pixel, its headlight (LED white or halogen yellow), day and night
+  carGlow = glowMat.clone(), // the cars' and the truck's lamps: bigger close up (see frameSite)
   dotMat = new THREE.PointsMaterial({size: 1, sizeAttenuation: false, vertexColors: true}),
   // buildings: light baked into the vertex colours (a sun from the south-west), dimmed as a whole at night
   // every building, from the map or filler: walls of windows (one row a floor, lit at night) and plain roofs, the
@@ -201,8 +203,24 @@ const scene = new THREE.Scene(),
   bldMats = [wallMat, roofMat],
   // roads: ribbons just over the ground (a depth offset would also hide the cars on them)
   roadMat = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide}),
-  carGeo = new THREE.BoxGeometry(0.46, 0.15, 0.19).translate(0, 0.075, 0), // 4.6 × 1.9 m, x = forward
-  carMat = new THREE.MeshLambertMaterial(),
+  // a car, 4.6 × 1.9 × 1.5 m, x = forward: body in its colour, dark windows under a roof, black wheels (one mesh:
+  // the vertex colours shade the instance's colour)
+  carGeo = BufferGeometryUtils.mergeBufferGeometries(
+    (
+      [
+        [0.46, 0.07, 0.19, 0, 0.065, 0, 1], // body
+        [0.24, 0.055, 0.17, -0.03, 0.1275, 0, 0.25], // cabin: windows all round
+        [0.22, 0.012, 0.175, -0.035, 0.161, 0, 1], // roof
+        [0.09, 0.06, 0.2, 0.14, 0.03, 0, 0.08], // wheels, front and back
+        [0.09, 0.06, 0.2, -0.14, 0.03, 0, 0.08]
+      ] as const
+    ).map(([l, h, w, x, y, z, k]) => {
+      const g = new THREE.BoxGeometry(l, h, w).translate(x, y, z);
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(k), 3));
+      return g;
+    })
+  ),
+  carMat = new THREE.MeshLambertMaterial({vertexColors: true}),
   // trees: a faceted crown (like Sebring's), on the forest painted on the ground and here and there in parks
   treeGeo = new THREE.IcosahedronGeometry(0.6, 0).scale(1, 1.25, 1).translate(0, 0.75, 0),
   treeMat = new THREE.MeshLambertMaterial(),
@@ -235,16 +253,41 @@ hq.add(
 );
 // the cargo's truck: a white trailer and an amber cab, shown 3× its size like the cars (x = forward)
 const truck = new THREE.Group();
-truck.add(
-  new THREE.Mesh(
-    new THREE.BoxGeometry(1.36, 0.4, 0.26).translate(-0.2, 0.26, 0),
-    new THREE.MeshLambertMaterial({color: 0xf2f2ee})
-  ),
-  new THREE.Mesh(
-    new THREE.BoxGeometry(0.26, 0.32, 0.26).translate(0.64, 0.2, 0),
-    new THREE.MeshLambertMaterial({color: 0xf0b43c})
-  )
-);
+{
+  // l, h, w, x, y, z, colour: trailer, chassis, cab, its windows, wheels (cab front and back, trailer tandem), lamps
+  const box = (l: number, h: number, w: number, x: number, y: number, z: number, c: number) =>
+      new THREE.Mesh(new THREE.BoxGeometry(l, h, w).translate(x, y, z), new THREE.MeshLambertMaterial({color: c})),
+    lamp = (x: number, z: number, c: number) =>
+      new THREE.Mesh(
+        new THREE.BoxGeometry(0.012, 0.03, 0.05).translate(x, 0.13, z),
+        new THREE.MeshBasicMaterial({color: c})
+      ),
+    glow = new THREE.BufferGeometry();
+  glow.setAttribute(
+    'position',
+    new THREE.BufferAttribute(
+      new Float32Array([0.77, 0.13, -0.09, 0.77, 0.13, 0.09, -0.86, 0.13, -0.09, -0.86, 0.13, 0.09]),
+      3
+    )
+  );
+  glow.setAttribute(
+    'color',
+    new THREE.BufferAttribute(new Float32Array([1, 0.95, 0.8, 1, 0.95, 0.8, 1, 0.15, 0.1, 1, 0.15, 0.1]), 3)
+  );
+  truck.add(
+    box(1.3, 0.36, 0.25, -0.2, 0.28, 0, 0xf2f2ee),
+    box(1.62, 0.04, 0.2, -0.05, 0.08, 0, 0x2a2a2e),
+    box(0.28, 0.3, 0.25, 0.62, 0.23, 0, 0xf0b43c),
+    box(0.012, 0.1, 0.22, 0.765, 0.3, 0, 0x1c2430),
+    box(0.12, 0.09, 0.252, 0.66, 0.3, 0, 0x1c2430),
+    ...[0.62, 0.38, -0.58, -0.72].map(x => box(0.1, 0.1, 0.27, x, 0.05, 0, 0x151515)),
+    lamp(0.766, -0.09, 0xfff2cc),
+    lamp(0.766, 0.09, 0xfff2cc),
+    lamp(-0.851, -0.09, 0xff3020),
+    lamp(-0.851, 0.09, 0xff3020),
+    new THREE.Points(glow, carGlow) // at night, like the cars'
+  );
+}
 truck.scale.setScalar(3);
 scene.add(sun, sun.target, hemi, dome, floor, hq, ghost, truck);
 scene.fog = fog;
@@ -1267,21 +1310,21 @@ function streets(c: Chunk, roads: Feat[][]) {
   if (n) {
     const mesh = new THREE.InstancedMesh(carGeo, carMat, n),
       lg = new THREE.BufferGeometry(),
-      lc = new Float32Array(n * 6),
+      lc = new Float32Array(n * 12),
       dg = new THREE.BufferGeometry(),
       dc = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       k.set(CARC[Math.floor(hash(i, c.tx + c.ty) * CARC.length)]);
       mesh.setColorAt(i, k);
-      lc.set([1, 0.95, 0.8, 1, 0.15, 0.1], i * 6); // white ahead, red behind
+      lc.set([1, 0.95, 0.8, 1, 0.95, 0.8, 1, 0.15, 0.1, 1, 0.15, 0.1], i * 12); // two white ahead, two red behind
       dc.set(hash(i + 7, c.tx - c.ty) < 0.5 ? [0.85, 0.93, 1] : [1, 0.82, 0.5], i * 3);
     }
     dg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     dg.setAttribute('color', new THREE.BufferAttribute(dc, 3));
     const dots = new THREE.Points(dg, dotMat);
-    lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6), 3));
+    lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 12), 3));
     lg.setAttribute('color', new THREE.BufferAttribute(lc, 3));
-    const lights = new THREE.Points(lg, glowMat);
+    const lights = new THREE.Points(lg, carGlow);
     // they move: no bounding box to cull by
     mesh.frustumCulled = lights.frustumCulled = dots.frustumCulled = false;
     c.cars = {
@@ -1375,15 +1418,19 @@ function drive(dt: number) {
         off = t.lane[i].off,
         px = x - fz * off,
         pz = z + fx * off,
-        r = 0.23 * g;
+        r = 0.23 * g, // nose and tail
+        w = 0.065 * g; // each light, either side of the middle
       if (!near) {
         dp.setXYZ(i, px, y + 0.3, pz);
         continue;
       }
       rot.setFromAxisAngle(UP, Math.atan2(-fz, fx));
       t.mesh.setMatrixAt(i, mtx.compose(where.set(px, y, pz), rot, size));
-      lp.setXYZ(i * 2, px + fx * r, y + 0.1 * g, pz + fz * r);
-      lp.setXYZ(i * 2 + 1, px - fx * r, y + 0.1 * g, pz - fz * r);
+      for (let j = 0; j < 4; j++) {
+        const a = j < 2 ? r : -r,
+          b = j & 1 ? w : -w;
+        lp.setXYZ(i * 4 + j, px + fx * a - fz * b, y + 0.07 * g, pz + fz * a + fx * b);
+      }
     }
     t.mesh.instanceMatrix.needsUpdate = lp.needsUpdate = near;
     dp.needsUpdate = !near;
@@ -1783,6 +1830,9 @@ export function frameSite() {
   if (!starting && !(v.follow !== undefined && r === 'wait')) stream();
   glowMat.opacity = clamp(night * 1.2 + dusk * 0.3, 0, 1);
   glowMat.visible = glowMat.opacity > 0.02;
+  carGlow.opacity = glowMat.opacity;
+  carGlow.visible = glowMat.visible;
+  carGlow.size = clamp(24 / O.d, 1.6, 5);
   cam.aspect = innerWidth / innerHeight;
   const p = O.pitch,
     gy = yAt(O.x, O.z),
