@@ -268,7 +268,22 @@ export function cargoAt(): LatLon | null {
     const [lat, lon] = r.pts[Math.round(l.p * (r.pts.length - 1))];
     return {lat, lon};
   }
-  return {lat: f.lat + (t.lat - f.lat) * l.p, lon: f.lon + (t.lon - f.lon) * l.p};
+  return slerp(f, t, l.p);
+}
+/** The point a fraction p of the way from a to b along the great circle (a plane's way). */
+export function slerp(a: LatLon, b: LatLon, p: number): LatLon {
+  const r = Math.PI / 180,
+    v = (q: LatLon) => [
+      Math.cos(q.lat * r) * Math.cos(q.lon * r),
+      Math.cos(q.lat * r) * Math.sin(q.lon * r),
+      Math.sin(q.lat * r)
+    ],
+    A = v(a),
+    B = v(b),
+    w = Math.acos(Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2])),
+    k = w < 1e-9 ? [1 - p, p] : [Math.sin((1 - p) * w) / Math.sin(w), Math.sin(p * w) / Math.sin(w)],
+    [x, y, z] = A.map((c, i) => c * k[0] + B[i] * k[1]);
+  return {lat: Math.atan2(z, Math.hypot(x, y)) / r, lon: Math.atan2(y, x) / r};
 }
 /** The nearest city to a point. */
 export function nearTown(p: LatLon) {

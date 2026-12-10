@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-10.10",
+    "changes": ["World map: while your cargo flies it shows as a plane (not a truck) and sits where the plane really is along its route"]
+  },
+  {
     "v": "2026-12-10.9",
     "changes": ["City and trip 3D maps run smoother in big cities: the traffic and the map data cost much less"]
   },

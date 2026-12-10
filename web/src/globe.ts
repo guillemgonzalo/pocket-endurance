@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {$, ICON, KM, SEB, esc, fmt, type Base, type LatLon} from './data';
+import {$, ICON, KM, SEB, cargoAt, esc, fmt, tripLeg, type Base, type LatLon} from './data';
 import {G, hm, intro, showroom, persist, save} from './save';
 import {garageDrag, garageZoom} from './garage';
 import {siteDrag, siteHover, sitePick, siteTurn, siteView, siteZoom} from './site';
@@ -343,15 +343,27 @@ export const raceOn = () => G.phase !== 'paddock' || G.entered || G.step === 'en
 const picking = () => G.phase === 'paddock' && (G.step === 'base' || G.step === 'team'); // picking the base: the map shows cities, no airports
 // at the circuit (arrived, racing, results): the globe shows only where we are (the car) and the base, no trip
 const there = () => G.phase !== 'paddock' && G.phase !== 'trip';
+// the leg the cargo is on as the trip goes (with its customs and delays), as the 3D map has it; before it leaves, the first
 const legNow = () => {
   const T = G.trans;
   if (!T || there()) return '';
-  let h = cargoP() * T.h;
-  for (const l of T.legs) {
-    if (h < l.h) return l.kind;
-    h -= l.h;
-  }
-  return T.legs[T.legs.length - 1].kind;
+  const l = tripLeg();
+  return l ? (l.road ? 'road' : 'air') : T.legs[0].kind;
+};
+/** The point of the route line where the cargo is: the nearest to it on its leg (the line is one arc by air, while the
+    trip is truck, flight and truck), else by the trip's fraction. */
+const cargoI = () => {
+  const n = routePts.length - 1,
+    c = G.phase === 'trip' ? cargoAt() : null;
+  if (!c) return Math.round(cargoP() * n);
+  const p = P(c.lat, c.lon);
+  let best = 0,
+    d = Infinity;
+  routePts.forEach((q, i) => {
+    const e = q.distanceToSquared(p);
+    if (e < d) [d, best] = [e, i];
+  });
+  return best;
 };
 let cityPos: THREE.Vector3[] | null = null;
 let cityOrder: number[] | null = null; // city indexes: country capitals, state capitals, the rest
@@ -626,7 +638,7 @@ function globeTags() {
   if (b && !picking()) place(P(b.lat, b.lon), 'w', 'BASE ' + esc(b.n.toUpperCase()));
   if (raceOn()) place(P(SEB.lat, SEB.lon), '', 'SEBRING 12H');
   const n = routePts.length - 1,
-    i = Math.round(cargoP() * n),
+    i = cargoI(),
     here =
       G.phase === 'paddock'
         ? b && screen(P(b.lat, b.lon))
@@ -682,7 +694,7 @@ export function drawRoute() {
   if (G.view !== 'globe' || siteView() || !MAP.route || !raceOn() || there()) return;
   const v = new THREE.Vector3(),
     cp = gcam.position,
-    k = Math.round(cargoP() * (routePts.length - 1));
+    k = cargoI();
   const pts = routePts.map(p => {
     v.copy(p).applyMatrix4(gGroup.matrixWorld);
     if (v.dot(cp.clone().sub(v)) < 0) return null;
