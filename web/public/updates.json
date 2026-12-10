@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-10.5",
+    "changes": ["City and trip 3D maps: new models for the cars in the streets and for your cargo truck"]
+  },
+  {
     "v": "2026-12-10.4",
     "changes": ["City 3D map: the cars in the streets look like cars: windows, a roof and wheels, two headlights and two tail lights", "Trip 3D map: a proper truck: cab with windscreen, chassis, wheels and lights"]
   },
