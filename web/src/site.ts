@@ -236,35 +236,17 @@ hq.add(
     new THREE.MeshLambertMaterial({color: 0xf0b43c})
   )
 );
-// a street car, 4.6 × 1.9 × 1.5 m, x = forward: body in its colour, dark windows, black wheels (one mesh: the vertex
-// colours shade the instance's colour). Boxes until its model loads (see below)
-let carGeo = BufferGeometryUtils.mergeBufferGeometries(
-  (
-    [
-      [0.46, 0.07, 0.19, 0, 0.065, 0, 1], // body
-      [0.24, 0.055, 0.17, -0.03, 0.1275, 0, 0.25], // cabin: windows all round
-      [0.22, 0.012, 0.175, -0.035, 0.161, 0, 1], // roof
-      [0.09, 0.06, 0.2, 0.14, 0.03, 0, 0.08], // wheels, front and back
-      [0.09, 0.06, 0.2, -0.14, 0.03, 0, 0.08]
-    ] as const
-  ).map(([l, h, w, x, y, z, k]) => {
-    const g = new THREE.BoxGeometry(l, h, w).translate(x, y, z);
-    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(k), 3));
-    return g;
-  })
+// a street car (one mesh: the vertex colours shade the instance's colour): a plain box until its model loads (below)
+let carGeo = new THREE.BoxGeometry(0.46, 0.15, 0.19).translate(0, 0.075, 0);
+carGeo.setAttribute(
+  'color',
+  new THREE.BufferAttribute(new Float32Array(carGeo.attributes.position.count * 3).fill(1), 3)
 );
-// the cargo's truck: a white trailer and an amber cab, shown 3× its size like the cars (x = forward)
+// the cargo's truck from its model (below), shown 3× its size like the cars (x = forward); its night glow: head and
+// tail lights, like the cars'
 const truck = new THREE.Group();
 {
-  // l, h, w, x, y, z, colour: trailer, chassis, cab, its windows, wheels (cab front and back, trailer tandem), lamps
-  const box = (l: number, h: number, w: number, x: number, y: number, z: number, c: number) =>
-      new THREE.Mesh(new THREE.BoxGeometry(l, h, w).translate(x, y, z), new THREE.MeshLambertMaterial({color: c})),
-    lamp = (x: number, z: number, c: number) =>
-      new THREE.Mesh(
-        new THREE.BoxGeometry(0.012, 0.03, 0.05).translate(x, 0.13, z),
-        new THREE.MeshBasicMaterial({color: c})
-      ),
-    glow = new THREE.BufferGeometry();
+  const glow = new THREE.BufferGeometry();
   glow.setAttribute(
     'position',
     new THREE.BufferAttribute(
@@ -276,19 +258,7 @@ const truck = new THREE.Group();
     'color',
     new THREE.BufferAttribute(new Float32Array([1, 0.95, 0.8, 1, 0.95, 0.8, 1, 0.15, 0.1, 1, 0.15, 0.1]), 3)
   );
-  truck.add(
-    box(1.3, 0.36, 0.25, -0.2, 0.28, 0, 0xf2f2ee),
-    box(1.62, 0.04, 0.2, -0.05, 0.08, 0, 0x2a2a2e),
-    box(0.28, 0.3, 0.25, 0.62, 0.23, 0, 0xf0b43c),
-    box(0.012, 0.1, 0.22, 0.765, 0.3, 0, 0x1c2430),
-    box(0.12, 0.09, 0.252, 0.66, 0.3, 0, 0x1c2430),
-    ...[0.62, 0.38, -0.58, -0.72].map(x => box(0.1, 0.1, 0.27, x, 0.05, 0, 0x151515)),
-    lamp(0.766, -0.09, 0xfff2cc),
-    lamp(0.766, 0.09, 0xfff2cc),
-    lamp(-0.851, -0.09, 0xff3020),
-    lamp(-0.851, 0.09, 0xff3020),
-    new THREE.Points(glow, carGlow) // at night, like the cars'
-  );
+  truck.add(new THREE.Points(glow, carGlow));
 }
 truck.scale.setScalar(3);
 // the street car and the truck from their models (metres, nose at −x) in scene units, nose at +x; the car's parts
@@ -329,7 +299,6 @@ new GLTFLoader().load('models/vehicles/casual/truck.glb', gl => {
     o.material = t.name === 'cab' ? cabMat : new THREE.MeshLambertMaterial({color: t.color});
   });
   m.applyMatrix4(toScene);
-  truck.remove(...truck.children.filter(o => !(o instanceof THREE.Points))); // the boxes (the night glow stays)
   truck.add(m);
 });
 scene.add(sun, sun.target, hemi, dome, floor, hq, ghost, truck);
@@ -346,21 +315,24 @@ let city = '', // the city the chunks belong to
   ctr = {lat: 0, lon: 0},
   cur: View | null = null, // what the loaded map shows
   ap = {code: '', lat: 0, lon: 0};
-/** The buildings' wall texture: 8 × 8 bays of a floor with two windows (16 px each, repeated); lit = its night, about
-    one window in three lit, at random. White where the vertex colour tints it. */
+/** The buildings' wall texture: 8 × 8 bays of a floor with two windows (16 px each, repeated); lit = its night, 10-20 %
+    of the windows lit at random (each floor of the tile its own share: buildings start on different stretches), so
+    the city is not one sheet of light. White where the vertex colour tints it. */
 function tile(lit: boolean) {
   const cv = document.createElement('canvas');
   cv.width = cv.height = 128;
   const g = cv.getContext('2d')!;
   g.fillStyle = lit ? '#000' : '#fff';
   g.fillRect(0, 0, 128, 128);
-  for (let y = 0; y < 128; y += 16)
+  for (let y = 0; y < 128; y += 16) {
+    const on = 0.1 + Math.random() * 0.1; // this floor's lit share (built at load, before hash exists)
     for (let x = 0; x < 128; x += 16)
       for (const w of [3, 10]) {
-        if (lit && Math.random() > 0.33) continue; // (built at load, before hash exists)
+        if (lit && Math.random() > on) continue;
         g.fillStyle = lit ? '#' + GLOW[Math.floor(Math.random() * 2)].toString(16) : '#4b5560';
         g.fillRect(x + w, y + 6, 3, 5);
       }
+  }
   const t = new THREE.CanvasTexture(cv);
   t.magFilter = THREE.NearestFilter;
   t.minFilter = THREE.NearestFilter;
