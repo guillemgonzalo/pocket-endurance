@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-10.9",
+    "changes": ["City and trip 3D maps run smoother in big cities: the traffic and the map data cost much less"]
+  },
+  {
     "v": "2026-12-10.8",
     "changes": ["Your car's colour is chosen on the Class step, with the chassis, and you see it on the car in the garage", "Nine colours to choose from instead of four"]
   },

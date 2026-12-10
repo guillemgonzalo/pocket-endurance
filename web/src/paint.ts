@@ -180,6 +180,22 @@ export function parse(r: ArrayBuffer, z: number, tx: number, ty: number) {
   }
   return out;
 }
+/** A tile read for the 3D map (site.ts), off the main thread: its features with only the properties the map uses (the
+    names in every language and the rest stay here, decoding them cost the main thread most of its time). */
+export type Read = {id: number; read: string; bytes: ArrayBuffer};
+export type ReadOut = {id: number; feats?: Feat[]; err?: string};
+const KEEP = ['class', 'subtype', 'height', 'num_floors', 'is_underground'];
+function read(j: Read): ReadOut {
+  const [, z, x, y] = j.read.split('/').map(Number),
+    feats = parse(j.bytes, z, x, y);
+  for (const f of feats) {
+    const p: Feat['p'] = {};
+    for (const k of KEEP) if (k in f.p) p[k] = f.p[k];
+    f.p = p;
+  }
+  return {id: j.id, feats};
+}
+
 /** In a painter, the tiles read so far (neighbouring chunks share their parent tiles). */
 const parsed = new Map<string, Feat[]>();
 function feats(j: Job, keys: string[]) {
@@ -343,8 +359,12 @@ function speckle(j: Job, t: OffscreenCanvasRenderingContext2D) {
 
 // in a worker: paint what site.ts sends
 if (typeof document === 'undefined')
-  self.onmessage = (e: MessageEvent<Job>) => {
+  self.onmessage = (e: MessageEvent<Job | Read>) => {
     try {
+      if ('read' in e.data) {
+        const r = read(e.data);
+        return postMessage(r, {transfer: r.feats!.flatMap(f => f.g.map(g => g.buffer))});
+      }
       const r = paint(e.data);
       postMessage(r, {
         transfer: [r.px.buffer, ...[r.free, r.occ, r.res].filter(a => a).map(a => a!.buffer)] as Transferable[]
