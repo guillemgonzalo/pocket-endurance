@@ -64,12 +64,13 @@ import {
   CARC,
   LEFT,
   hash,
-  parse,
   seed,
   setSeed,
   type Feat,
   type Painted,
-  type Job
+  type Job,
+  type Read,
+  type ReadOut
 } from './paint';
 import {renderAll, skyDay, skyDusk, skyK, skyNight, viewOffset} from './main';
 
@@ -627,7 +628,7 @@ function overture(theme: string, z: number, tx: number, ty: number) {
     t = stored(f, theme, z, tx, ty).then(
       r => {
         bytes.set(key, r); // (sent to the painters, which read it again: cheaper than copying the features)
-        return r ? parse(r, z, tx, ty) : [];
+        return r ? work<ReadOut>({id: 0, read: key, bytes: r.slice(0)}, []).then(o => o.feats!) : [];
       },
       e => {
         tiles.delete(key); // not cached: the chunk asks again
@@ -653,6 +654,7 @@ type Traffic = {
   lane: Lane[];
   at: Float32Array;
   v: Float32Array;
+  dt: number; // time not driven yet (from afar a chunk moves every DOTS_EVERY frames)
 };
 type Chunk = {
   z: number; // Z (a chunk) or FZ (far land)
@@ -706,13 +708,13 @@ const yAt = (x: number, z: number) => {
 /** The painters: web workers running paint.ts, one per spare core up to 6 (made on first use). */
 let painters: {w: Worker; n: number}[] = [],
   jobs = 0;
-const waits = new Map<number, [(p: Painted) => void, (e: Error) => void]>();
-/** A chunk's or far tile's ground painted by the least busy painter. */
-function raster(c: Chunk, h: Float32Array, base: string[], roads: string[], infra: string[], blds: string[] | null) {
+const waits = new Map<number, [(p: Painted & ReadOut) => void, (e: Error) => void]>();
+/** A job for the least busy painter (a ground to paint or a tile to read), its bytes moved to it. */
+function work<T>(job: Job | Read, transfer: Transferable[]) {
   if (!painters.length)
     painters = Array.from({length: clamp((navigator.hardwareConcurrency || 4) - 1, 1, 6)}, () => {
       const p = {w: new Worker(new URL('./paint.ts', import.meta.url), {type: 'module'}), n: 0};
-      p.w.onmessage = (e: MessageEvent<Painted>) => {
+      p.w.onmessage = (e: MessageEvent<Painted & ReadOut>) => {
         const w = waits.get(e.data.id)!;
         p.n--;
         waits.delete(e.data.id);
@@ -721,25 +723,30 @@ function raster(c: Chunk, h: Float32Array, base: string[], roads: string[], infr
       };
       return p;
     });
-  const p = painters.reduce((a, b) => (b.n < a.n ? b : a)),
-    job: Job = {
-      id: ++jobs,
-      z: c.z,
-      tx: c.tx,
-      ty: c.ty,
-      h,
-      tiles: Object.fromEntries([...base, ...roads, ...infra, ...(blds || [])].map(k => [k, bytes.get(k) || null])),
-      base,
-      roads,
-      infra,
-      blds,
-      seed,
-      pxM: TEXC / chunkM(c.z),
-      rw: (AIRPORTS.rw[ap.code] || []).map(w => [...llM(w[0], w[1]), ...llM(w[2], w[3]), w[4]])
-    };
+  const p = painters.reduce((a, b) => (b.n < a.n ? b : a));
+  job.id = ++jobs;
   p.n++;
-  p.w.postMessage(job);
-  return new Promise<Painted>((ok, no) => waits.set(job.id, [ok, no]));
+  p.w.postMessage(job, transfer);
+  return new Promise<T>((ok, no) => waits.set(job.id, [ok as (p: Painted & ReadOut) => void, no]));
+}
+/** A chunk's or far tile's ground painted by a painter. */
+function raster(c: Chunk, h: Float32Array, base: string[], roads: string[], infra: string[], blds: string[] | null) {
+  const job: Job = {
+    id: 0,
+    z: c.z,
+    tx: c.tx,
+    ty: c.ty,
+    h,
+    tiles: Object.fromEntries([...base, ...roads, ...infra, ...(blds || [])].map(k => [k, bytes.get(k) || null])),
+    base,
+    roads,
+    infra,
+    blds,
+    seed,
+    pxM: TEXC / chunkM(c.z),
+    rw: (AIRPORTS.rw[ap.code] || []).map(w => [...llM(w[0], w[1]), ...llM(w[2], w[3]), w[4]])
+  };
+  return work<Painted>(job, []);
 }
 /** The texture of a painted ground; the floor under the map takes the mean colour of the ground loaded so far, so what
     has not loaded yet is plain land. */
@@ -1328,7 +1335,9 @@ function streets(c: Chunk, roads: Feat[][]) {
         lanes.push(lane);
         // cars start only on the part of the road inside its own tile (tiles overlap at their edges)
         for (let d = hash(p[0], p[2]) * (every / M); d < len; d += (every / M) * (0.5 + hash(d, p[0]))) {
-          const [x, , z] = at(lane, d),
+          at(lane, d);
+          const x = AT[0],
+            z = AT[2],
             [gx, gy] = xzM(x, z);
           if (Math.floor(gx * NZ * 2) !== t14x || Math.floor(gy * NZ * 2) !== t14y) continue;
           const kmh = cl === 'motorway' ? 100 : cl === 'trunk' ? 80 : MAIN.includes(cl) ? 55 : 35;
@@ -1375,29 +1384,38 @@ function streets(c: Chunk, roads: Feat[][]) {
       dots,
       lane: keep.map(q => q[0]),
       at: Float32Array.from(keep, q => q[1]),
-      v: Float32Array.from(keep, q => q[2])
+      v: Float32Array.from(keep, q => q[2]),
+      dt: 0
     };
     out.push(mesh, lights, dots);
   }
   return out;
 }
 
-/** Where a car is on its lane at distance d from the lane's start: x, y, z and its heading (dx, dz). */
+/** Where a car is on its lane at distance d from the lane's start: x, y, z and its heading (dx, dz), in AT (shared,
+    read it before the next call). */
+const AT = new Float64Array(5);
 const at = (l: Lane, d: number) => {
-  let j = 1;
-  while (j < l.s.length - 1 && l.s[j] < d) j++;
-  const a = (j - 1) * 3,
+  const s = l.s;
+  let lo = 1,
+    hi = s.length - 1; // first j with s[j] >= d (binary search: motorways have hundreds of points)
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (s[m] < d) lo = m + 1;
+    else hi = m;
+  }
+  const j = lo,
+    a = (j - 1) * 3,
     b = j * 3,
-    f = clamp((d - l.s[j - 1]) / (l.s[j] - l.s[j - 1] || 1), 0, 1),
-    hx = (l.p[b] - l.p[a]) / (l.s[j] - l.s[j - 1] || 1),
-    hz = (l.p[b + 2] - l.p[a + 2]) / (l.s[j] - l.s[j - 1] || 1);
-  return [
-    l.p[a] + (l.p[b] - l.p[a]) * f,
-    l.p[a + 1] + (l.p[b + 1] - l.p[a + 1]) * f,
-    l.p[a + 2] + (l.p[b + 2] - l.p[a + 2]) * f,
-    hx,
-    hz
-  ];
+    sl = s[j] - s[j - 1] || 1,
+    f = clamp((d - s[j - 1]) / sl, 0, 1),
+    p = l.p;
+  AT[0] = p[a] + (p[b] - p[a]) * f;
+  AT[1] = p[a + 1] + (p[b + 1] - p[a + 1]) * f;
+  AT[2] = p[a + 2] + (p[b + 2] - p[a + 2]) * f;
+  AT[3] = (p[b] - p[a]) / sl;
+  AT[4] = (p[b + 2] - p[a + 2]) / sl;
+  return AT;
 };
 
 const mtx = new THREE.Matrix4(),
@@ -1434,7 +1452,11 @@ const carG = () => clamp(O.d / 30, 1.5, 3);
 /** Move the cars near the camera on by dt seconds. Close up a block car (carG times real size);
     from afar, where it would be under a pixel, one pixel for its headlight; farther still, none. Cars go on from road
     to road (see link()); ponytail: they drive through each other, no queues or lights. */
+let tick = 0;
+const DOTS_EVERY = 4; // from afar a car is a pixel: each chunk moves its cars every 4th frame, by 4 frames' time
 function drive(dt: number) {
+  tick++;
+  let n = 0;
   const g = carG(),
     near = O.d < CARS_NEAR,
     [ox, oy] = xzM(O.x, O.z),
@@ -1447,15 +1469,22 @@ function drive(dt: number) {
     t.mesh.visible = t.lights.visible = on && near;
     t.dots.visible = on && !near;
     if (!on) continue;
+    t.dt += dt;
+    if (!near && (tick + n++) % DOTS_EVERY) continue; // chunks take turns
+    const step = t.dt;
+    t.dt = 0;
     const lp = t.lights.geometry.getAttribute('position') as THREE.BufferAttribute,
       dp = t.dots.geometry.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < t.v.length; i++) {
-      t.at[i] += t.v[i] * dt;
+      t.at[i] += t.v[i] * step;
       move(t, i);
+      at(t.lane[i], t.at[i]);
       const v = t.v[i],
-        [x, y, z, hx, hz] = at(t.lane[i], t.at[i]),
-        fx = v > 0 ? hx : -hx,
-        fz = v > 0 ? hz : -hz,
+        x = AT[0],
+        y = AT[1],
+        z = AT[2],
+        fx = v > 0 ? AT[3] : -AT[3],
+        fz = v > 0 ? AT[4] : -AT[4],
         // keep to the right of the way it goes (-fz, fx), or the left
         off = t.lane[i].off,
         px = x - fz * off,
