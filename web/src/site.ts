@@ -1691,7 +1691,8 @@ function drawRoad(xz: number[][], gap?: [At, At]) {
 }
 
 let path: {pts: number[][]; key: string; xz: number[][]; cum: number[]} | null = null, // the route in scene units
-  head = NaN; // the chase camera's heading, eased
+  head = NaN, // the chase camera's heading, eased
+  face = NaN; // the truck's, eased a little (no snapping at the route's kinks)
 /** A route in scene units, with the distance along it at each point (kept for the route on screen). */
 function xzOf(pts: number[][]) {
   if (path?.pts !== pts || path.key !== city) {
@@ -1703,24 +1704,27 @@ function xzOf(pts: number[][]) {
   }
   return path;
 }
-/** The point d units along a route: x, z, heading and the index of the route point just behind it. */
+/** The point d units along a route: x, z, heading (the road's own, over 30 m each way) and the index of the route
+    point just behind it. */
 function along(pts: number[][], d: number) {
-  const {xz, cum} = xzOf(pts);
-  d = clamp(d, 0, cum[cum.length - 1]);
-  let lo = 0,
-    hi = cum.length - 1;
-  while (hi - lo > 1) {
-    const m = (lo + hi) >> 1;
-    if (cum[m] <= d) lo = m;
-    else hi = m;
-  }
-  let ahead = hi;
-  while (ahead < cum.length - 1 && cum[ahead] < d + 30) ahead++; // heading toward the road 30 units ahead
-  const u = (d - cum[lo]) / (cum[hi] - cum[lo] || 1),
-    x = xz[lo][0] + (xz[hi][0] - xz[lo][0]) * u,
-    z = xz[lo][1] + (xz[hi][1] - xz[lo][1]) * u,
-    [tx, tz] = Math.hypot(xz[ahead][0] - x, xz[ahead][1] - z) > 1 ? xz[ahead] : xz[hi];
-  return {x, z, yaw: Math.atan2(tz - z, tx - x), i: lo};
+  const {xz, cum} = xzOf(pts),
+    end = cum[cum.length - 1],
+    on = (d: number) => {
+      d = clamp(d, 0, end);
+      let lo = 0,
+        hi = cum.length - 1;
+      while (hi - lo > 1) {
+        const m = (lo + hi) >> 1;
+        if (cum[m] <= d) lo = m;
+        else hi = m;
+      }
+      const u = (d - cum[lo]) / (cum[hi] - cum[lo] || 1);
+      return {x: xz[lo][0] + (xz[hi][0] - xz[lo][0]) * u, z: xz[lo][1] + (xz[hi][1] - xz[lo][1]) * u, i: lo};
+    },
+    p = on(d),
+    b = on(d - 3),
+    a = on(d + 3);
+  return {...p, yaw: Math.atan2(a.z - b.z, a.x - b.x)};
 }
 
 export function frameSite() {
@@ -1762,9 +1766,17 @@ export function frameSite() {
       : head + Math.atan2(Math.sin(t.yaw - head), Math.cos(t.yaw - head)) * Math.min(1, dt * 1.5);
     O.x = t.x;
     O.z = t.z;
-    truck.position.set(t.x, yAt(t.x, t.z) + 0.45, t.z); // on the road ribbon (lift 0.3 + width)
-    truck.rotation.y = -head;
-    truck.scale.setScalar(carG());
+    // facing the way the road goes, in the lane of the country's driving side (right, or left in LEFT)
+    const g = carG(),
+      off = (LEFT.has(v.cc) ? -1 : 1) * 0.15 * g,
+      x = t.x - Math.sin(t.yaw) * off,
+      z = t.z + Math.cos(t.yaw) * off;
+    face = isNaN(face)
+      ? t.yaw
+      : face + Math.atan2(Math.sin(t.yaw - face), Math.cos(t.yaw - face)) * Math.min(1, dt * 8);
+    truck.position.set(x, yAt(x, z) + 0.45, z); // on the road ribbon (lift 0.3 + width)
+    truck.rotation.y = -face;
+    truck.scale.setScalar(g);
   }
   // load around the camera's target: on a trip only once the road says where the truck is (before that the map
   // would load at the start of the leg and call itself ready while the truck is far down the road)
