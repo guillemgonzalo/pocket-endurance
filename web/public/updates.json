@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-10.7",
+    "changes": ["Trip 3D map: your truck's cab is painted in your team's colour and its wheels turn as it drives"]
+  },
+  {
     "v": "2026-12-10.5",
     "changes": ["City and trip 3D maps: new models for the cars in the streets and for your cargo truck"]
   },
