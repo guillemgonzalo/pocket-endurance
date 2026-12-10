@@ -518,7 +518,7 @@ export function paintPlayer() {
 const M_UNIT = 1.607; // metres per scene unit (the track fit onto OSM)
 export const MODEL: Record<string, THREE.Object3D> = {}; // by file, sized for the track (the garage resets that)
 for (const file of new Set(Object.values(CHASSIS).flatMap(l => l.map(h => h.file))))
-  new GLTFLoader().load(`models/${file}.glb`, gl => {
+  new GLTFLoader().load(`models/vehicles/race/${file}.glb`, gl => {
     const m = gl.scene;
     m.traverse(o => {
       if (!(o instanceof THREE.Mesh)) return;
