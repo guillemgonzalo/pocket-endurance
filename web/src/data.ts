@@ -52,7 +52,12 @@ export const LIVERIES = [
   {n: 'Vantor GT', c: '#ffe14d'},
   {n: 'Kestrel', c: '#f2f4f7'},
   {n: 'Orsa', c: '#ff7ad9'},
-  {n: 'Bravura', c: '#6ff2ff'}
+  {n: 'Bravura', c: '#6ff2ff'},
+  {n: 'Scarlet Line', c: '#e8332d'},
+  {n: 'Marlin', c: '#3d7bff'},
+  {n: 'Alder', c: '#3fbf6a'},
+  {n: 'Fenix', c: '#ff8c2e'},
+  {n: 'Nightjar', c: '#2b2d33'}
 ];
 export const AP = AIRPORTS.key,
   SEB = {lat: AP.KSEF.lat, lon: AP.KSEF.lon},
