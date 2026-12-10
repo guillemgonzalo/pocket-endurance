@@ -95,7 +95,7 @@ export const PRESETS = table({
     ch: [['g', 'Failures ×0.4']]
   }
 });
-/** Chassis of each class (fictional makes; 3D model in web/public/models/<file>.glb). Small trade-offs on top of the
+/** Chassis of each class (fictional makes; 3D model in web/public/models/vehicles/race/<file>.glb). Small trade-offs on top of the
     preset: pace (lap time ×), tyre wear ×, fuel use ×, failures ×. AI cars get them in turn, the player picks one. */
 const ch = (name: string, file: string, pace: number, tyre: number, fuel: number, fail: number) => ({
   name,
