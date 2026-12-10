@@ -7,6 +7,7 @@
    circuit's AERIAL. */
 import * as THREE from 'three';
 import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {PMTiles} from 'pmtiles';
 import {$, CIRCUIT, KM, apTo, esc, km0, legEnds, road, townOf, tripLeg, type LatLon, type Spot} from './data';
 import {G, duskF, nightF, persist, save} from './save';
@@ -203,23 +204,6 @@ const scene = new THREE.Scene(),
   bldMats = [wallMat, roofMat],
   // roads: ribbons just over the ground (a depth offset would also hide the cars on them)
   roadMat = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide}),
-  // a car, 4.6 × 1.9 × 1.5 m, x = forward: body in its colour, dark windows under a roof, black wheels (one mesh:
-  // the vertex colours shade the instance's colour)
-  carGeo = BufferGeometryUtils.mergeBufferGeometries(
-    (
-      [
-        [0.46, 0.07, 0.19, 0, 0.065, 0, 1], // body
-        [0.24, 0.055, 0.17, -0.03, 0.1275, 0, 0.25], // cabin: windows all round
-        [0.22, 0.012, 0.175, -0.035, 0.161, 0, 1], // roof
-        [0.09, 0.06, 0.2, 0.14, 0.03, 0, 0.08], // wheels, front and back
-        [0.09, 0.06, 0.2, -0.14, 0.03, 0, 0.08]
-      ] as const
-    ).map(([l, h, w, x, y, z, k]) => {
-      const g = new THREE.BoxGeometry(l, h, w).translate(x, y, z);
-      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(k), 3));
-      return g;
-    })
-  ),
   carMat = new THREE.MeshLambertMaterial({vertexColors: true}),
   // trees: a faceted crown (like Sebring's), on the forest painted on the ground and here and there in parks
   treeGeo = new THREE.IcosahedronGeometry(0.6, 0).scale(1, 1.25, 1).translate(0, 0.75, 0),
@@ -251,6 +235,23 @@ hq.add(
     new THREE.MeshLambertMaterial({color: 0xf0b43c})
   )
 );
+// a street car, 4.6 × 1.9 × 1.5 m, x = forward: body in its colour, dark windows, black wheels (one mesh: the vertex
+// colours shade the instance's colour). Boxes until its model loads (see below)
+let carGeo = BufferGeometryUtils.mergeBufferGeometries(
+  (
+    [
+      [0.46, 0.07, 0.19, 0, 0.065, 0, 1], // body
+      [0.24, 0.055, 0.17, -0.03, 0.1275, 0, 0.25], // cabin: windows all round
+      [0.22, 0.012, 0.175, -0.035, 0.161, 0, 1], // roof
+      [0.09, 0.06, 0.2, 0.14, 0.03, 0, 0.08], // wheels, front and back
+      [0.09, 0.06, 0.2, -0.14, 0.03, 0, 0.08]
+    ] as const
+  ).map(([l, h, w, x, y, z, k]) => {
+    const g = new THREE.BoxGeometry(l, h, w).translate(x, y, z);
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(k), 3));
+    return g;
+  })
+);
 // the cargo's truck: a white trailer and an amber cab, shown 3× its size like the cars (x = forward)
 const truck = new THREE.Group();
 {
@@ -266,7 +267,7 @@ const truck = new THREE.Group();
   glow.setAttribute(
     'position',
     new THREE.BufferAttribute(
-      new Float32Array([0.77, 0.13, -0.09, 0.77, 0.13, 0.09, -0.86, 0.13, -0.09, -0.86, 0.13, 0.09]),
+      new Float32Array([0.83, 0.1, -0.09, 0.83, 0.1, 0.09, -0.83, 0.12, -0.1, -0.83, 0.12, 0.1]),
       3
     )
   );
@@ -289,6 +290,40 @@ const truck = new THREE.Group();
   );
 }
 truck.scale.setScalar(3);
+// the street car and the truck from their models (metres, nose at −x) in scene units, nose at +x; the car's parts
+// shaded by material in one mesh for instancing, its wheels fixed
+const toScene = new THREE.Matrix4().makeScale(0.1, 0.1, 0.1).multiply(new THREE.Matrix4().makeRotationY(Math.PI)),
+  SHADE: Record<string, number> = {glass: 0.2, tyre: 0.08, tail: 0.6};
+new GLTFLoader().load('models/vehicles/casual/car.glb', gl => {
+  gl.scene.updateMatrixWorld(true);
+  const parts: THREE.BufferGeometry[] = [];
+  gl.scene.traverse(o => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const src = o.geometry as THREE.BufferGeometry,
+      g = (src.index ? src.toNonIndexed() : src.clone()).applyMatrix4(
+        new THREE.Matrix4().multiplyMatrices(toScene, o.matrixWorld)
+      );
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+    const k = SHADE[(o.material as THREE.Material).name] ?? 1;
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(k), 3));
+    parts.push(g);
+  });
+  const old = carGeo;
+  carGeo = BufferGeometryUtils.mergeBufferGeometries(parts);
+  for (const c of [...chunks.values(), ...stash.values()]) if (c.cars) c.cars.mesh.geometry = carGeo;
+  old.dispose();
+});
+new GLTFLoader().load('models/vehicles/casual/truck.glb', gl => {
+  const m = gl.scene;
+  m.traverse(o => {
+    if (!(o instanceof THREE.Mesh) || o.material instanceof THREE.MeshBasicMaterial) return; // lamps stay unlit
+    const t = o.material as THREE.MeshStandardMaterial;
+    o.material = new THREE.MeshLambertMaterial({color: t.name === 'cab' ? 0xf0b43c : t.color});
+  });
+  m.applyMatrix4(toScene);
+  truck.remove(...truck.children.filter(o => !(o instanceof THREE.Points))); // the boxes (the night glow stays)
+  truck.add(m);
+});
 scene.add(sun, sun.target, hemi, dome, floor, hq, ghost, truck);
 scene.fog = fog;
 
