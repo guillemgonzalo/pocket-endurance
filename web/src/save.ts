@@ -48,6 +48,7 @@ export const G = {
   car: 0, // chassis of the class (CHASSIS)
   picks: [2, 4, 6],
   livery: 0,
+  part: 0, // Class step: which part shows (ui.ts CLASS_PARTS: class, chassis, livery), not saved
   truckLiv: 0, // the trip truck's cab colour (LIVERIES)
   garage: '' as '' | 'car' | 'truck', // GARAGE (menu): the vehicle on the turntable, not saved
   trans: null as Trans | null,
