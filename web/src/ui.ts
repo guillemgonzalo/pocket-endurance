@@ -768,21 +768,20 @@ export function setBase(c: (typeof CITIES.c)[number], recenter = true) {
   buildRoute(recenter);
   renderAll();
 }
-/** GARAGE: the race car or the trip truck on the turntable, and its colour. No effect on speed */
+/** GARAGE: the race car or the trip truck on the turntable and the team colour, which both wear. No effect on speed */
 function renderGarage() {
-  const truck = G.garage === 'truck',
-    cur = truck ? G.truckLiv : G.livery;
+  const truck = G.garage === 'truck';
   setSide(
     header('GAR', 'Garage', fmt(save.money), `${esc(save.team || 'Your team')} · colours, no effect on speed`) +
       `<div class="tabs steps"><button data-gv="car" class="${truck ? '' : 'on'}">Race car</button><button data-gv="truck" class="${truck ? 'on' : ''}">Truck</button></div>` +
-      `<div class="list"><div class="grp">${truck ? 'Cab colour · the truck that takes the car to the races' : "Livery · your car's colour"}</div>` +
+      `<div class="list"><div class="grp">Livery · ${truck ? "the truck wears your car's colour" : "your car's colour, the truck wears it too"}</div>` +
       LIVERIES.map((l, i) =>
         rowHTML({
           tag: truck ? 't-green' : CLASSES[G.cls].tag,
           tg: 'PAINT',
           t: l.n,
-          s: `<span style="display:inline-block;width:10px;height:10px;background:${l.c};margin-right:6px"></span>${truck ? 'cab' : 'car'} colour`,
-          sel: cur === i,
+          s: `<span style="display:inline-block;width:10px;height:10px;background:${l.c};margin-right:6px"></span>car and truck`,
+          sel: G.livery === i,
           data: `data-gl="${i}"`
         })
       ).join('') +
@@ -799,8 +798,7 @@ function renderGarage() {
   side.querySelectorAll('[data-gl]').forEach(
     (b: HTMLElement) =>
       (b.onclick = () => {
-        if (truck) G.truckLiv = +b.dataset.gl!;
-        else G.livery = +b.dataset.gl!;
+        G.livery = +b.dataset.gl!;
         paintPlayer();
         renderAll();
         persistState();
