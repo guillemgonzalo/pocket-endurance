@@ -1,5 +1,10 @@
 [
   {
+    "v": "2026-12-10.11",
+    "changes": ["World map: tap an airport or the circuit to see its card: what it is, the nearest town, how far it is from your base and from Sebring, and whether it is (or can be) your departure or arrival airport. Tap elsewhere to close it",
+      "World map: each airport shows its runways as white marks, at their real heading and layout"]
+  },
+  {
     "v": "2026-12-10.10",
     "changes": ["World map: while your cargo flies it shows as a plane (not a truck) and sits where the plane really is along its route"]
   },

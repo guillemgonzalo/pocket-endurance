@@ -139,12 +139,15 @@ function csv(file: string) {
 /** web/public/airports.js: ap = [lat, lon, ICAO code, tier]. The tier decides from which zoom it shows on the map:
     0 = large, 1 = medium with scheduled flights, 2 = other medium and small ones with scheduled flights.
     rw = {ICAO: [[lat1, lon1, lat2, lon2, width m], …]}: open runways of the large airports (the team bases' airports,
-    drawn on the base site map). */
+    drawn on the base site map). rs = {ICAO: [[lat1, lon1, lat2, lon2], …]}: the other airports' runways, only for the
+    white runway marks on the globe. */
 function buildAirports() {
   const ap: [number, number, string, number][] = [],
     key: Record<string, {lat: number; lon: number; name: string; iata: string}> = {},
     big = new Map<string, {code: string; lat: number; lon: number}>(), // OurAirports ident -> large airport
-    rw: Record<string, number[][]> = {};
+    rest = new Map<string, {code: string; lat: number; lon: number}>(), // the other airports on the globe
+    rw: Record<string, number[][]> = {},
+    rs: Record<string, number[][]> = {};
   for (const r of csv(join(RAW, 'airports.csv'))) {
     const lat = parseFloat(r.latitude_deg),
       lon = parseFloat(r.longitude_deg);
@@ -160,12 +163,14 @@ function buildAirports() {
               ? 2
               : null,
       isKey = KEY_AIRPORTS.includes(r.ident);
-    if (tier !== null || isKey) ap.push([rd(lat, 3), rd(lon, 3), r.icao_code || r.gps_code || r.ident, tier ?? 0]);
+    const code = r.icao_code || r.gps_code || r.ident;
+    if (tier !== null || isKey) ap.push([rd(lat, 3), rd(lon, 3), code, tier ?? 0]);
     if (isKey) key[r.ident] = {lat, lon, name: r.name, iata: r.iata_code};
     if (t === 'large_airport' && r.icao_code) big.set(r.ident, {code: r.icao_code, lat, lon});
+    else if (tier !== null || isKey) rest.set(r.ident, {code, lat, lon});
   }
   for (const r of csv(join(RAW, 'runways.csv'))) {
-    const a = big.get(r.airport_ident),
+    const a = big.get(r.airport_ident) || rest.get(r.airport_ident),
       len = +r.length_ft * 0.3048;
     if (!a || r.closed === '1' || !len) continue;
     let e = [r.le_latitude_deg, r.le_longitude_deg, r.he_latitude_deg, r.he_longitude_deg].map(parseFloat);
@@ -177,11 +182,13 @@ function buildAirports() {
         dx = (Math.sin(rad(hd)) * len) / 2 / (111320 * Math.cos(rad(a.lat)));
       e = [a.lat - dy, a.lon - dx, a.lat + dy, a.lon + dx];
     }
-    (rw[a.code] ||= []).push([...e.map(v => rd(v, 5)), Math.round(+r.width_ft * 0.3048) || 45]);
+    if (big.has(r.airport_ident))
+      (rw[a.code] ||= []).push([...e.map(v => rd(v, 5)), Math.round(+r.width_ft * 0.3048) || 45]);
+    else (rs[a.code] ||= []).push(e.map(v => rd(v, 3))); // ≈ 100 m: enough for the mark
   }
   ap.sort((a, b) => a[3] - b[3]); // important ones first: they win the label spots
   const out = join(WEB, 'airports.js');
-  write(out, 'AIRPORTS', {ap, key, rw});
+  write(out, 'AIRPORTS', {ap, key, rw, rs});
   console.log(
     `${ap.length} airports (${ap.filter(a => a[3] === 0).length} large, ${Object.keys(rw).length} with runways) -> ${out}`
   );

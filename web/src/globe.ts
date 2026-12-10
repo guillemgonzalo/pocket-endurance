@@ -1,5 +1,22 @@
 import * as THREE from 'three';
-import {$, ICON, KM, SEB, cargoAt, esc, fmt, tripLeg, type Base, type LatLon} from './data';
+import {
+  $,
+  CIRCUIT,
+  ICON,
+  KM,
+  SEB,
+  apFrom,
+  apTo,
+  cargoAt,
+  esc,
+  fmt,
+  fromAps,
+  nearTown,
+  toAps,
+  tripLeg,
+  type Base,
+  type LatLon
+} from './data';
 import {G, hm, intro, showroom, persist, save} from './save';
 import {garageDrag, garageZoom} from './garage';
 import {siteDrag, siteHover, sitePick, siteTurn, siteView, siteZoom} from './site';
@@ -430,10 +447,15 @@ $('gl').addEventListener('pointerdown', (e: PointerEvent) => {
 });
 $('gl').addEventListener('contextmenu', (e: Event) => e.preventDefault()); // right button = pan, no browser menu
 let down = {x: 0, y: 0}; // where the last press started: a press that does not move is a tap
+/** The card on the globe: the airport tapped (index in APS), the circuit (-1) or none. A tap waits in tapAt for
+    globeTags, which knows where everything is on screen. */
+let info: number | null = null,
+  tapAt: [number, number] | null = null;
 addEventListener('pointerup', e => {
-  // a tap on the city map places the team's facilities
-  if (drag && !drag.pan && touches.size === 1 && siteView() && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6)
-    sitePick(e.clientX, e.clientY);
+  const tap = drag && !drag.pan && touches.size === 1 && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6;
+  // a tap on the city map places the team's facilities; on the globe it shows an airport's or the circuit's card
+  if (tap && siteView()) sitePick(e.clientX, e.clientY);
+  else if (tap && G.view === 'globe' && $('rmap').hidden && !showroom() && !picking()) tapAt = [e.clientX, e.clientY];
   touches.delete(e.pointerId);
   drag = touches.size ? drag : null;
 });
@@ -632,9 +654,11 @@ function globeTags() {
       if (used.has(k) || used.has(gx - 1 + ',' + gy) || used.has(gx + 1 + ',' + gy)) continue;
       used.add(k);
       n++;
-      out.push(`<div class="alab${t ? ' s' : ''}" style="left:${s[0]}px;top:${s[1]}px">${APS[i][2]}</div>`);
+      const r = runways(i, s, screen, out);
+      out.push(`<div class="alab${t ? ' s' : ''}" style="left:${s[0] + r}px;top:${s[1]}px">${APS[i][2]}</div>`);
     }
   }
+  if (!picking()) infoCard(screen, out);
   if (b && !picking()) place(P(b.lat, b.lon), 'w', 'BASE ' + esc(b.n.toUpperCase()));
   if (raceOn()) place(P(SEB.lat, SEB.lon), '', 'SEBRING 12H');
   const n = routePts.length - 1,
@@ -666,10 +690,83 @@ function globeTags() {
   if (c)
     c.textContent = `${Math.abs(la).toFixed(3)}${la < 0 ? 'S' : 'N'} ${Math.abs(lo).toFixed(3)}${lo < 0 ? 'W' : 'E'}`;
 }
+/** The airport's runways as white marks at their real heading and layout, at least RWY_PX long on screen so they read
+    from far away (as Pocket Pilots does). Returns how far right of the airport they reach, for its label. */
+const RWY_PX = 12;
+function runways(i: number, c: number[], screen: (v: THREE.Vector3) => number[] | null, out: string[]) {
+  const rw = AIRPORTS.rw[APS[i][2]] || AIRPORTS.rs[APS[i][2]];
+  if (!rw) return 0;
+  const ends: number[][] = [];
+  let long = 0;
+  for (const w of rw) {
+    const a = screen(P(w[0], w[1], 0.0006)),
+      b = screen(P(w[2], w[3], 0.0006));
+    if (!a || !b) return 0;
+    ends.push([a[0] - c[0], a[1] - c[1], b[0] - c[0], b[1] - c[1]]);
+    long = Math.max(long, Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  const k = Math.max(1, RWY_PX / (long || 1));
+  let right = 0;
+  for (const e of ends) {
+    const [x1, y1, x2, y2] = e.map(v => v * k);
+    right = Math.max(right, x1, x2);
+    out.push(
+      `<i class="rwy" style="left:${c[0] + (x1 + x2) / 2}px;top:${c[1] + (y1 + y2) / 2}px;width:${Math.hypot(x2 - x1, y2 - y1)}px;transform:translate(-50%,-50%) rotate(${Math.atan2(y2 - y1, x2 - x1)}rad)"></i>`
+    );
+  }
+  return right + 4;
+}
+const apShown = (t: number) => MAP.ap !== 'none' && mapView.zoom >= TIER_ZOOM[t] && !(MAP.ap === 'big' && t);
+/** The tapped airport's or circuit's card next to it: what it is, the town, how far from the base and the circuit, and
+    what it is to the team (its departure or arrival airport, or one it can pick in the Transport step). */
+function infoCard(screen: (v: THREE.Vector3) => number[] | null, out: string[]) {
+  if (tapAt) {
+    // the nearest airport shown (or the circuit) within a finger of the tap; none: the card closes
+    const near = (v: THREE.Vector3, r: number) => {
+      const p = screen(v);
+      return p ? Math.hypot(p[0] - tapAt![0], p[1] - tapAt![1]) / r : 9;
+    };
+    let d = raceOn() ? near(P(SEB.lat, SEB.lon), 24) : 9;
+    info = d < 1 ? -1 : null;
+    for (let i = 0; i < APS.length; i++)
+      if (apShown(APS[i][3])) {
+        const k = near(apPos[i], 14);
+        if (k < 1 && k < d) [d, info] = [k, i];
+      }
+    tapAt = null;
+  }
+  if (info === null || (info < 0 && !raceOn())) return;
+  const b = save.base,
+    a = info < 0 ? null : APS[info],
+    at: LatLon = a ? {lat: a[0], lon: a[1]} : SEB,
+    s = screen(a ? apPos[info] : P(SEB.lat, SEB.lon));
+  if (!s) return;
+  const km = (p: LatLon) => Math.round(KM(p, at)).toLocaleString('en-US') + ' km',
+    rows: string[] = [];
+  if (a) {
+    const t = nearTown(at),
+      code = a[2];
+    rows.push(`<b>${esc(code)}</b> ${['Large airport', 'Airport · scheduled flights', 'Airfield'][a[3]]}`);
+    rows.push(`near ${esc(t)}`);
+    if (b) {
+      if (code === apFrom(b)) rows.push('<i>your departure airport</i>');
+      else if (fromAps(b).includes(code)) rows.push('<i>can be your departure airport</i>');
+    }
+    if (code === apTo()) rows.push(`<i>your arrival airport for ${CIRCUIT.n}</i>`);
+    else if (toAps().includes(code)) rows.push(`<i>can be your arrival airport for ${CIRCUIT.n}</i>`);
+  } else {
+    rows.push(`<b>${CIRCUIT.n.toUpperCase()}</b> 12 Hours of ${CIRCUIT.n}`);
+    rows.push(`${CIRCUIT.cc} · 6.02 km · 17 turns`);
+    rows.push(`cargo airport ${apTo()}`);
+  }
+  if (b) rows.push(`${km(b.site || b)} from your base`);
+  if (a) rows.push(`${km(SEB)} from ${CIRCUIT.n}`);
+  out.push(`<div class="ginfo" style="left:${s[0]}px;top:${s[1]}px">${rows.join('<br>')}</div>`);
+}
 export function frameGlobe(dt: number) {
   placeGcam();
   tierPts.forEach((p, t) => {
-    p.visible = !picking() && MAP.ap !== 'none' && mapView.zoom >= TIER_ZOOM[t] && !(MAP.ap === 'big' && t);
+    p.visible = !picking() && apShown(t);
   });
   updateDetail();
   apDot.size = Math.min(5, 2.5 + mapView.zoom * 0.3);
