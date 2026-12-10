@@ -778,6 +778,28 @@ button:focus-visible,
   border-color: #cfd6df;
   color: #e6e8eb;
 }
+/* the card of an airport or the circuit tapped on the globe, beside it */
+.ginfo {
+  position: fixed;
+  z-index: 1;
+  transform: translate(14px, -50%);
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--mute);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ginfo b {
+  color: var(--amber);
+  margin-right: 4px;
+}
+.ginfo i {
+  font-style: normal;
+  color: var(--green);
+}
 /* city on the globe (Base step): square marker on the city + name, no box; picked: amber corner brackets and name */
 .ctag {
   position: fixed;
@@ -995,6 +1017,15 @@ button:focus-visible,
   text-shadow:
     0 0 3px #000,
     1px 1px 0 #000;
+}
+/* an airport's runway on the globe: a white mark at its real heading */
+.rwy {
+  position: fixed;
+  z-index: 0;
+  height: 2px;
+  background: #fff;
+  box-shadow: 0 0 2px #000;
+  pointer-events: none;
 }
 .alab.s {
   font-size: 11px;
