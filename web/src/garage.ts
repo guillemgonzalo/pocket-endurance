@@ -47,7 +47,7 @@ const model = (f: string) => MODEL[f] || TRUCK[f];
 export const garageReady = () => !!model(wanted());
 function swapCar() {
   const f = wanted();
-  paint.color.set(intro() ? CLASSES.GTP.col : LIVERIES[f === 'truck' ? G.truckLiv : G.livery].c);
+  paint.color.set(intro() ? CLASSES.GTP.col : LIVERIES[G.livery].c);
   if (f === shown || !model(f)) return;
   car.clear();
   const m = model(f).clone();

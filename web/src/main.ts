@@ -1,7 +1,21 @@
 import * as THREE from 'three';
 import './update';
 import {$, ICON, PRESETS, RACE, STEPS, plan} from './data';
-import {G, showroom, MULT, R, duskF, nightF, persistState, raceMs, save, sebHour, setCatchup, setR} from './save';
+import {
+  G,
+  canStep,
+  showroom,
+  MULT,
+  R,
+  duskF,
+  nightF,
+  persistState,
+  raceMs,
+  save,
+  sebHour,
+  setCatchup,
+  setR
+} from './save';
 import {markBase, miniSVG, renderIcons, renderRaceUI, renderSide, renderTL, setBase} from './ui';
 import {raining, startRace, step, tickPrompt, tickTrip} from './sim';
 import {
@@ -328,7 +342,6 @@ function restore() {
     car: g.car || 0,
     picks: g.picks || [2, 4, 6],
     livery: g.livery || 0,
-    truckLiv: g.truckLiv || 0,
     kit: g.kit || 'M',
     preset: PRESETS[g.preset] ? g.preset : 'Balanced',
     arrival: g.arrival || 0,
@@ -338,7 +351,7 @@ function restore() {
         ? g.step
         : !save.team
           ? 'team'
-          : save.base
+          : save.base?.site
             ? 'class'
             : 'base',
     entered: !!g.entered,
@@ -347,6 +360,7 @@ function restore() {
     apFrom: g.apFrom || '',
     apTo: g.apTo || ''
   });
+  if (!canStep(G.step)) G.step = save.team ? 'base' : 'team'; // e.g. a city chosen but the facilities not placed yet
   const OLDT: Record<string, [string, string[]]> = {
     volvo: ['road', ['ridge']],
     actros: ['road', ['north']],

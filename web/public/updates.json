@@ -1,5 +1,12 @@
 [
   {
+    "v": "2026-12-10.15",
+    "changes": [
+      "Team setup: Class, Drivers and Races stay locked until your facilities are placed on the base city map",
+      "The truck always wears your car's colour; GARAGE shows both with one colour list"
+    ]
+  },
+  {
     "v": "2026-12-10.14",
     "changes": ["Team setup: step 2 Class now goes in three parts, one at a time with Continue: 2.1 Class, 2.2 Chassis, 2.3 Livery"]
   },

@@ -33,7 +33,7 @@ export const showroom = () => !!G.garage || (G.phase === 'paddock' && (G.step ==
 export const G = {
   dev: false,
   phase: 'paddock',
-  step: !save.team ? 'team' : save.base ? 'class' : 'base',
+  step: !save.team ? 'team' : save.base?.site ? 'class' : 'base',
   cand: -1, // Base step: the city tapped once (CITIES.c index), not yet chosen: tap it again or Continue
   site: false, // Base step, second part: the 3D map of the base city (site.ts)
   leg: -1, // Transport step: the leg the route map frames (routemap.ts), -1 = the whole trip
@@ -49,7 +49,6 @@ export const G = {
   picks: [2, 4, 6],
   livery: 0,
   part: 0, // Class step: which part shows (ui.ts CLASS_PARTS: class, chassis, livery), not saved
-  truckLiv: 0, // the trip truck's cab colour (LIVERIES)
   garage: '' as '' | 'car' | 'truck', // GARAGE (menu): the vehicle on the turntable, not saved
   trans: null as Trans | null,
   kit: 'M',
@@ -115,7 +114,6 @@ export function persistState() {
           car: G.car,
           picks: G.picks,
           livery: G.livery,
-          truckLiv: G.truckLiv,
           step: G.step,
           entered: G.entered,
           mode: G.mode,
@@ -148,7 +146,7 @@ export const kitObj = () => KITS.find(k => k.id === G.kit) || KITS[1];
 export const entryCost = () => CLASSES[G.cls].fee + driverCost(); // paid when entering the race
 export const shipCost = () => kitObj().cost + (G.trans ? G.trans.cost : 0); // paid when shipping
 export const canStep = (k: string) => {
-  const b = !!save.base,
+  const b = !!save.base?.site, // the city alone is not enough: the facilities must be placed on its map
     ok =
       b &&
       !lineupError(
