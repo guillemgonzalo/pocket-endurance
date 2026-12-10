@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-10.13",
+    "changes": ["City map at night: only 10-20 % of the windows are lit, less light pollution"]
+  },
+  {
     "v": "2026-12-10.12",
     "changes": [
       "New GARAGE in the menu: see your race car or your truck on the turntable and choose each one's colour",
