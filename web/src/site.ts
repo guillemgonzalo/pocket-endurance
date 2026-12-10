@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {PMTiles} from 'pmtiles';
-import {$, CIRCUIT, KM, apTo, esc, km0, legEnds, road, townOf, tripLeg, type LatLon, type Spot} from './data';
+import {$, CIRCUIT, KM, LIVERIES, apTo, esc, km0, legEnds, road, townOf, tripLeg, type LatLon, type Spot} from './data';
 import {G, duskF, nightF, persist, save} from './save';
 import {renderer, sky} from './track';
 import {
@@ -313,12 +313,19 @@ new GLTFLoader().load('models/vehicles/casual/car.glb', gl => {
   for (const c of [...chunks.values(), ...stash.values()]) if (c.cars) c.cars.mesh.geometry = carGeo;
   old.dispose();
 });
+// the truck's cab in the team's livery (see frameSite); its wheels turn as it goes: [node, radius in metres]
+const cabMat = new THREE.MeshLambertMaterial(),
+  wheels: [THREE.Object3D, number][] = [];
 new GLTFLoader().load('models/vehicles/casual/truck.glb', gl => {
   const m = gl.scene;
   m.traverse(o => {
+    if (o.name.startsWith('wheel_')) {
+      const b = new THREE.Box3().setFromObject(o);
+      wheels.push([o, (b.max.y - b.min.y) / 2]);
+    }
     if (!(o instanceof THREE.Mesh) || o.material instanceof THREE.MeshBasicMaterial) return; // lamps stay unlit
     const t = o.material as THREE.MeshStandardMaterial;
-    o.material = new THREE.MeshLambertMaterial({color: t.name === 'cab' ? 0xf0b43c : t.color});
+    o.material = t.name === 'cab' ? cabMat : new THREE.MeshLambertMaterial({color: t.color});
   });
   m.applyMatrix4(toScene);
   truck.remove(...truck.children.filter(o => !(o instanceof THREE.Points))); // the boxes (the night glow stays)
@@ -1859,6 +1866,8 @@ export function frameSite() {
     truck.position.set(x, yAt(x, z) + 0.45, z); // on the road ribbon (lift 0.3 + width)
     truck.rotation.y = -face;
     truck.scale.setScalar(g);
+    cabMat.color.set(LIVERIES[G.livery].c);
+    for (const [w, r] of wheels) w.rotation.z = (d * M) / r; // rolling (nose at the model's −x): metres / radius
   }
   // load around the camera's target: on a trip only once the road says where the truck is (before that the map
   // would load at the start of the leg and call itself ready while the truck is far down the road)
