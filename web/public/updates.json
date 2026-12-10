@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-10.8",
+    "changes": ["Your car's colour is chosen on the Class step, with the chassis, and you see it on the car in the garage", "Nine colours to choose from instead of four"]
+  },
+  {
     "v": "2026-12-10.7",
     "changes": ["Trip 3D map: your truck's cab is painted in your team's colour and its wheels turn as it drives"]
   },

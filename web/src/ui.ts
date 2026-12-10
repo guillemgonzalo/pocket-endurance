@@ -394,7 +394,18 @@ export function renderSide() {
               ch: h.fail === 1 ? [] : [[h.fail < 1 ? 'g' : 'r', 'Failures ×' + h.fail]]
             });
           })
-          .join('');
+          .join('') +
+        `<div class="grp">Livery · your car's colour, no effect on speed</div>` +
+        LIVERIES.map((l, i) =>
+          rowHTML({
+            tag: CLASSES[G.cls].tag,
+            tg: 'PAINT',
+            t: l.n,
+            s: `<span style="display:inline-block;width:10px;height:10px;background:${l.c};margin-right:6px"></span>car colour`,
+            sel: G.livery === i,
+            data: `data-l="${i}"`
+          })
+        ).join('');
     } else if (G.step === 'drivers') {
       const err = lineupError(
         G.cls,
@@ -522,18 +533,7 @@ export function renderSide() {
             .map(([k, p]) =>
               rowHTML({tag: p.tag, tg: p.s, t: k, s: p.txt, sel: G.preset === k, data: `data-p="${k}"`, ch: p.ch})
             )
-            .join('') +
-          `<div class="grp">Livery · same performance thanks to BoP</div>` +
-          LIVERIES.map((l, i) =>
-            rowHTML({
-              tag: 't-grey',
-              tg: 'GT3',
-              t: l.n,
-              s: `<span style="display:inline-block;width:10px;height:10px;background:${l.c};margin-right:6px"></span>car colour`,
-              sel: G.livery === i,
-              data: `data-l="${i}"`
-            })
-          ).join('')
+            .join('')
         : `<div class="grp">Hired transport</div>` +
           G.trans!.legs.map((l, i) =>
             rowHTML({
