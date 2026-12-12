@@ -41,7 +41,8 @@ export const G = {
   stop: false, // trip by air: the cargo has landed at Orlando with an incident open, shown on its 3D map (site.ts)
   entered: false,
   mode: '',
-  co: [] as string[], // hired company of each leg
+  co: [] as string[],
+  rt: [] as number[], // Transport step: the road route picked for each truck leg (roadsOf index) // hired company of each leg
   apFrom: '', // by air: the departure airport picked ('' = the base's own) and the arrival one ('' = the circuit's)
   apTo: '',
   cls: 'GTD',
@@ -118,6 +119,7 @@ export function persistState() {
           entered: G.entered,
           mode: G.mode,
           co: G.co,
+          rt: G.rt,
           apFrom: G.apFrom,
           apTo: G.apTo,
           kit: G.kit,

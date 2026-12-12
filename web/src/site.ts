@@ -69,6 +69,8 @@ import {
   type Feat,
   type Painted,
   type Job,
+  type Flat,
+  type FlatOut,
   type Read,
   type ReadOut
 } from './paint';
@@ -86,6 +88,7 @@ type View = LatLon & {
   span: number;
   pins: Pin[];
   route?: [LatLon, LatLon];
+  alt?: number; // the picked road route (G.rt)
   hq?: LatLon & {rot?: number};
   pick?: boolean;
   follow?: number; // a truck on the route, this far along it (0-1), with a chase camera
@@ -141,6 +144,7 @@ function view(): View {
         {...t, cls: '', text: esc(t.n.toUpperCase())}
       ],
       route: [f, t],
+      alt: G.rt[k.i],
       hq: home ? b.site : undefined,
       follow: k.p
     };
@@ -591,6 +595,13 @@ async function stored(f: PMTiles, theme: string, z: number, tx: number, ty: numb
   c?.put(url, r ? new Response(r.data) : new Response(null, {status: 204})).catch(() => {});
   return r ? r.data : null;
 }
+/** A tile of the flat route map (routemap.ts): its ground and roads painted by a painter, px × px. */
+export async function flatTile(z: number, tx: number, ty: number, px: number) {
+  const get = (th: string) =>
+      stored((files[th] ||= new PMTiles(OVERTURE + th + '.pmtiles')), th, z, tx, ty).then(b => b && b.slice(0)), // (a copy: moved to the painter)
+    [base, roads] = await Promise.all([get('base'), get('transportation')]);
+  return work<FlatOut>({id: 0, flat: px, z, tx, ty, base, roads}, [base, roads].filter(b => b) as ArrayBuffer[]);
+}
 /** Overture features of one tile of a theme; a failed tile rejects and is asked again next time. */
 function overture(theme: string, z: number, tx: number, ty: number) {
   const key = `${theme}/${z}/${tx}/${ty}`;
@@ -682,7 +693,7 @@ let painters: {w: Worker; n: number}[] = [],
   jobs = 0;
 const waits = new Map<number, [(p: Painted & ReadOut) => void, (e: Error) => void]>();
 /** A job for the least busy painter (a ground to paint or a tile to read), its bytes moved to it. */
-function work<T>(job: Job | Read, transfer: Transferable[]) {
+function work<T>(job: Job | Read | Flat, transfer: Transferable[]) {
   if (!painters.length)
     painters = Array.from({length: clamp((navigator.hardwareConcurrency || 4) - 1, 1, 6)}, () => {
       const p = {w: new Worker(new URL('./paint.ts', import.meta.url), {type: 'module'}), n: 0};
@@ -1835,7 +1846,7 @@ export function frameSite() {
   roadMat.color.setScalar(1 - night * 0.8 - dusk * 0.15);
   const now = performance.now(),
     dt = Math.min(0.1, (now - last) / 1000),
-    r = v.route && road(...v.route),
+    r = v.route && road(...v.route, v.alt),
     pts = r && r !== 'wait' ? r.pts : null;
   drive(dt);
   last = now;

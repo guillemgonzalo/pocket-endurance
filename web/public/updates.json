@@ -1,5 +1,12 @@
 [
   {
+    "v": "2026-12-10.16",
+    "changes": [
+      "Transport: each truck leg offers up to three road routes with their traffic (light, moderate or heavy, it changes by the hour and is worse at rush hour); heavier traffic means more hours at the wheel. The routes not picked show in grey on the route map",
+      "Races step 3 Transport goes in parts with Continue, like Class: 3.1 Mode, then one part per leg (Truck, or To airport, Flight and To Sebring). The flat route map only shows for the trucks to and from the airports; the rest is on the globe. It comes close, on a detailed map of its own (forests, fields, towns, lakes, sea) with the real roads and streets, and the other airports you could use: tap one to pick it and the map zooms in on its route. It opens once it has loaded"
+    ]
+  },
+  {
     "v": "2026-12-10.15",
     "changes": [
       "Team setup: Class, Drivers and Races stay locked until your facilities are placed on the base city map",

@@ -45,7 +45,7 @@ import {
 import {AMAX, buildMap, clampN, drag, drawRoute, earthReady, frameGlobe, paintEarth, renderMapUI} from './globe';
 import {frameGarage, garageReady} from './garage'; // after track and globe: it uses their renderer
 import {O, frameSite, siteReady, siteSpot, siteView} from './site';
-import {frameRouteMap, routeMapOn} from './routemap';
+import {frameRouteMap, routeMapOn, routeMapReady} from './routemap';
 /* ================= loop ================= */
 export const skyK = new THREE.Color(255 / 0x8f, 255 / 0xc3, 255 / 0xe8),
   skyDay = new THREE.Color(0x8fc3e8),
@@ -131,6 +131,7 @@ export function viewOffset(c: THREE.PerspectiveCamera) {
 }
 const LOAD_MS = 1000,
   LOAD_MAX = 8000,
+  ROUTE_MAX = 30000, // the close route map: Overture's tiles take a while the first time
   SITE_MAX = 90000; // the city map waits for everything to the horizon: its chunks fall back to bare land on errors
 let loadKey = '',
   loadT = 0; // loadT: when the loading screen came up, 0 = hidden
@@ -229,11 +230,13 @@ function frame(now: number) {
       ? 'garage'
       : siteView()
         ? 'site:' + siteSpot().key
-        : G.view === 'globe'
-          ? 'globe'
-          : G.cam === 'map'
-            ? 'map'
-            : 'track',
+        : routeMapOn()
+          ? 'route:' + G.phase + G.part + G.leg // the close map of a truck leg opens whole (not on a new airport)
+          : G.view === 'globe'
+            ? 'globe'
+            : G.cam === 'map'
+              ? 'map'
+              : 'track',
     ready =
       key === 'globe'
         ? earthReady()
@@ -241,7 +244,9 @@ function frame(now: number) {
           ? garageReady()
           : key.startsWith('site')
             ? siteReady()
-            : key === 'map' || GROUND.ready();
+            : key.startsWith('route')
+              ? routeMapReady()
+              : key === 'map' || GROUND.ready();
   if (key !== loadKey) {
     loadT = ready && key !== 'garage' && loadKey !== 'garage' ? 0 : now;
     loadKey = key;
@@ -250,10 +255,16 @@ function frame(now: number) {
         ? 'LOADING THE GARAGE'
         : key.startsWith('site')
           ? 'LOADING ' + siteSpot().n.toUpperCase()
-          : key === 'globe'
-            ? 'LOADING THE WORLD'
-            : 'LOADING SEBRING';
-  } else if (loadT && now - loadT > (ready ? LOAD_MS : key.startsWith('site') ? SITE_MAX : LOAD_MAX)) loadT = 0;
+          : key.startsWith('route')
+            ? 'LOADING THE MAP'
+            : key === 'globe'
+              ? 'LOADING THE WORLD'
+              : 'LOADING SEBRING';
+  } else if (
+    loadT &&
+    now - loadT > (ready ? LOAD_MS : key.startsWith('site') ? SITE_MAX : key.startsWith('route') ? ROUTE_MAX : LOAD_MAX)
+  )
+    loadT = 0;
   if ($('load').hidden !== !loadT) $('load').hidden = !loadT;
   if (now - uiT > 300) {
     uiT = now;
@@ -357,6 +368,7 @@ function restore() {
     entered: !!g.entered,
     mode: g.mode || '',
     co: g.co || [],
+    rt: g.rt || [],
     apFrom: g.apFrom || '',
     apTo: g.apTo || ''
   });

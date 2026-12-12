@@ -357,10 +357,80 @@ function speckle(j: Job, t: OffscreenCanvasRenderingContext2D) {
   t.putImageData(im, 0, 0);
 }
 
+/** A tile of the flat route map (routemap.ts, the trucks to and from the airports): Overture's ground and roads on a
+    square of px pixels (Web Mercator), from the tiles' bytes. Off the main thread: a z9 base tile holds ~20,000 shapes. */
+export type Flat = {
+  id: number;
+  flat: number;
+  z: number;
+  tx: number;
+  ty: number;
+  base: ArrayBuffer | null;
+  roads: ArrayBuffer | null;
+};
+export type FlatOut = {id: number; px: Uint8ClampedArray; err?: string};
+const BIG = ['motorway', 'trunk'],
+  MID = ['primary', 'secondary'];
+function flat(j: Flat): FlatOut {
+  const W = j.flat,
+    x = new OffscreenCanvas(W, W).getContext('2d')!,
+    n = 2 ** j.z,
+    base = j.base ? parse(j.base, j.z, j.tx, j.ty) : [],
+    roads = j.roads ? parse(j.roads, j.z, j.tx, j.ty) : [],
+    path = (q: Feat) => {
+      for (const g of q.g)
+        for (let i = 0; i < g.length; i += 2) {
+          const px = (g[i] * n - j.tx) * W,
+            py = (g[i + 1] * n - j.ty) * W;
+          if (i) x.lineTo(px, py);
+          else x.moveTo(px, py);
+        }
+    },
+    fill = (col: (q: Feat) => string | undefined) =>
+      base.forEach(q => {
+        const k = q.type === 3 && col(q);
+        if (!k) return;
+        x.fillStyle = k;
+        x.beginPath();
+        path(q);
+        x.fill('evenodd');
+      }),
+    sub = (q: Feat) => String(q.p.subtype);
+  x.fillStyle = LAND;
+  x.fillRect(0, 0, W, W);
+  fill(q => (q.layer === 'land_cover' ? COVER[sub(q)] : q.layer === 'land_use' ? USE[sub(q)] : undefined));
+  fill(q => (q.layer === 'water' ? SEA[q.p.subtype === 'ocean' ? 1 : 2] : undefined));
+  x.strokeStyle = SEA[2];
+  x.beginPath();
+  base.forEach(q => q.type === 2 && q.layer === 'water' && path(q));
+  x.stroke();
+  // roads light over the ground: the big ones wide, the rest (no class below z14) thin
+  const ways: [string, number, Feat[]][] = [
+    ['rgba(222, 218, 206, 0.45)', 1, []],
+    ['#d6d2c6', 1, []],
+    ['#f2e6c4', 2, []]
+  ];
+  for (const q of roads)
+    if (q.type === 2 && q.p.subtype !== 'rail')
+      ways[BIG.includes(String(q.p.class)) ? 2 : MID.includes(String(q.p.class)) ? 1 : 0][2].push(q);
+  for (const [col, w, fs] of ways) {
+    x.strokeStyle = col;
+    x.lineWidth = w;
+    x.beginPath();
+    fs.forEach(path);
+    x.stroke();
+  }
+  return {id: j.id, px: x.getImageData(0, 0, W, W).data};
+}
+
 // in a worker: paint what site.ts sends
 if (typeof document === 'undefined')
-  self.onmessage = (e: MessageEvent<Job | Read>) => {
+  self.onmessage = (e: MessageEvent<Job | Read | Flat>) => {
     try {
+      if ('flat' in e.data) {
+        const r = flat(e.data);
+        return postMessage(r, {transfer: [r.px.buffer]});
+      }
       if ('read' in e.data) {
         const r = read(e.data);
         return postMessage(r, {transfer: r.feats!.flatMap(f => f.g.map(g => g.buffer))});

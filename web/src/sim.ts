@@ -630,6 +630,7 @@ export function toPaddock() {
   G.trans = null;
   G.mode = '';
   G.co = [];
+  G.rt = [];
   G.trip = null;
   G.view = 'globe';
   G.cam = 'chase';
