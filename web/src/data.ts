@@ -125,7 +125,7 @@ const restH = (km: number, drivers: number) => (drivers > 1 ? 0 : Math.floor(km 
 /* Road: one truck company for the whole trip (real OSRM km), if there is an overland route to Sebring.
    Air: three companies: truck to a large airport near the base + flight to one near the circuit (+ 4 h of customs) +
    truck to the circuit; the player picks both airports (apFrom, apTo). */
-export const truckLeg = (id: string, km: number) => {
+export const truckLeg = (id: string, km: number, jam = 0) => {
   const v = TRUCKS[id],
     rest = restH(km, v.drivers);
   return {
@@ -134,7 +134,7 @@ export const truckLeg = (id: string, km: number) => {
     km,
     rest,
     stops: 0,
-    h: km / 80 + rest,
+    h: (km / 80) * (1 + jam) + rest,
     cost: Math.round(Math.max(v.min, km * v.perKm) / 100) * 100
   };
 };
@@ -179,9 +179,9 @@ export const siteApKm = (b: Base) => {
   return a && b.site ? KM(b.site, a) : 0;
 };
 export const modes = (b: Base | null) => (b ? [b.road ? 'road' : '', flyKm(b) > 300 ? 'air' : ''].filter(Boolean) : []);
-/** [label, kind, km, still being routed] of each leg to hire. A truck leg takes the km of its real road route from
-    the team's facilities (OSRM) once it comes, the city's km until then or if it fails. */
-export const legsOf = (b: Base, mode: string): [string, 'road' | 'air', number, boolean][] =>
+/** [label, kind, km, still being routed, traffic (TRAFFIC index)] of each leg to hire. A truck leg takes the km of its
+    picked road route from the team's facilities (OSRM, G.rt) once it comes, the city's km until then or if it fails. */
+export const legsOf = (b: Base, mode: string): [string, 'road' | 'air', number, boolean, number][] =>
   (
     (mode === 'road'
       ? [[`${b.n} → ${CIRCUIT.n}`, 'road', b.road]]
@@ -191,28 +191,55 @@ export const legsOf = (b: Base, mode: string): [string, 'road' | 'air', number, 
           [`${apTo()} → ${CIRCUIT.n}`, 'road', guessKm(b, apTo(), false)]
         ]) as [string, 'road' | 'air', number][]
   ).map(([n, kind, km], i) => {
-    const r = kind === 'road' ? road(...legEnds(b, mode, i)) : null;
-    return [n, kind, r && r !== 'wait' ? Math.round(r.km) : km, r === 'wait'];
+    const [f, t] = legEnds(b, mode, i),
+      r = kind === 'road' ? road(f, t, G.rt[i]) : null,
+      ok = r && r !== 'wait' ? r : null;
+    return [n, kind, ok ? Math.round(ok.km) : km, r === 'wait', ok ? traffic(ok, f) : 0];
   });
-export type Road = {km: number; pts: number[][]}; // pts: [lat, lon]
-const roads = new Map<string, Road | null | 'wait'>();
-/** The real road route between two places (OSRM, one request each): 'wait' while asked, null if it failed (a reload
-    asks again). An answer fires 'pe-road' on window. */
-export function road(f: LatLon, t: LatLon) {
+export type Road = {km: number; h: number; pts: number[][]}; // h: OSRM's driving hours; pts: [lat, lon]
+const roads = new Map<string, Road[] | null | 'wait'>();
+/** Traffic on a road route: no live data, so a level that changes every hour (seeded by the route), one more at rush
+    hour where the leg starts (7-9 and 16-19 local solar time). jam = the extra share of driving time. */
+export const TRAFFIC = [
+  {n: 'Light', jam: 0, c: 'g'},
+  {n: 'Moderate', jam: 0.08, c: 'a'},
+  {n: 'Heavy', jam: 0.2, c: 'r'}
+];
+export function traffic(r: Road, at: LatLon, now = Date.now()) {
+  const hr = Math.floor(now / 3.6e6),
+    loc = (((hr + at.lon / 15) % 24) + 24) % 24,
+    rush = (loc >= 7 && loc < 9) || (loc >= 16 && loc < 19) ? 1 : 0,
+    seed = Math.sin(Math.round(r.km) * 12.9898 + hr * 78.233) * 43758.5453;
+  return Math.min(2, Math.floor((seed - Math.floor(seed)) * 2) + rush);
+}
+/** The road routes between two places (OSRM with alternatives, up to 3; one request each): 'wait' while asked, null if
+    it failed (a reload asks again). An answer fires 'pe-road' on window. */
+export function roadsOf(f: LatLon, t: LatLon) {
   const k = `${f.lon.toFixed(5)},${f.lat.toFixed(5)};${t.lon.toFixed(5)},${t.lat.toFixed(5)}`;
   if (!roads.has(k)) {
     roads.set(k, 'wait');
-    fetch(`https://router.project-osrm.org/route/v1/driving/${k}?overview=full&geometries=geojson`)
+    fetch(`https://router.project-osrm.org/route/v1/driving/${k}?overview=full&geometries=geojson&alternatives=3`)
       .then(r => r.json())
       .then(d => {
         if (d.code !== 'Ok') throw 0;
-        const r = d.routes[0];
-        roads.set(k, {km: r.distance / 1000, pts: r.geometry.coordinates.map(([lo, la]: number[]) => [la, lo])});
+        roads.set(
+          k,
+          d.routes.map((r: {distance: number; duration: number; geometry: {coordinates: number[][]}}) => ({
+            km: r.distance / 1000,
+            h: r.duration / 3600,
+            pts: r.geometry.coordinates.map(([lo, la]) => [la, lo])
+          }))
+        );
       })
       .catch(() => roads.set(k, null))
       .finally(() => dispatchEvent(new Event('pe-road')));
   }
   return roads.get(k)!;
+}
+/** One of the road routes between two places (alt: G.rt of its leg; the first if there are fewer). */
+export function road(f: LatLon, t: LatLon, alt = 0) {
+  const r = roadsOf(f, t);
+  return r && r !== 'wait' ? r[Math.min(alt || 0, r.length - 1)] : r;
 }
 const towns = new Map<string, Spot>();
 /** The city an airport serves (the nearest one that has it as its airport). */
@@ -263,7 +290,7 @@ export function cargoAt(): LatLon | null {
   const l = tripLeg();
   if (!l || !save.base) return null;
   const [f, t] = legEnds(save.base, G.mode, l.i),
-    r = l.road ? road(f, t) : null;
+    r = l.road ? road(f, t, G.rt[l.i]) : null;
   if (r && r !== 'wait') {
     const [lat, lon] = r.pts[Math.round(l.p * (r.pts.length - 1))];
     return {lat, lon};
@@ -330,10 +357,12 @@ export function plan(): Trans | null {
   if (!b || !modes(b).includes(G.mode)) return null;
   const want = legsOf(b, G.mode),
     legs = want
-      .map(([, kind, km], i) => {
+      .map(([, kind, km, , tr], i) => {
         const id = G.co[i];
         return Object.hasOwn(kind === 'road' ? TRUCKS : AIRLINES, id)
-          ? (kind === 'road' ? truckLeg : airLeg)(id, km)
+          ? kind === 'road'
+            ? truckLeg(id, km, TRAFFIC[tr].jam)
+            : airLeg(id, km)
           : null;
       })
       .filter((l): l is Leg => !!l);

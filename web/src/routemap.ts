@@ -1,5 +1,23 @@
-import {$, CIRCUIT, esc, km0, legEnds, legsOf, modes, road, tripLeg, type LatLon} from './data';
+import {
+  $,
+  apAt,
+  apFrom,
+  apTo,
+  CIRCUIT,
+  esc,
+  fromAps,
+  km0,
+  legEnds,
+  legsOf,
+  road,
+  roadsOf,
+  toAps,
+  tripLeg,
+  type LatLon
+} from './data';
 import {G, save} from './save';
+import {flatTile} from './site';
+import {LAND} from './paint';
 /* ================= 2D route map (Transport step) =================
    While the transport is planned: a flat pixel map (Natural Earth borders, web/public/world.js) with the chosen
    mode's legs traced one after another as their routes come in: truck legs along the real road (OSRM, the same
@@ -10,12 +28,46 @@ const PX = 2, // screen pixels per map pixel
   TRACE = 1.2; // seconds to trace a leg
 export const routeMapOn = () =>
   !!save.base &&
-  ((G.phase === 'paddock' && G.step === 'transport' && modes(save.base).includes(G.mode)) ||
+  // Transport step: only the air mode's truck parts (3.2 to the airport, 3.4 to Sebring); the rest is the globe
+  ((G.phase === 'paddock' && G.step === 'transport' && G.mode === 'air' && (G.part === 1 || G.part === 3)) ||
     (G.phase === 'trip' && !!G.trans && G.tripMap === '2d'));
 let key = '',
   done: number[] = [], // how much of each leg is traced, 0-1
   box: number[][] | null = null, // [lon min, lon max, lat min, lat max] of each border line
-  cam: {lon: number; lat: number; s: number} | null = null; // view centre and pixels per degree, eased
+  cam: {lon: number; lat: number; s: number} | null = null, // view centre and pixels per degree, eased
+  cands: [number, number, string][] = [], // the other airports on screen (px) and their panel row (data-ap)
+  apKey = '', // the leg framed and its airport: a new airport picked on it zooms in on its route
+  focus = false, // framing the picked airport's route (after a pick), not all the airports it could be
+  hold = 0, // seconds the camera has waited for the tiles where it is heading
+  ready = true; // the close map's tiles for where the camera is heading are in (main.ts: the loading screen)
+/** The close map is drawn where the camera is heading (main.ts holds the loading screen until then). */
+export const routeMapReady = () => ready;
+// a tap on another airport picks it, like its row in the panel
+$('rmap').addEventListener('pointerdown', (e: PointerEvent) => {
+  const c = cands.find(([x, y]) => Math.hypot(x - e.clientX, y - e.clientY) < 16);
+  if (c) (document.querySelector(`[data-ap="${c[2]}"]`) as HTMLElement | null)?.click();
+});
+/** Close up (the trucks to and from the airports) a map of its own instead of the Blue Marble: Overture's ground (land
+    cover, land use, water, sea; the 3D city map's palette) and roads, one zoom of tiles for the view (z9-13), each
+    painted once by site.ts's painters (flatTile, paint.ts) on a TPX px canvas (Web Mercator; flat enough over one tile)
+    and then just copied. */
+const TPX = 160,
+  mapTiles = new Map<string, HTMLCanvasElement | null>(); // null: on its way (or failed)
+function mapTile(z: number, tx: number, ty: number) {
+  const k = `${z}/${tx}/${ty}`;
+  if (!mapTiles.has(k)) {
+    mapTiles.set(k, null);
+    flatTile(z, tx, ty, TPX).then(
+      o => {
+        const c = Object.assign(document.createElement('canvas'), {width: TPX, height: TPX});
+        c.getContext('2d')!.putImageData(new ImageData(o.px as Uint8ClampedArray<ArrayBuffer>, TPX, TPX), 0, 0);
+        mapTiles.set(k, c);
+      },
+      () => setTimeout(() => mapTiles.delete(k), 5000) // asked again later
+    );
+  }
+  return mapTiles.get(k);
+}
 const DET = 22.5, // the Blue Marble tiles: web/public/earth/<row>_<col>.jpg, row 0 from 90° N, col 0 from 180° W
   earth = Object.assign(new Image(), {src: 'earth.jpg'}),
   tiles = new Map<string, HTMLImageElement>();
@@ -93,8 +145,11 @@ export function frameRouteMap(dt: number) {
     pick = trip ? trip.i : G.leg, // on the way: the leg the cargo is on
     legs = legsOf(b, mode).map(([, kind, km, wait], i) => {
       const [f, t] = legEnds(b, mode, i),
-        r = kind === 'road' ? road(f, t) : null;
+        r = kind === 'road' ? road(f, t, G.rt[i]) : null,
+        rs = !trip && kind === 'road' ? roadsOf(f, t) : null;
       return {
+        // the routes not picked, dim under it (Transport step: the player compares them)
+        alts: rs && rs !== 'wait' ? rs.filter(q => q !== r).map(q => unwrap(q.pts)) : [],
         f,
         t,
         kind,
@@ -126,9 +181,17 @@ export function frameRouteMap(dt: number) {
   legs.forEach((l, k) => {
     if (k) o += Math.round((legs[k - 1].pts.at(-1)![1] - l.pts[0][1]) / 360) * 360;
     l.pts = l.pts.map(([la, lo]) => [la, lo + o]);
+    l.alts = l.alts.map(a => a.map(([la, lo]) => [la, lo + o + Math.round((l.pts[0][1] - o - a[0][1]) / 360) * 360]));
   });
+  const ak = pick + ':' + (pick === 0 ? apFrom(b) : pick === 2 ? apTo() : '');
+  focus = ak.split(':')[0] === apKey.split(':')[0] && (focus || ak !== apKey); // on its leg, once an airport is picked
+  apKey = ak;
   const show = pick >= 0 && legs[pick] ? [legs[pick]] : legs,
-    all = show.flatMap(l => l.pts),
+    near = show.length === 1 && show[0].kind === 'road' && mode === 'air', // a truck to or from an airport: the close map
+    // the airports it could be instead (the trip's ends are not known yet): on the map too, framed with it
+    alt =
+      near && !trip ? (pick === 0 ? fromAps(b) : toAps()).filter(c => c !== legEnds(b, mode, 1)[pick ? 1 : 0].n) : [],
+    all = [...show.flatMap(l => l.pts), ...(focus ? [] : alt.map(c => [apAt(c).lat, apAt(c).lon]))],
     la0 = Math.min(...all.map(p => p[0])),
     la1 = Math.max(...all.map(p => p[0])),
     lo0 = Math.min(...all.map(p => p[1])),
@@ -139,59 +202,105 @@ export function frameRouteMap(dt: number) {
     to = {
       lon: (lo0 + lo1) / 2,
       lat: (la0 + la1) / 2,
-      s: Math.min(aw / Math.max(0.05, (lo1 - lo0) * k), ah / Math.max(0.05, la1 - la0), 600) // ponytail: zoom stops at 10 map px per Blue Marble cell
+      // a truck to or from an airport comes close, down to the streets; the rest stops at 10 map px per Blue Marble cell
+      s: Math.min(aw / Math.max(0.005, (lo1 - lo0) * k), ah / Math.max(0.005, la1 - la0), near ? 5000 : 600)
     };
+  const cx = (W - sw / PX) / 2,
+    cy = H * 0.56, // a bit low: the step's card is at the top left
+    // the close map: one Overture tile ≈ TPX map px at the zoom the camera is heading to (not every zoom on the way)
+    z = Math.max(9, Math.min(13, Math.round(Math.log2((360 * k * to.s) / TPX)))),
+    n = 2 ** z,
+    lat = (y: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI,
+    my = (la: number) => {
+      const r = (la * Math.PI) / 180;
+      return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n);
+    },
+    /** The tiles on view from v: [x (may run past ±180), y, x wrapped]. */
+    onView = (v: {lon: number; lat: number; s: number}) => {
+      const out: number[][] = [];
+      for (let ty = my(v.lat + cy / v.s); ty <= my(v.lat - (H - cy) / v.s); ty++)
+        for (
+          let tx = Math.floor(((v.lon - cx / (k * v.s) + 180) / 360) * n);
+          tx <= Math.floor(((v.lon + (W - cx) / (k * v.s) + 180) / 360) * n);
+          tx++
+        )
+          out.push([tx, ty, ((tx % n) + n) % n]);
+      return out;
+    };
+  // where it is heading drawn whole before it moves (asked for now; at most 8 s): no bare land on the way
+  ready =
+    !near ||
+    (onView(to)
+      .map(([, ty, w]) => mapTile(z, w, ty))
+      .every(c => c) &&
+      !show.some(l => l.wait));
+  hold = ready ? 0 : hold + dt;
   if (!cam) cam = {...to};
-  const e = Math.min(1, dt * 4);
+  const e = ready || hold > 8 ? Math.min(1, dt * 4) : 0;
   cam.lon += (to.lon - cam.lon) * e;
   cam.lat += (to.lat - cam.lat) * e;
   cam.s *= Math.pow(to.s / cam.s, e);
   const C = cam,
-    cx = (W - sw / PX) / 2,
-    cy = H * 0.56, // a bit low: the step's card is at the top left
     P = (la: number, lo: number) => [cx + (lo - C.lon) * k * C.s, cy - (la - C.lat) * C.s];
   const vl0 = C.lon - cx / (k * C.s),
     vl1 = C.lon + (W - cx) / (k * C.s),
     va0 = C.lat - (H - cy) / C.s,
     va1 = C.lat + cy / C.s;
-  // the Blue Marble, sharp cells like the globe: the whole-world image, then the 22.5° tiles on view as they load
-  x.fillStyle = '#0c1820';
-  x.fillRect(0, 0, W, H);
   x.imageSmoothingEnabled = false;
-  for (const off of [-360, 0, 360]) {
-    paint(x, P, earth, -180 + off, 90, 360, 180, vl0, vl1, va0, va1);
-    for (let r = 0; r < 8; r++)
-      for (let c = 0; c < 16; c++) {
-        const L = -180 + c * DET + off,
-          T = 90 - r * DET;
-        if (L > vl1 || L + DET < vl0 || T < va0 || T - DET > va1) continue;
-        const t = tile(r + '_' + c);
-        if (t) paint(x, P, t, L, T, DET, DET, vl0, vl1, va0, va1);
+  if (near) {
+    x.fillStyle = LAND; // until its tiles come in
+    x.fillRect(0, 0, W, H);
+    for (const [tx, ty, w] of onView(C)) {
+      const [px, py] = P(lat(ty), (tx / n) * 360 - 180),
+        [qx, qy] = P(lat(ty + 1), ((tx + 1) / n) * 360 - 180);
+      // not in yet (on the way to it): the part of a bigger tile already drawn
+      for (let d = 0; z - d >= 9; d++) {
+        const c = d ? mapTiles.get(`${z - d}/${w >> d}/${ty >> d}`) : mapTile(z, w, ty),
+          sub = TPX / 2 ** d;
+        if (!c) continue;
+        x.drawImage(c, (w - ((w >> d) << d)) * sub, (ty - ((ty >> d) << d)) * sub, sub, sub, px, py, qx - px, qy - py);
+        break;
       }
-  }
-  x.fillStyle = 'rgba(8, 16, 24, 0.3)'; // a bit darker: the route stands out
-  x.fillRect(0, 0, W, H);
-  // borders and coasts on view (and one turn of the world either side, for routes past ±180)
-  box ||= WORLD.borders.map(l => {
-    const xs = l.map(p => p[0]),
-      ys = l.map(p => p[1]);
-    return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  });
-  x.strokeStyle = '#46f07a';
-  x.lineWidth = 1;
-  x.setLineDash([]);
-  x.beginPath();
-  for (const off of [-360, 0, 360])
-    WORLD.borders.forEach((l, n) => {
-      const bb = box![n];
-      if (bb[1] + off < vl0 || bb[0] + off > vl1 || bb[3] < va0 || bb[2] > va1) return;
-      l.forEach(([lo, la], m) => {
-        const [px, py] = P(la, lo + off);
-        if (m) x.lineTo(px, py);
-        else x.moveTo(px, py);
-      });
+    }
+  } else {
+    // the Blue Marble, sharp cells like the globe: the whole-world image, then the 22.5° tiles on view as they load
+    x.fillStyle = '#0c1820';
+    x.fillRect(0, 0, W, H);
+    for (const off of [-360, 0, 360]) {
+      paint(x, P, earth, -180 + off, 90, 360, 180, vl0, vl1, va0, va1);
+      for (let r = 0; r < 8; r++)
+        for (let c = 0; c < 16; c++) {
+          const L = -180 + c * DET + off,
+            T = 90 - r * DET;
+          if (L > vl1 || L + DET < vl0 || T < va0 || T - DET > va1) continue;
+          const t = tile(r + '_' + c);
+          if (t) paint(x, P, t, L, T, DET, DET, vl0, vl1, va0, va1);
+        }
+    }
+    x.fillStyle = 'rgba(8, 16, 24, 0.3)'; // a bit darker: the route stands out
+    x.fillRect(0, 0, W, H);
+    // borders and coasts on view (and one turn of the world either side, for routes past ±180)
+    box ||= WORLD.borders.map(l => {
+      const xs = l.map(p => p[0]),
+        ys = l.map(p => p[1]);
+      return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
     });
-  x.stroke();
+    x.strokeStyle = '#46f07a';
+    x.lineWidth = 1;
+    x.setLineDash([]);
+    x.beginPath();
+    for (const off of [-360, 0, 360])
+      WORLD.borders.forEach((l, n) => {
+        const bb = box![n];
+        if (bb[1] + off < vl0 || bb[0] + off > vl1 || bb[3] < va0 || bb[2] > va1) return;
+        l.forEach(([lo, la], m) => {
+          const [px, py] = P(la, lo + off);
+          if (m) x.lineTo(px, py);
+          else x.moveTo(px, py);
+        });
+      });
+    x.stroke();
+  }
   // the legs: the one framed bright, still to trace dashed and dim
   const tags: string[] = [],
     at: number[][] = [],
@@ -207,6 +316,10 @@ export function frameRouteMap(dt: number) {
       );
       x.stroke();
     };
+  x.strokeStyle = 'rgba(200, 208, 218, 0.45)';
+  x.lineWidth = 1;
+  x.setLineDash([]);
+  legs.forEach(l => l.alts.forEach(line));
   legs.forEach((l, n) => {
     const lit = pick < 0 || pick === n,
       col = l.kind === 'air' ? '#7cc4ff' : '#f6b83c',
@@ -252,6 +365,13 @@ export function frameRouteMap(dt: number) {
     x.fillStyle = n ? '#7cc4ff' : '#f6b83c';
     x.fillRect(Math.round(p[0]) - 2, Math.round(p[1]) - 2, 5, 5);
     tag(p, n ? '' : 'a', n ? esc(l.f.n) : team);
+  });
+  cands = alt.map(c => {
+    const p = P(apAt(c).lat, apAt(c).lon + Math.round((legs[pick].pts[0][1] - apAt(c).lon) / 360) * 360);
+    x.fillStyle = 'rgba(124, 196, 255, 0.5)';
+    x.fillRect(Math.round(p[0]) - 2, Math.round(p[1]) - 2, 5, 5);
+    tag(p, 'o', esc(c));
+    return [p[0] * PX, p[1] * PX, (pick ? 't:' : 'f:') + c];
   });
   const end = legs.at(-1)!.pts.at(-1)!,
     ep = P(end[0], end[1]);

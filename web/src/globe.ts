@@ -15,7 +15,9 @@ import {
   toAps,
   tripLeg,
   type Base,
-  type LatLon
+  type LatLon,
+  legEnds,
+  road as routeOf
 } from './data';
 import {G, hm, intro, showroom, persist, save} from './save';
 import {garageDrag, garageZoom} from './garage';
@@ -332,11 +334,13 @@ export function buildRoute(recenter = true) {
     v1 = ll(b.lat, b.lon).normalize(),
     v2 = ll(SEB.lat, SEB.lon).normalize(),
     road = roadMode();
-  routeKey = (road ? 'r' : 'a') + (road && b.geom ? 'g' : '');
+  routeKey = globeKey();
   routePts = [];
   if (road && save.base) roadGeom(save.base);
-  if (road && b.geom)
-    routePts = b.geom.concat([[SEB.lat, SEB.lon]]).map(([la, lo]: number[]) => P(la, lo, 0.0006)); // on the ground, along the road
+  const pick = pickedRoad(), // the road route picked on the Transport step, else the one stored with the base
+    pts = pick ? pick.pts.filter((_, i) => i % Math.ceil(pick.pts.length / 400) === 0) : road && b.geom;
+  if (road && pts)
+    routePts = pts.concat([[SEB.lat, SEB.lon]]).map(([la, lo]: number[]) => P(la, lo, 0.0006)); // on the ground, along the road
   else
     for (let i = 0; i <= 64; i++) {
       // great-circle arc (plane, or road while the route arrives)
@@ -355,6 +359,11 @@ export function buildRoute(recenter = true) {
     mlon = (((Math.atan2(mid.z, -mid.x) * 180) / Math.PI + 360) % 360) - 180;
   faceGlobe(mlat - 11, mlon); // route a bit above the middle
 }
+const pickedRoad = () => {
+  const r = roadMode() && save.base ? routeOf(...legEnds(save.base, 'road', 0), G.rt[0]) : null;
+  return r && r !== 'wait' ? r : null;
+};
+const globeKey = () => (roadMode() ? 'r' + (pickedRoad() ? 'p' + (G.rt[0] || 0) : save.base?.geom ? 'g' : '') : 'a');
 const roadMode = () => !!(save.base && (G.trans ? G.trans.kind : G.mode) === 'road');
 export const raceOn = () => G.phase !== 'paddock' || G.entered || G.step === 'entry'; // Sebring shows up once you choose the race
 const picking = () => G.phase === 'paddock' && (G.step === 'base' || G.step === 'team'); // picking the base: the map shows cities, no airports
@@ -770,7 +779,7 @@ export function frameGlobe(dt: number) {
   });
   updateDetail();
   apDot.size = Math.min(5, 2.5 + mapView.zoom * 0.3);
-  if (routeKey !== (roadMode() ? 'r' + (save.base?.geom ? 'g' : '') : 'a')) buildRoute(false);
+  if (routeKey !== globeKey()) buildRoute(false);
   gGroup.updateMatrixWorld();
   renderer.setClearColor(0x03050a);
   $('rain').style.opacity = 0;
