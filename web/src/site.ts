@@ -66,6 +66,8 @@ import {
   hash,
   seed,
   setSeed,
+  tri,
+  type Drape,
   type Feat,
   type Painted,
   type Job,
@@ -207,8 +209,39 @@ const scene = new THREE.Scene(),
   }),
   roofMat = new THREE.MeshLambertMaterial({vertexColors: true}), // plain: a tile texture shimmers from afar
   bldMats = [wallMat, roofMat],
-  // roads: ribbons just over the ground (a depth offset would also hide the cars on them)
-  roadMat = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide}),
+  // a chunk's draped ground (see drape() in paint.ts): a material per layer, drawn after the ground (renderOrder) and
+  // in layer order without writing depth, so each layer simply paints over the one under it; only the offset over the
+  // ground itself goes through the depth test (a depth offset per layer fought at grazing angles, the near plane
+  // being close to the truck)
+  drapeMats = Array.from(
+    {length: 8},
+    () =>
+      new THREE.MeshLambertMaterial({
+        vertexColors: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -8
+      })
+  ),
+  // roads: ribbons laid on the ground's triangles, a little over the draped ground
+  roadMat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -20
+  }),
+  // the trip's route on the ground: white behind the truck, amber dashes ahead (hidden by what stands in front)
+  routeMat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    fog: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -40
+  }),
+  routeMesh = new THREE.Mesh(new THREE.BufferGeometry(), routeMat),
   carMat = new THREE.MeshLambertMaterial({vertexColors: true}),
   // trees: a faceted crown (like Sebring's), on the forest painted on the ground and here and there in parks
   treeGeo = new THREE.IcosahedronGeometry(0.6, 0).scale(1, 1.25, 1).translate(0, 0.75, 0),
@@ -305,7 +338,9 @@ new GLTFLoader().load('models/vehicles/casual/truck.glb', gl => {
   m.applyMatrix4(toScene);
   truck.add(m);
 });
-scene.add(sun, sun.target, hemi, dome, floor, hq, ghost, truck);
+routeMesh.frustumCulled = false; // (laid again as the camera moves)
+routeMesh.renderOrder = 3; // over the roads
+scene.add(sun, sun.target, hemi, dome, floor, hq, ghost, truck, routeMesh);
 scene.fog = fog;
 
 let city = '', // the city the chunks belong to
@@ -659,33 +694,15 @@ const chunks = new Map<string, Chunk>(),
 let loading = 0,
   floading = 0;
 
-/** Ground height of a chunk at a mercator point (nearest vertex, clamped to the chunk). */
-const ySample = (c: Chunk, gx: number, gy: number) =>
-  c.Y![
-    clamp(Math.round((gy * 2 ** c.z - c.ty) * SEG), 0, SEG) * (SEG + 1) +
-      clamp(Math.round((gx * 2 ** c.z - c.tx) * SEG), 0, SEG)
-  ];
-/** Ground height of a chunk at a mercator point, between its vertices. */
-const yBi = (c: Chunk, gx: number, gy: number) => {
-  const u = clamp((gx * 2 ** c.z - c.tx) * SEG, 0, SEG),
-    v = clamp((gy * 2 ** c.z - c.ty) * SEG, 0, SEG),
-    i = Math.min(Math.floor(u), SEG - 1),
-    j = Math.min(Math.floor(v), SEG - 1),
-    fu = u - i,
-    fv = v - j,
-    Y = c.Y!,
-    W = SEG + 1;
-  return (
-    (Y[j * W + i] * (1 - fu) + Y[j * W + i + 1] * fu) * (1 - fv) +
-    (Y[(j + 1) * W + i] * (1 - fu) + Y[(j + 1) * W + i + 1] * fu) * fv
-  );
-};
+/** Ground height of a chunk at a mercator point, on its mesh's triangles (what is draped on it lies there too). */
+const yTri = (c: Chunk, gx: number, gy: number) =>
+  tri(c.Y!, (gx * 2 ** c.z - c.tx) * SEG, (gy * 2 ** c.z - c.ty) * SEG);
 /** Ground height under a point of the map: its chunk, else the far land, else 0. */
 const yAt = (x: number, z: number) => {
   const [gx, gy] = xzM(x, z),
     c = chunks.get(`${Math.floor(gx * NZ)},${Math.floor(gy * NZ)}`),
     f = lands.get(`${Math.floor(gx * 2 ** FZ)},${Math.floor(gy * 2 ** FZ)}`);
-  return c?.Y ? yBi(c, gx, gy) : f?.Y ? yBi(f, gx, gy) : 0; // between vertices, as the roads are draped
+  return c?.Y ? yTri(c, gx, gy) : f?.Y ? yTri(f, gx, gy) : 0;
 };
 
 /** The painters: web workers running paint.ts, one per spare core up to 6 (made on first use). */
@@ -713,7 +730,16 @@ function work<T>(job: Job | Read | Flat, transfer: Transferable[]) {
   return new Promise<T>((ok, no) => waits.set(job.id, [ok as (p: Painted & ReadOut) => void, no]));
 }
 /** A chunk's or far tile's ground painted by a painter. */
-function raster(c: Chunk, h: Float32Array, base: string[], roads: string[], infra: string[], blds: string[] | null) {
+function raster(
+  c: Chunk,
+  h: Float32Array,
+  base: string[],
+  roads: string[],
+  infra: string[],
+  blds: string[] | null,
+  vec?: Drape,
+  route?: number[][]
+) {
   const job: Job = {
     id: 0,
     z: c.z,
@@ -727,6 +753,8 @@ function raster(c: Chunk, h: Float32Array, base: string[], roads: string[], infr
     blds,
     seed,
     pxM: TEXC / chunkM(c.z),
+    vec,
+    route,
     rw: (AIRPORTS.rw[ap.code] || []).map(w => [...llM(w[0], w[1]), ...llM(w[2], w[3]), w[4]])
   };
   return work<Painted>(job, []);
@@ -735,7 +763,7 @@ function raster(c: Chunk, h: Float32Array, base: string[], roads: string[], infr
     has not loaded yet is plain land. */
 function texOf(pt: Painted) {
   tone.lerp(new THREE.Color(pt.rgb[0], pt.rgb[1], pt.rgb[2]), 1 / ++tones);
-  const tex = new THREE.DataTexture(pt.px as Uint8ClampedArray<ArrayBuffer>, TEXC, TEXC);
+  const tex = new THREE.DataTexture((pt.show || pt.px) as Uint8ClampedArray<ArrayBuffer>, TEXC, TEXC);
   tex.flipY = true; // (top row first, like a canvas)
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -747,7 +775,7 @@ function texOf(pt: Painted) {
 
 /** A chunk's trees, read off its painted ground: on a grid of TREE px (jittered), where it is forest, and one in
     six where it is park. */
-function trees(c: Chunk, d: Uint8ClampedArray) {
+function trees(c: Chunk, d: Uint8ClampedArray, clr?: Uint8Array) {
   const fo = new THREE.Color(FOREST).getHex(),
     pk = new THREE.Color(GRASS[0]).getHex(),
     at: number[][] = [],
@@ -760,6 +788,7 @@ function trees(c: Chunk, d: Uint8ClampedArray) {
         py = Math.min(TEXC - 1, Math.floor(y + (hash(Y, X) - 0.5) * G)),
         i = (py * TEXC + px) * 4,
         k = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
+      if (clr?.[py * TEXC + px]) continue; // not on a road or the route
       if (k === fo || (k === pk && hash(X + 7, Y) < 0.17)) at.push([px, py, hash(X, Y + 3)]);
     }
   return treeMesh(c, at);
@@ -778,7 +807,7 @@ function treeMesh(c: Chunk, at: number[][]) {
       gy = (c.ty + py / TEXC) / NZ,
       [x, z] = mXZ(gx, gy),
       s = 0.7 + h * 0.7;
-    m4.compose(sv.set(x, ySample(c, gx, gy), z), q.setFromAxisAngle(up, h * 6.3), new THREE.Vector3(s, s, s));
+    m4.compose(sv.set(x, yTri(c, gx, gy), z), q.setFromAxisAngle(up, h * 6.3), new THREE.Vector3(s, s, s));
     m.setMatrixAt(n, m4);
     m.setColorAt(n, cc.setHSL(0.25 + h * 0.07, 0.35 + h * 0.15, 0.13 + hash(px, py) * 0.07));
     c.props?.push({m, i: n, x, z});
@@ -787,13 +816,15 @@ function treeMesh(c: Chunk, at: number[][]) {
 }
 
 /** Filler blocks of flats: on residential land (and painted URBAN: no park, water or road over it) where Overture has
-    no building, a house on each lot of a grid
-    turned to the chunk's main street direction (like the street grid), a tree on some lots; none on a road or within
-    a few metres of a real building. */
+    no building, a block on each lot of a grid turned to the chunk's main street direction (like the street grid), a
+    tree on some lots. The whole footprint and a margin round it must be clear: no road or rail (nor 12 m from one),
+    no building, not on the trip's route; not on a slope steeper than half a unit across it; seated at its lowest
+    corner, so it never floats (its walls go on below the ground). */
 function houses(c: Chunk, pt: Painted, roads: Feat[]) {
   const d = pt.px,
     occ = pt.occ!,
     res = pt.res!,
+    clr = pt.clr,
     urban = new THREE.Color(URBAN).getHex();
   c.free = pt.free;
   // the streets' main direction, modulo 90°
@@ -813,12 +844,30 @@ function houses(c: Chunk, pt: Painted, roads: Feat[]) {
   const th = Math.atan2(ss, sc) / 4,
     ux = Math.cos(th),
     uy = Math.sin(th),
+    pu = TEXC / (chunkM() / M), // px per unit
     built = (x: number, y: number) => {
       const X = Math.round(x),
         Y = Math.round(y);
       if (X < 0 || Y < 0 || X >= TEXC || Y >= TEXC) return false;
-      const i = (Y * TEXC + X) * 4;
-      return !occ[Y * TEXC + X] && res[Y * TEXC + X] && ((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]) === urban;
+      const i = Y * TEXC + X;
+      return !occ[i] && !clr?.[i] && res[i] && ((d[i * 4] << 16) | (d[i * 4 + 1] << 8) | d[i * 4 + 2]) === urban;
+    },
+    gm = (x: number, y: number) => [(c.tx + x / TEXC) / NZ, (c.ty + y / TEXC) / NZ],
+    // a block's footprint (half sides a, b px along the grid's axes, turned a quarter if q) and 4 m round it: clear,
+    // looked at every 4 m (half a px); and its corners' heights
+    fits = (x: number, y: number, q: boolean) => {
+      const [a, b] = q ? [0.9 * pu + 0.5, 1.2 * pu + 0.5] : [1.2 * pu + 0.5, 0.9 * pu + 0.5];
+      for (let i = -a; i <= a + 1e-6; i += Math.max(0.5, a / 4))
+        for (let j = -b; j <= b + 1e-6; j += Math.max(0.5, b / 4))
+          if (!built(x + i * ux - j * uy, y + i * uy + j * ux)) return null;
+      const ys = [
+        [-a, -b],
+        [a, -b],
+        [a, b],
+        [-a, b]
+      ].map(([i, j]) => yTri(c, ...(gm(x + i * ux - j * uy, y + i * uy + j * ux) as [number, number])));
+      const lo = Math.min(...ys);
+      return Math.max(...ys) - lo > 0.5 ? null : lo;
     },
     hs: number[][] = [],
     ts: number[][] = [],
@@ -831,19 +880,13 @@ function houses(c: Chunk, pt: Painted, roads: Feat[]) {
       const X = c.tx * TEXC + x,
         Y = c.ty * TEXC + y,
         h = hash(X, Y);
-      // the lot and its corners: built-up land, no road, no building
-      if (
-        ![
-          [0, 0],
-          [1, 0],
-          [-1, 0],
-          [0, 1],
-          [0, -1]
-        ].every(([i, j]) => built(x + 2 * (i * ux - j * uy), y + 2 * (i * uy + j * ux)))
-      )
+      if (h >= 0.9 || !built(x, y)) continue;
+      if (h < 0.12) {
+        ts.push([x, y, hash(Y, X)]);
         continue;
-      if (h < 0.12) ts.push([x, y, hash(Y, X)]);
-      else if (h < 0.9) hs.push([x, y, h]);
+      }
+      const lo = fits(x, y, h > 0.5);
+      if (lo !== null) hs.push([x, y, h, lo]);
     }
   const out: THREE.Object3D[] = treeMesh(c, ts),
     m4 = new THREE.Matrix4(),
@@ -856,16 +899,11 @@ function houses(c: Chunk, pt: Painted, roads: Feat[]) {
     const mine = hs.filter(([, , h]) => Math.floor(hash(h, 9) * 3) + (hash(h * 977, 3) < 0.3 ? 3 : 0) === k);
     if (!mine.length) return;
     const m = new THREE.InstancedMesh(geo, bldMats, mine.length);
-    mine.forEach(([px, py, h], n) => {
-      const gx = (c.tx + px / TEXC) / NZ,
-        gy = (c.ty + py / TEXC) / NZ,
+    mine.forEach(([px, py, h, lo], n) => {
+      const [gx, gy] = gm(px, py),
         [x, z] = mXZ(gx, gy);
       // along the street or across it; the mesh's y-rotation turns +x towards -z for +angle (z is south)
-      m4.compose(
-        sv.set(x, ySample(c, gx, gy), z),
-        q.setFromAxisAngle(up, -th + (h > 0.5 ? Math.PI / 2 : 0)),
-        sc3.set(1, 1, 1)
-      );
+      m4.compose(sv.set(x, lo, z), q.setFromAxisAngle(up, -th + (h > 0.5 ? Math.PI / 2 : 0)), sc3.set(1, 1, 1));
       m.setMatrixAt(n, m4);
       m.setColorAt(n, cc.setScalar(0.9 + hash(h, 7) * 0.1));
       c.props?.push({m, i: n, x, z});
@@ -873,6 +911,23 @@ function houses(c: Chunk, pt: Painted, roads: Feat[]) {
     out.push(m);
   });
   return out;
+}
+
+/** A chunk's draped ground (from the painter): its shapes laid on its triangles, a draw per layer. */
+function drapeMesh(pt: Painted) {
+  if (!pt.pos?.length) return [];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pt.pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(pt.nrm!, 3, true));
+  g.setAttribute('color', new THREE.BufferAttribute(pt.col!, 3, true));
+  let a = 0;
+  pt.grp!.forEach((b, k) => {
+    if (b > a) g.addGroup(a, b - a, Math.min(k, drapeMats.length - 1));
+    a = b;
+  });
+  const m = new THREE.Mesh(g, drapeMats);
+  m.renderOrder = 1;
+  return [m];
 }
 
 /** A chunk's ground mesh: (SEG+1)² vertices on the relief, and a skirt hanging from its edges that hides the gaps
@@ -967,7 +1022,8 @@ function town(c: Chunk, blds: Feat[], roads: Feat[]) {
       // whole floors, so the rows of windows fit
       floors = Math.max(1, Math.round(Number(f.p.height) / 3 || Number(f.p.num_floors) || 3 + Math.floor(hv * 3))),
       ht = floors * FLOOR,
-      y0 = ySample(c, m[0], m[1]) - 0.3,
+      // seated at its lowest corner: on a slope its walls go on into the ground, never over it
+      y0 = Math.min(...Array.from({length: n}, (_, i) => yTri(c, m[i * 2], m[i * 2 + 1]))) - 0.3,
       y1 = y0 + 0.3 + ht,
       b = -0.3 / FLOOR;
     const wall = new THREE.Color(WALL[Math.floor(hv * 97) % WALL.length]),
@@ -1031,7 +1087,7 @@ function town(c: Chunk, blds: Feat[], roads: Feat[]) {
             gy = ay + ((l[i + 1] - ay) * j) / steps;
           if (!mine(gx, gy)) continue;
           const [x, z] = mXZ(gx, gy);
-          glow(x, ySample(c, gx, gy) + 0.5, z, GLOW[1]);
+          glow(x, yTri(c, gx, gy) + 0.5, z, GLOW[1]);
         }
       }
   }
@@ -1046,7 +1102,7 @@ function town(c: Chunk, blds: Feat[], roads: Feat[]) {
       nx = ((z2 - z1) / len) * (wd / 2 + 1),
       nz = (-(x2 - x1) / len) * (wd / 2 + 1),
       steps = Math.max(2, Math.round(len / 6)),
-      y = ySample(c, mx, my) + 0.3;
+      y = yTri(c, mx, my) + 0.3;
     for (let j = 0; j <= steps; j++) {
       const t = j / steps,
         x = x1 + (x2 - x1) * t,
@@ -1153,6 +1209,39 @@ async function level(c: Chunk, h: Float32Array) {
   }
 }
 
+/** The trip's road route over a chunk (and 100 m round it), in mercator lines: no filler blocks or trees on it. */
+function routeNear(c: Chunk) {
+  const v = view(),
+    r = v.route && road(...v.route, v.alt);
+  if (!r || r === 'wait') return undefined;
+  const m = 100 / chunkM(),
+    inside = ([gx, gy]: number[]) =>
+      gx * NZ > c.tx - m && gx * NZ < c.tx + 1 + m && gy * NZ > c.ty - m && gy * NZ < c.ty + 1 + m,
+    out: number[][] = [];
+  let run: number[] = [],
+    prev: number[] | null = null;
+  for (const [la, lo] of r.pts) {
+    const p = llM(la, lo);
+    // a segment over the chunk: its box over the chunk's (long straight segments cross it with no point in it)
+    if (
+      prev &&
+      inside([
+        clamp((c.tx + 0.5) / NZ, Math.min(p[0], prev[0]), Math.max(p[0], prev[0])),
+        clamp((c.ty + 0.5) / NZ, Math.min(p[1], prev[1]), Math.max(p[1], prev[1]))
+      ])
+    ) {
+      if (!run.length) run.push(...prev);
+      run.push(...p);
+    } else if (run.length) {
+      out.push(run);
+      run = [];
+    }
+    prev = p;
+  }
+  if (run.length) out.push(run);
+  return out.length ? out : undefined;
+}
+
 /** Fetch and build one chunk. The airport's layout (Overture base at z13, heavy) only near the airport. */
 /** Failed loads per chunk: a chunk whose data fails is dropped and asked again (a transient error would leave it bare
     for good); after FAILS tries it is built with what came (no network: flat land) and asked again every 20 s. */
@@ -1185,20 +1274,33 @@ async function load(c: Chunk) {
   if (c.gone || key !== city) return;
   const all = roads.flat(),
     t13 = `${Z}/${c.tx}/${c.ty}`,
+    Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF),
+    // a full chunk's ground is also draped as shapes (sharp up close); the painter needs its place in the scene
+    vec: Drape | undefined = c.lite
+      ? undefined
+      : {
+          Y,
+          xs: Float32Array.from({length: SEG + 1}, (_, i) => mXZ((c.tx + i / SEG) / NZ, 0)[0]),
+          zs: Float32Array.from({length: SEG + 1}, (_, i) => mXZ(0, (c.ty + i / SEG) / NZ)[1]),
+          cw: chunkM() / M / SEG
+        },
     pt = await raster(
       c,
       h,
       [`base/${Z - 1}/${c.tx >> 1}/${c.ty >> 1}`],
       [0, 1, 2, 3].map(i => `transportation/${Z + 1}/${c.tx * 2 + (i & 1)}/${c.ty * 2 + (i >> 1)}`),
       nearAp ? [`base/${t13}`] : [],
-      [`buildings/${t13}`]
+      [`buildings/${t13}`],
+      vec,
+      routeNear(c)
     );
   if (c.gone || key !== city) return;
-  c.Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF);
+  c.Y = Y;
   bottom = Math.min(bottom, ...c.Y);
   c.objs = [
     ground(c, texOf(pt)),
-    ...trees(c, pt.px),
+    ...drapeMesh(pt),
+    ...trees(c, pt.px, pt.clr),
     ...houses(c, pt, all),
     ...town(c, blds, all),
     ...(c.lite ? [] : streets(c, roads))
@@ -1268,6 +1370,38 @@ function link(lanes: Lane[]) {
     }
 }
 
+/** A line (mercator) laid on a chunk's ground: x, y (+ lift), z, with a point wherever it crosses a cell's side or
+    diagonal, so it bends with the ground's triangles and does not cut through them. */
+function drapeLine(c: Chunk, l: ArrayLike<number>, lift: number) {
+  const N = 2 ** c.z,
+    out: number[] = [],
+    put = (u: number, v: number) => {
+      const [x, z] = mXZ((c.tx + u / SEG) / N, (c.ty + v / SEG) / N);
+      out.push(x, tri(c.Y!, u, v) + lift, z);
+    };
+  let au = 0,
+    av = 0;
+  for (let i = 0; i < l.length; i += 2) {
+    const bu = (l[i] * N - c.tx) * SEG,
+      bv = (l[i + 1] * N - c.ty) * SEG;
+    if (i) {
+      const ts: number[] = [],
+        cross = (a: number, b: number) => {
+          for (let k = Math.ceil(Math.min(a, b)); k < Math.max(a, b); k++) if (a !== b) ts.push((k - a) / (b - a));
+        };
+      cross(au, bu);
+      cross(av, bv);
+      cross(au + av, bu + bv);
+      ts.sort((a, b) => a - b);
+      for (const t of ts) if (t > 1e-6 && t < 1 - 1e-6) put(au + (bu - au) * t, av + (bv - av) * t);
+    }
+    put(bu, bv);
+    au = bu;
+    av = bv;
+  }
+  return out;
+}
+
 function streets(c: Chunk, roads: Feat[][]) {
   const pos: number[] = [],
     col: number[] = [],
@@ -1285,15 +1419,12 @@ function streets(c: Chunk, roads: Feat[][]) {
       if (f.type !== 2 || f.p.subtype !== 'road' || !w) continue;
       k.set(cl === 'motorway' || cl === 'trunk' ? HIGHWAY : ROAD);
       const hw = w / M / 2,
-        lift = 0.3 + w / 300; // wider roads over narrower ones where they cross
+        lift = 0.05 + w / 1000; // wider roads over narrower ones where they cross
       for (const l of f.g) {
-        const p: number[] = [],
+        const p = drapeLine(c, l, lift),
           s = [0];
-        for (let i = 0; i < l.length; i += 2) {
-          const [x, z] = mXZ(l[i], l[i + 1]);
-          p.push(x, yBi(c, l[i], l[i + 1]) + lift, z);
-          if (i) s.push(s[s.length - 1] + Math.hypot(x - p[p.length - 6], z - p[p.length - 4]));
-        }
+        for (let i = 3; i < p.length; i += 3)
+          s.push(s[s.length - 1] + Math.hypot(p[i] - p[i - 3], p[i + 2] - p[i - 1]));
         for (let i = 3; i < p.length; i += 3) {
           const ax = p[i - 3],
             ay = p[i - 2],
@@ -1336,7 +1467,9 @@ function streets(c: Chunk, roads: Feat[][]) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(idx);
-    out.push(new THREE.Mesh(g, roadMat));
+    const m = new THREE.Mesh(g, roadMat);
+    m.renderOrder = 2; // over the draped ground, which leaves no depth of its own
+    out.push(m);
   }
   // at most 1500 a chunk, spread over all of it
   const keep = cars.filter((_, i) => i % Math.ceil(cars.length / 1500) === 0),
@@ -1755,40 +1888,63 @@ function tags(v: View) {
     })
     .join('');
 }
-/** A route on the route overlay (sized and cleared by the globe's drawRoute): amber dashes, like on the globe, up
-    to the haze. */
 type At = ReturnType<typeof along>;
-/** A route (scene units) on the route overlay (sized and cleared by the globe's drawRoute), up to the haze: amber
-    dashes, like on the globe; with a truck on it, white behind it and a gap around it so the line doesn't cover it. */
-function drawRoad(xz: number[][], gap?: [At, At]) {
-  const c = $('route') as HTMLCanvasElement,
-    x = c.getContext('2d')!,
-    R = reach() * 0.7,
-    run = (line: number[][], col: string, dash: number[]) => {
-      x.beginPath();
-      x.setLineDash(dash);
-      x.strokeStyle = col;
-      let pen = false;
-      for (const [px, pz] of line) {
-        tmp.set(px, yAt(px, pz) + 0.3, pz).project(cam);
-        if (Math.hypot(px - O.x, pz - O.z) > R || tmp.z > 1) {
-          pen = false;
+let routeT = 0; // when the route on the ground was last laid
+/** A route (scene units) laid on the ground out to the haze, as a thin ribbon (as wide on screen near or far)
+    hidden by what stands in front of it: amber dashes, like on the globe; with a truck on it, white
+    behind it and a gap around it so the line doesn't cover it. Laid again every 150 ms (it follows the camera). */
+function layRoute(xz: number[][], gap?: [At, At]) {
+  const now = performance.now();
+  if (now - routeT < 150) return;
+  routeT = now;
+  const R = reach() * 0.7,
+    cp = cam.position,
+    dash = clamp(O.d * 0.03, 2, 40),
+    pos: number[] = [],
+    col: number[] = [],
+    run = (line: number[][], white: boolean) => {
+      let s = 0;
+      for (let i = 1; i < line.length; i++) {
+        const [ax, az] = line[i - 1],
+          [bx, bz] = line[i],
+          len = Math.hypot(bx - ax, bz - az),
+          n = Math.ceil(len / 4);
+        if (!len || (Math.hypot(ax - O.x, az - O.z) > R && Math.hypot(bx - O.x, bz - O.z) > R)) {
+          s += len;
           continue;
         }
-        const sx = ((tmp.x + 1) / 2) * c.width,
-          sy = ((1 - tmp.y) / 2) * c.height;
-        if (pen) x.lineTo(sx, sy);
-        else x.moveTo(sx, sy);
-        pen = true;
+        const ux = (bx - ax) / len,
+          uz = (bz - az) / len;
+        for (let k = 0; k < n; k++) {
+          const s0 = s + (len * k) / n;
+          if (!white && Math.floor(s0 / dash) % 2) continue;
+          const x0 = ax + ((bx - ax) * k) / n,
+            z0 = az + ((bz - az) * k) / n,
+            x1 = ax + ((bx - ax) * (k + 1)) / n,
+            z1 = az + ((bz - az) * (k + 1)) / n;
+          if (Math.hypot(x0 - O.x, z0 - O.z) > R) continue;
+          const y0 = yAt(x0, z0) + 0.12,
+            y1 = yAt(x1, z1) + 0.12,
+            // as wide on screen near and far: half a width ∝ the distance from the camera
+            hw = Math.hypot(x0 - cp.x, y0 - cp.y, z0 - cp.z) * 0.0018,
+            dx = ux * hw,
+            dz = uz * hw;
+          pos.push(x0 - dz, y0, z0 + dx, x1 - dz, y1, z1 + dx, x1 + dz, y1, z1 - dx);
+          pos.push(x0 - dz, y0, z0 + dx, x1 + dz, y1, z1 - dx, x0 + dz, y0, z0 - dx);
+          for (let q = 0; q < 6; q++) col.push(...(white ? [1, 1, 1] : [0.965, 0.72, 0.235]));
+        }
+        s += len;
       }
-      x.stroke();
     };
-  x.lineWidth = 2;
-  x.lineJoin = 'round';
-  if (!gap) return run(xz, '#f6b83c', [4, 3]);
-  const [b, a] = gap;
-  run([[a.x, a.z], ...xz.slice(a.i + 1)], '#f6b83c', [4, 3]);
-  run([...xz.slice(0, b.i + 1), [b.x, b.z]], '#ffffff', []);
+  if (!gap) run(xz, false);
+  else {
+    const [b, a] = gap;
+    run([[a.x, a.z], ...xz.slice(a.i + 1)], false);
+    run([...xz.slice(0, b.i + 1), [b.x, b.z]], true);
+  }
+  const g = routeMesh.geometry;
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
 }
 
 let path: {pts: number[][]; key: string; xz: number[][]; cum: number[]} | null = null, // the route in scene units
@@ -1875,7 +2031,7 @@ export function frameSite() {
     face = isNaN(face)
       ? t.yaw
       : face + Math.atan2(Math.sin(t.yaw - face), Math.cos(t.yaw - face)) * Math.min(1, dt * 8);
-    truck.position.set(x, yAt(x, z) + 0.45, z); // on the road ribbon (lift 0.3 + width)
+    truck.position.set(x, yAt(x, z) + 0.1, z); // on the road ribbon (just over the ground)
     truck.rotation.y = -face;
     truck.scale.setScalar(g);
     cabMat.color.set(LIVERIES[G.livery].c);
@@ -1920,7 +2076,8 @@ export function frameSite() {
   sun.target.position.set(O.x, 0, O.z);
   sun.position.set(O.x - 450, 750, O.z + 300);
   renderer.setClearColor(skyC);
+  routeMesh.visible = !!pts && siteReady();
+  if (routeMesh.visible) layRoute(xzOf(pts!).xz, gap);
   renderer.render(scene, cam);
-  if (pts && siteReady()) drawRoad(xzOf(pts).xz, gap);
   $('tags').innerHTML = siteReady() ? tags(v) : '';
 }

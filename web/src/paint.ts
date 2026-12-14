@@ -2,7 +2,7 @@
    Overture features, and the masks its trees, filler blocks and facilities are read from. Run in a pool of web
    workers by site.ts (painting and reading back 512 px canvases was most of a chunk's build). Also the map's
    numbers and palette, shared by both. */
-import {Color} from 'three';
+import {Color, ShapeUtils, Vector2} from 'three';
 import {VectorTile} from '@mapbox/vector-tile';
 import {PbfReader} from 'pbf';
 
@@ -93,7 +93,8 @@ export const M = 10, // metres per scene unit
     unclassified: 10,
     living_street: 9,
     unknown: 9,
-    service: 6
+    service: 6,
+    track: 5 // (no cars: dirt roads a truck's route may take)
   },
   MAIN = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'], // streetlights
   HIGHWAY = '#6e6a62',
@@ -134,7 +135,12 @@ export type Job = {
   pxM: number;
   seed: number;
   blds: string[] | null;
+  vec?: Drape; // a chunk within reach: its ground as draped shapes too
+  route?: number[][]; // the trip's road route near it (mercator lines): no filler blocks or trees on it
 };
+/** A chunk's place in the scene, for its draped ground: its (SEG+1)² vertex heights, their x (per column) and z (per
+    row), units, and a cell's side, units (the normals, as ground() makes them). */
+export type Drape = {Y: Float32Array; xs: Float32Array; zs: Float32Array; cw: number};
 /** The painted ground (RGBA, top row first), its mean colour (0-1) and, for a chunk: per pixel, what stops the
     facilities there (LOT_NO index + 1, 4 = a building, 0 = free), real buildings with a margin and residential land. */
 export type Painted = {
@@ -144,6 +150,13 @@ export type Painted = {
   free?: Uint8Array;
   occ?: Uint8Array;
   res?: Uint8Array;
+  clr?: Uint8Array; // roads and rails with a margin, and the trip's route: no filler blocks or trees
+  // the draped ground (see drape()): triangles in scene units, their normals and colours
+  pos?: Float32Array;
+  nrm?: Int8Array;
+  col?: Uint8Array;
+  grp?: number[]; // where each of its layers ends, in vertices (drawn each a little over the one before)
+  show?: Uint8ClampedArray; // a draped chunk's texture: the ground without its roads (they are ribbons of their own)
   err?: string;
 };
 
@@ -154,6 +167,269 @@ export const hash = (x: number, y: number) => {
   const s = Math.sin((x + seed) * 127.1 + (y + seed * 0.7) * 311.7) * 43758.5453;
   return s - Math.floor(s);
 };
+
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+/** Ground height at grid point (u, v) (0-SEG) of a chunk's vertex heights Y: on the plane of the mesh triangle there
+    (ground() splits each cell along its (0, 1)-(1, 0) diagonal), so what is draped lies on the mesh. */
+export function tri(Y: ArrayLike<number>, u: number, v: number) {
+  u = clamp(u, 0, SEG);
+  v = clamp(v, 0, SEG);
+  const W = SEG + 1,
+    i = Math.min(Math.floor(u), SEG - 1),
+    j = Math.min(Math.floor(v), SEG - 1),
+    fu = u - i,
+    fv = v - j,
+    h01 = Y[(j + 1) * W + i],
+    h10 = Y[j * W + i + 1];
+  if (fu + fv <= 1) {
+    const h00 = Y[j * W + i];
+    return h00 + fu * (h10 - h00) + fv * (h01 - h00);
+  }
+  const h11 = Y[(j + 1) * W + i + 1];
+  return h11 + (1 - fu) * (h01 - h11) + (1 - fv) * (h10 - h11);
+}
+/** Smooth normals of a chunk's vertex heights, from the relief alone; cw: a cell's side, units. */
+export function normals(Y: ArrayLike<number>, cw: number) {
+  const W = SEG + 1,
+    n = new Float32Array(W * W * 3),
+    h = (r: number, c: number) => Y[clamp(r, 0, SEG) * W + clamp(c, 0, SEG)];
+  for (let r = 0; r <= SEG; r++)
+    for (let c = 0; c <= SEG; c++) {
+      const gx = (h(r, c + 1) - h(r, c - 1)) / ((Math.min(c + 1, SEG) - Math.max(c - 1, 0)) * cw),
+        gz = (h(r + 1, c) - h(r - 1, c)) / ((Math.min(r + 1, SEG) - Math.max(r - 1, 0)) * cw),
+        l = Math.hypot(gx, 1, gz);
+      n.set([-gx / l, 1 / l, -gz / l], (r * W + c) * 3);
+    }
+  return n;
+}
+
+/** A polygon ([u, v, u, v…]) cut to the side of the line a·u + b·v = k where a·u + b·v ≤ k (Sutherland-Hodgman). */
+function half(p: number[], a: number, b: number, k: number) {
+  const o: number[] = [],
+    n = p.length;
+  for (let i = 0; i < n; i += 2) {
+    const j = (i + 2) % n,
+      dp = a * p[i] + b * p[i + 1] - k,
+      dq = a * p[j] + b * p[j + 1] - k;
+    if (dp <= 0) o.push(p[i], p[i + 1]);
+    if ((dp < 0 && dq > 0) || (dp > 0 && dq < 0)) {
+      const t = dp / (dp - dq);
+      o.push(p[i] + (p[j] - p[i]) * t, p[i + 1] + (p[j + 1] - p[i + 1]) * t);
+    }
+  }
+  return o;
+}
+
+/** A chunk's ground as flat coloured shapes laid on its relief mesh (sharp at any distance, where a texture is a
+    blur of pixels): Overture's land cover and use, water and the airport, then OurAirports runways, in the order the
+    painter draws them (drawn in that order over the ground, see site.ts). Each triangle is cut to the mesh's cells
+    and their diagonals, so every piece lies on one triangle of the mesh. Roads are ribbons of their own (site.ts). */
+function drape(j: Job, base: Feat[], infra: Feat[]) {
+  const {Y, xs, zs, cw} = j.vec!,
+    W = SEG + 1,
+    N = 2 ** j.z,
+    gn = normals(Y, cw),
+    gm = SEG / (TEXC / j.pxM), // grid units per metre
+    pos: number[] = [],
+    nrm: number[] = [],
+    col: number[] = [],
+    grp: number[] = [], // where each layer ends, in vertices
+    k = new Color(),
+    rgb = [0, 0, 0],
+    U = (gx: number) => (gx * N - j.tx) * SEG,
+    V = (gy: number) => (gy * N - j.ty) * SEG,
+    // a point of cell (i, jj), its lower (A) or upper (B) triangle: its place, height and normal
+    put = (u: number, v: number, i: number, jj: number, up: boolean) => {
+      const fu = u - i,
+        fv = v - jj,
+        a = jj * W + i,
+        b10 = a + 1,
+        b01 = a + W,
+        c0 = up ? a + W + 1 : a, // the triangle's third corner: (1, 1) or (0, 0)
+        y = up
+          ? Y[c0] + (1 - fu) * (Y[b01] - Y[c0]) + (1 - fv) * (Y[b10] - Y[c0])
+          : Y[a] + fu * (Y[b10] - Y[a]) + fv * (Y[b01] - Y[a]),
+        w0 = up ? fu + fv - 1 : 1 - fu - fv,
+        w1 = up ? 1 - fv : fu, // the (1, 0) corner
+        w2 = up ? 1 - fu : fv; // the (0, 1) corner
+      pos.push(xs[i] + fu * (xs[i + 1] - xs[i]), y, zs[jj] + fv * (zs[jj + 1] - zs[jj]));
+      for (let q = 0; q < 3; q++) nrm.push((gn[c0 * 3 + q] * w0 + gn[b10 * 3 + q] * w1 + gn[b01 * 3 + q] * w2) * 127);
+      col.push(rgb[0], rgb[1], rgb[2]);
+    },
+    // a convex piece within cell (i, jj): a fan of triangles facing up
+    piece = (p: number[], i: number, jj: number, up: boolean) => {
+      for (let q = 4; q < p.length; q += 2) {
+        const s = (p[q - 1] - p[1]) * (p[q] - p[0]) - (p[q - 2] - p[0]) * (p[q + 1] - p[1]);
+        if (Math.abs(s) < 1e-9) continue;
+        const [b, c] = s > 0 ? [q - 2, q] : [q, q - 2];
+        put(p[0], p[1], i, jj, up);
+        put(p[b], p[b + 1], i, jj, up);
+        put(p[c], p[c + 1], i, jj, up);
+      }
+    },
+    // a triangle ([u, v] × 3), cut to the cells it covers and their diagonals
+    cells = (t: number[]) => {
+      const v0 = Math.max(0, Math.floor(Math.min(t[1], t[3], t[5]))),
+        v1 = Math.min(SEG - 1, Math.ceil(Math.max(t[1], t[3], t[5])) - 1);
+      for (let jj = v0; jj <= v1; jj++) {
+        const row = half(half(t, 0, -1, -jj), 0, 1, jj + 1);
+        if (row.length < 6) continue;
+        let lo = Infinity,
+          hi = -Infinity;
+        for (let q = 0; q < row.length; q += 2) {
+          lo = Math.min(lo, row[q]);
+          hi = Math.max(hi, row[q]);
+        }
+        for (let i = Math.max(0, Math.floor(lo)); i <= Math.min(SEG - 1, Math.ceil(hi) - 1); i++) {
+          const c = half(half(row, -1, 0, -i), 1, 0, i + 1);
+          if (c.length < 6) continue;
+          const d = i + jj + 1,
+            a = half(c, 1, 1, d),
+            b = half(c, -1, -1, -d);
+          if (a.length >= 6) piece(a, i, jj, false);
+          if (b.length >= 6) piece(b, i, jj, true);
+        }
+      }
+    },
+    // wholly off the chunk
+    off = (p: number[]) => {
+      let a = Infinity,
+        b = -Infinity,
+        c = Infinity,
+        d = -Infinity;
+      for (let q = 0; q < p.length; q += 2) {
+        a = Math.min(a, p[q]);
+        b = Math.max(b, p[q]);
+        c = Math.min(c, p[q + 1]);
+        d = Math.max(d, p[q + 1]);
+      }
+      return b <= 0 || a >= SEG || d <= 0 || c >= SEG;
+    },
+    box = (p: number[]) => half(half(half(half(p, 1, 0, SEG), -1, 0, 0), 0, 1, SEG), 0, -1, 0),
+    v2 = (p: number[]) => Array.from({length: p.length / 2}, (_, q) => new Vector2(p[q * 2], p[q * 2 + 1])),
+    tint = (hex: string) => {
+      k.set(hex);
+      rgb[0] = k.r * 255;
+      rgb[1] = k.g * 255;
+      rgb[2] = k.b * 255;
+    },
+    // an outer ring and its holes, cut to the chunk and triangulated
+    shape = (ex: number[], holes: number[][]) => {
+      ex = box(ex);
+      if (ex.length < 6) return;
+      const pts = v2(ex),
+        hv = holes
+          .filter(h => !off(h))
+          .map(box)
+          .filter(h => h.length >= 6)
+          .map(v2),
+        all = [...pts, ...hv.flat()];
+      for (const [a, b, c] of ShapeUtils.triangulateShape(pts, hv))
+        cells([all[a].x, all[a].y, all[b].x, all[b].y, all[c].x, all[c].y]);
+    },
+    // polygon features: their rings in grid units, outer rings with their holes (the sign of the area tells them apart)
+    fill = (fs: Feat[], colour: (f: Feat) => string | undefined) => {
+      for (const f of fs) {
+        const hex = f.type === 3 && colour(f);
+        if (!hex) continue;
+        tint(hex);
+        let sign = 0,
+          ex: number[] | null = null,
+          holes: number[][] = [];
+        for (const g of f.g) {
+          const p: number[] = [];
+          for (let q = 0; q < g.length; q += 2) p.push(U(g[q]), V(g[q + 1]));
+          if (p.length > 2 && p[0] === p[p.length - 2] && p[1] === p[p.length - 1]) p.length -= 2; // closed: once
+          let area = 0;
+          for (let q = 0; q < p.length; q += 2) {
+            const r = (q + 2) % p.length;
+            area += p[q] * p[r + 1] - p[r] * p[q + 1];
+          }
+          if (p.length < 6 || !area) continue;
+          sign ||= Math.sign(area);
+          if (Math.sign(area) === sign) {
+            if (ex) shape(ex, holes);
+            ex = off(p) ? null : p;
+            holes = [];
+          } else if (ex) holes.push(p);
+        }
+        if (ex) shape(ex, holes);
+      }
+    },
+    // a line of the given width (m) as quads, half a width longer at each end (covers the joints)
+    quads = (l: ArrayLike<number>, w: number) => {
+      const hw = (w * gm) / 2;
+      for (let q = 2; q < l.length; q += 2) {
+        const au = U(l[q - 2]),
+          av = V(l[q - 1]),
+          bu = U(l[q]),
+          bv = V(l[q + 1]),
+          len = Math.hypot(bu - au, bv - av) || 1,
+          du = ((bu - au) / len) * hw,
+          dv = ((bv - av) / len) * hw,
+          p = [
+            au - du + dv,
+            av - dv - du,
+            bu + du + dv,
+            bv + dv - du,
+            bu + du - dv,
+            bv + dv + du,
+            au - du - dv,
+            av - dv + du
+          ];
+        if (off(p)) continue;
+        cells(p.slice(0, 6));
+        cells([p[0], p[1], p[4], p[5], p[6], p[7]]);
+      }
+    },
+    line = (fs: Feat[], how: (f: Feat) => [string, number] | undefined) => {
+      for (const f of fs) {
+        const h = f.type === 2 && how(f);
+        if (!h) continue;
+        tint(h[0]);
+        for (const g of f.g) quads(g, h[1]);
+      }
+    },
+    sub = (f: Feat) => String(f.p.subtype),
+    cls = (f: Feat) => String(f.p.class);
+  const end = () => grp.push(pos.length / 3);
+  fill(base, f => (f.layer === 'land_cover' ? COVER[sub(f)] : undefined));
+  end();
+  fill(base, f => (f.layer === 'land_use' ? USE[sub(f)] : undefined));
+  end();
+  fill(base, f => (f.layer === 'water' ? SEA[f.p.subtype === 'ocean' ? 1 : 2] : undefined));
+  line(base, f => (f.layer === 'water' ? [SEA[2], f.p.subtype === 'river' ? 40 : 12] : undefined));
+  end();
+  fill(infra, f => (f.p.subtype === 'airport' && /apron|helipad/.test(cls(f)) ? APRON : undefined));
+  end();
+  line(infra, f => (/taxi/.test(cls(f)) ? [APRON, 23] : f.p.class === 'runway' ? [RUNWAY, 60] : undefined));
+  end();
+  // OurAirports runways: dark strip, dashed white centreline (dashes as long as the runway is wide)
+  for (const w of j.rw) {
+    tint(RUNWAY);
+    quads(w.slice(0, 4), w[4]);
+  }
+  end();
+  for (const w of j.rw) {
+    tint('#e8e8e8');
+    const n = Math.floor((Math.hypot(w[2] - w[0], w[3] - w[1]) * N * SEG) / (w[4] * gm) / 2);
+    for (let q = 0; q < n; q++) {
+      const a = (q * 2 + 0.5) / (n * 2),
+        b = (q * 2 + 1.5) / (n * 2);
+      quads(
+        [w[0] + (w[2] - w[0]) * a, w[1] + (w[3] - w[1]) * a, w[0] + (w[2] - w[0]) * b, w[1] + (w[3] - w[1]) * b],
+        w[4] / 10
+      );
+    }
+  }
+  end();
+  return {
+    pos: new Float32Array(pos),
+    nrm: Int8Array.from(nrm, Math.round),
+    col: Uint8Array.from(col, Math.round),
+    grp
+  };
+}
 
 /** An Overture tile's features, from its bytes. */
 export function parse(r: ArrayBuffer, z: number, tx: number, ty: number) {
@@ -267,6 +543,8 @@ export function paint(j: Job): Painted {
   fill(base, f => (f.layer === 'land_cover' ? COVER[sub(f)] : f.layer === 'land_use' ? USE[sub(f)] : undefined));
   fill(base, f => (f.layer === 'water' ? SEA[f.p.subtype === 'ocean' ? 1 : 2] : undefined));
   line(base, f => (f.layer === 'water' ? [SEA[2], f.p.subtype === 'river' ? 40 : 12] : undefined));
+  // (a draped chunk shows its roads as ribbons: its texture without them, under the draped shapes)
+  const show = j.vec ? t.getImageData(0, 0, TEXC, TEXC).data : undefined;
   line(roads, f => (f.p.subtype === 'road' && ROADW[cls(f)] ? [ROAD, ROADW[cls(f)]] : undefined));
   if (j.z === FZ) speckle(j, t);
   // the airport: aprons, taxiways, runways (Overture, from OpenStreetMap)
@@ -294,6 +572,7 @@ export function paint(j: Job): Painted {
     rgb = [0, 0, 0];
   for (let i = 0; i < px.length; i += 4) for (let k = 0; k < 3; k++) rgb[k] += px[i + k];
   const out: Painted = {id: j.id, px, rgb: rgb.map(v => v / (TEXC * TEXC * 255))};
+  if (j.vec) Object.assign(out, {show}, drape(j, base, infra));
   if (!j.blds) return out;
   // the masks: real buildings with a margin, and residential land use (not the land cover's urban, which takes in car
   // parks and industry)
@@ -320,6 +599,24 @@ export function paint(j: Job): Painted {
     base.filter(f => f.type === 3 && f.layer === 'land_use' && f.p.subtype === 'residential'),
     false
   );
+  // where filler blocks and trees keep off: roads and rails 12 m each side of them, the trip's route 20 m
+  const o = new OffscreenCanvas(TEXC, TEXC).getContext('2d', {willReadFrequently: true})!;
+  o.strokeStyle = '#fff';
+  o.lineCap = o.lineJoin = 'round';
+  for (const f of roads)
+    if (f.type === 2) {
+      o.lineWidth = ((ROADW[cls(f)] || 8) + 24) * j.pxM;
+      path(o, f.g);
+      o.stroke();
+    }
+  o.lineWidth = 50 * j.pxM;
+  for (const l of j.route || []) {
+    path(o, [Float64Array.from(l)]);
+    o.stroke();
+  }
+  const cd = o.getImageData(0, 0, TEXC, TEXC).data;
+  out.clr = new Uint8Array(TEXC * TEXC);
+  for (let i = 0; i < out.clr.length; i++) out.clr[i] = cd[i * 4 + 3] > 0 ? 1 : 0;
   // where the facilities cannot stand: water, roads, the airport, real buildings
   const no = LOT_NO.map(cs => cs.map(k => new Color(k).getHex()));
   out.free = new Uint8Array(TEXC * TEXC);
@@ -437,7 +734,10 @@ if (typeof document === 'undefined')
       }
       const r = paint(e.data);
       postMessage(r, {
-        transfer: [r.px.buffer, ...[r.free, r.occ, r.res].filter(a => a).map(a => a!.buffer)] as Transferable[]
+        transfer: [
+          r.px.buffer,
+          ...[r.free, r.occ, r.res, r.clr, r.pos, r.nrm, r.col, r.show].filter(a => a).map(a => a!.buffer)
+        ] as Transferable[]
       });
     } catch (err) {
       postMessage({id: e.data.id, err: String(err)});
