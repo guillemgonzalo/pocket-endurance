@@ -1,5 +1,11 @@
 [
   {
+    "v": "2026-12-14.2",
+    "changes": [
+      "Airport truck map: airport tags no longer hide each other, and airports far from the route sit on the map edge with an arrow (tap to pick), so a short route stays big"
+    ]
+  },
+  {
     "v": "2026-12-14.1",
     "changes": [
       "The menu keeps its scroll when you tap an option"
