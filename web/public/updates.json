@@ -1,5 +1,13 @@
 [
   {
+    "v": "2026-12-14.6",
+    "changes": [
+      "The 3D map is sharper: land, water and roads are drawn as shapes on the ground, and the roads follow the hills",
+      "The trip route is drawn on the ground, hidden behind buildings",
+      "Filler blocks keep clear of roads and the route, and no longer float on slopes"
+    ]
+  },
+  {
     "v": "2026-12-14.5",
     "changes": [
       "Transport: the globe glides to frame each part, from its start to its end (the whole trip on Mode)"
