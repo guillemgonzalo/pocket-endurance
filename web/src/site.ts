@@ -209,10 +209,7 @@ const scene = new THREE.Scene(),
   }),
   roofMat = new THREE.MeshLambertMaterial({vertexColors: true}), // plain: a tile texture shimmers from afar
   bldMats = [wallMat, roofMat],
-  // a chunk's draped ground (see drape() in paint.ts): a material per layer, drawn after the ground (renderOrder) and
-  // in layer order without writing depth, so each layer simply paints over the one under it; only the offset over the
-  // ground itself goes through the depth test (a depth offset per layer fought at grazing angles, the near plane
-  // being close to the truck)
+  // a chunk's draped ground (see drape() in paint.ts): a material per layer, drawn in layer order (see FLAT)
   drapeMats = Array.from(
     {length: 8},
     () =>
@@ -224,22 +221,24 @@ const scene = new THREE.Scene(),
         polygonOffsetUnits: -8
       })
   ),
-  // roads: ribbons laid on the ground's triangles, a little over the draped ground
+  // roads: ribbons laid on the ground's triangles, painted over the draped ground (see FLAT)
   roadMat = new THREE.MeshBasicMaterial({
     vertexColors: true,
     side: THREE.DoubleSide,
+    depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -20
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -8
   }),
   // the trip's route on the ground: white behind the truck, amber dashes ahead (hidden by what stands in front)
   routeMat = new THREE.MeshBasicMaterial({
     vertexColors: true,
     side: THREE.DoubleSide,
     fog: false,
+    depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
-    polygonOffsetUnits: -40
+    polygonOffsetUnits: -8
   }),
   routeMesh = new THREE.Mesh(new THREE.BufferGeometry(), routeMat),
   carMat = new THREE.MeshLambertMaterial({vertexColors: true}),
@@ -251,6 +250,12 @@ const scene = new THREE.Scene(),
   houseGeos = [ROOF[0], ROOF[4]].flatMap(r => [3, 4, 5].map(f => gabled(f, r))),
   skyC = new THREE.Color();
 dome.renderOrder = -1;
+/** Draw order of what lies flat on the ground, before anything that stands on it (renderOrder 0: cars, the truck,
+    buildings, trees). The layers over the ground write no depth and only beat the ground itself by a small offset, so
+    each paints over the one before it, and whatever stands on them, drawn after, is never cut by them (a big depth
+    offset pulled the roads over the cars' wheels at grazing angles). */
+const FLAT = {ground: -6, far: -5, drape: -4, road: -3, route: -2};
+floor.renderOrder = FLAT.far;
 // the team's facilities: a factory block with an amber roof, where the player taps (save.base.site)
 const HQ_L = 12, // 120 × 80 m, units
   HQ_W = 8,
@@ -339,7 +344,7 @@ new GLTFLoader().load('models/vehicles/casual/truck.glb', gl => {
   truck.add(m);
 });
 routeMesh.frustumCulled = false; // (laid again as the camera moves)
-routeMesh.renderOrder = 3; // over the roads
+routeMesh.renderOrder = FLAT.route;
 scene.add(sun, sun.target, hemi, dome, floor, hq, ghost, truck, routeMesh);
 scene.fog = fog;
 
@@ -926,7 +931,7 @@ function drapeMesh(pt: Painted) {
     a = b;
   });
   const m = new THREE.Mesh(g, drapeMats);
-  m.renderOrder = 1;
+  m.renderOrder = FLAT.drape;
   return [m];
 }
 
@@ -979,7 +984,7 @@ function ground(c: Chunk, tex: THREE.Texture) {
         stencilZFail: far ? THREE.KeepStencilOp : THREE.ReplaceStencilOp
       })
     );
-  m.renderOrder = far ? 1 : 0;
+  m.renderOrder = far ? FLAT.far : FLAT.ground; // far land after the chunks (stencil)
   return m;
 }
 
@@ -1468,7 +1473,7 @@ function streets(c: Chunk, roads: Feat[][]) {
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(idx);
     const m = new THREE.Mesh(g, roadMat);
-    m.renderOrder = 2; // over the draped ground, which leaves no depth of its own
+    m.renderOrder = FLAT.road;
     out.push(m);
   }
   // at most 1500 a chunk, spread over all of it
@@ -1908,7 +1913,8 @@ function layRoute(xz: number[][], gap?: [At, At]) {
         const [ax, az] = line[i - 1],
           [bx, bz] = line[i],
           len = Math.hypot(bx - ax, bz - az),
-          n = Math.ceil(len / 4);
+          // short pieces near the camera (they follow the ground's folds), longer far away
+          n = Math.ceil(len / clamp(Math.hypot(ax - cp.x, az - cp.z) * 0.01, 0.5, 4));
         if (!len || (Math.hypot(ax - O.x, az - O.z) > R && Math.hypot(bx - O.x, bz - O.z) > R)) {
           s += len;
           continue;
@@ -1923,14 +1929,20 @@ function layRoute(xz: number[][], gap?: [At, At]) {
             x1 = ax + ((bx - ax) * (k + 1)) / n,
             z1 = az + ((bz - az) * (k + 1)) / n;
           if (Math.hypot(x0 - O.x, z0 - O.z) > R) continue;
-          const y0 = yAt(x0, z0) + 0.12,
-            y1 = yAt(x1, z1) + 0.12,
-            // as wide on screen near and far: half a width ∝ the distance from the camera
-            hw = Math.hypot(x0 - cp.x, y0 - cp.y, z0 - cp.z) * 0.0018,
+          // as wide on screen near and far: half a width ∝ the distance from the camera; each corner on the ground
+          // under it (on a slope across the route a corner at the middle's height sank), lifted more far away
+          const far = Math.hypot(x0 - cp.x, yAt(x0, z0) - cp.y, z0 - cp.z),
+            hw = far * 0.0018,
+            lift = 0.1 + far * 0.001,
             dx = ux * hw,
-            dz = uz * hw;
-          pos.push(x0 - dz, y0, z0 + dx, x1 - dz, y1, z1 + dx, x1 + dz, y1, z1 - dx);
-          pos.push(x0 - dz, y0, z0 + dx, x1 + dz, y1, z1 - dx, x0 + dz, y0, z0 - dx);
+            dz = uz * hw,
+            v = (x: number, z: number) => pos.push(x, yAt(x, z) + lift, z);
+          v(x0 - dz, z0 + dx);
+          v(x1 - dz, z1 + dx);
+          v(x1 + dz, z1 - dx);
+          v(x0 - dz, z0 + dx);
+          v(x1 + dz, z1 - dx);
+          v(x0 + dz, z0 - dx);
           for (let q = 0; q < 6; q++) col.push(...(white ? [1, 1, 1] : [0.965, 0.72, 0.235]));
         }
         s += len;
