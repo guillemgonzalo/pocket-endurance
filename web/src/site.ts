@@ -252,8 +252,22 @@ const scene = new THREE.Scene(),
   }),
   carMat = new THREE.MeshLambertMaterial({vertexColors: true}),
   // trees: a faceted crown (like Sebring's), on the forest painted on the ground and here and there in parks
-  treeGeo = new THREE.IcosahedronGeometry(0.6, 0).scale(1, 1.25, 1).translate(0, 0.75, 0),
-  treeMat = new THREE.MeshLambertMaterial(),
+  // on a short trunk: its colour (times the tree's tint) darker than the crown's
+  treeGeo = BufferGeometryUtils.mergeBufferGeometries(
+    [
+      [new THREE.IcosahedronGeometry(0.6, 0).scale(1, 1.25, 1).translate(0, 1.05, 0), 1],
+      [new THREE.CylinderGeometry(0.09, 0.12, 0.5, 5).translate(0, 0.25, 0).toNonIndexed(), 0.45]
+    ].map(([g, k]) => {
+      const b = g as THREE.BufferGeometry;
+      b.deleteAttribute('uv');
+      b.setAttribute(
+        'color',
+        new THREE.BufferAttribute(new Float32Array(b.attributes.position.count * 3).fill(k as number), 3)
+      );
+      return b;
+    })
+  ),
+  treeMat = new THREE.MeshLambertMaterial({vertexColors: true}),
   // filler houses, where the ground is built-up but the map has no buildings: a gabled house with windows
   // all the same footprint, 3 to 5 floors, a tiled or a grey roof
   houseGeos = [ROOF[0], ROOF[4]].flatMap(r => [3, 4, 5].map(f => gabled(f, r))),
