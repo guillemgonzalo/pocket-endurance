@@ -12,6 +12,7 @@ import {
   road,
   roadsOf,
   toAps,
+  transParts,
   tripLeg,
   type LatLon
 } from './data';
@@ -28,8 +29,11 @@ const PX = 2, // screen pixels per map pixel
   TRACE = 1.2; // seconds to trace a leg
 export const routeMapOn = () =>
   !!save.base &&
-  // Transport step: only the air mode's truck parts (3.2 to the airport, 3.4 to Sebring); the rest is the globe
-  ((G.phase === 'paddock' && G.step === 'transport' && G.mode === 'air' && (G.part === 1 || G.part === 3)) ||
+  // Transport step: only the air mode's truck legs (route and company parts); the rest is the globe
+  ((G.phase === 'paddock' &&
+    G.step === 'transport' &&
+    G.mode === 'air' &&
+    [0, 2].includes(transParts()[G.part]?.[1])) ||
     (G.phase === 'trip' && !!G.trans && G.tripMap === '2d'));
 let key = '',
   done: number[] = [], // how much of each leg is traced, 0-1

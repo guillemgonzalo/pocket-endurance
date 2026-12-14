@@ -41,7 +41,8 @@ import {
   legEnds,
   isRaceStep,
   stepNo,
-  stepsOf
+  stepsOf,
+  transParts
 } from './data';
 import {
   G,
@@ -522,8 +523,8 @@ export function renderSide() {
       }
       const parts = transParts();
       G.part = Math.min(G.part, parts.length - 1);
-      tabs += subTabs(parts);
-      const leg = G.part - 1;
+      tabs += subTabs(parts.map(p => p[0]));
+      const [, leg, what] = parts[G.part];
       list = !G.part
         ? `<div class="grp">How does the car travel to Sebring? · the trip takes real hours</div>` +
           ms
@@ -543,26 +544,27 @@ export function renderSide() {
             .join('')
         : legsOf(base, G.mode).map(
             ([label, kind, km, , tr], i) =>
-              (G.mode === 'air' && i === 0 ? apRows(base, true) : '') +
-              (G.mode === 'air' && i === 2 ? apRows(base, false) : '') +
+              // a truck leg: first where (the airport) and which road, then the company
+              (what === 'route' && G.mode === 'air' ? apRows(base, i === 0) : '') +
               `<div class="grp">Leg ${i + 1} · ${esc(label)} · ${km0(km)}</div>` +
-              (kind === 'road' ? routeRows(base, i) : '') +
-              Object.keys(kind === 'road' ? TRUCKS : AIRLINES)
-                .map(id => {
-                  const l = kind === 'road' ? truckLeg(id, km, TRAFFIC[tr].jam) : airLeg(id, km);
-                  return rowHTML({
-                    tag: 't-amber',
-                    tg: kind === 'road' ? 'TRUCK' : 'PLANE',
-                    t: l.v.n,
-                    em: l.v.v,
-                    s: `${l.v.note}${l.rest ? ' · ' + l.rest + ' h of rest' : ''}${l.stops ? ' · fuel stop' : ''} · ${Math.round(l.v.risk * 100)} % delay risk +${l.v.delay} h`,
-                    p: fmt(l.cost),
-                    ps: hm(l.h * 3600),
-                    sel: G.co[i] === id,
-                    data: `data-co="${i}:${id}"`
-                  });
-                })
-                .join('')
+              (what === 'route'
+                ? routeRows(base, i)
+                : Object.keys(kind === 'road' ? TRUCKS : AIRLINES)
+                    .map(id => {
+                      const l = kind === 'road' ? truckLeg(id, km, TRAFFIC[tr].jam) : airLeg(id, km);
+                      return rowHTML({
+                        tag: 't-amber',
+                        tg: kind === 'road' ? 'TRUCK' : 'PLANE',
+                        t: l.v.n,
+                        em: l.v.v,
+                        s: `${l.v.note}${l.rest ? ' · ' + l.rest + ' h of rest' : ''}${l.stops ? ' · fuel stop' : ''} · ${Math.round(l.v.risk * 100)} % delay risk +${l.v.delay} h`,
+                        p: fmt(l.cost),
+                        ps: hm(l.h * 3600),
+                        sel: G.co[i] === id,
+                        data: `data-co="${i}:${id}"`
+                      });
+                    })
+                    .join(''))
           )[leg];
     }
   } else {
@@ -701,7 +703,7 @@ export function renderSide() {
     (b: HTMLElement) =>
       (b.onclick = () => {
         G.part = +b.dataset.part!;
-        if (G.step === 'transport') G.leg = G.part - 1; // the route map frames the part's leg, or the whole trip
+        if (G.step === 'transport') G.leg = transParts()[G.part][1]; // the route map frames the part's leg, or the whole trip
         renderAll();
       })
   );
@@ -853,11 +855,6 @@ function renderGarage() {
   };
 }
 const CLASS_PARTS = ['Class', 'Chassis', 'Livery'];
-/** Transport step parts: road or air, then one per leg to hire. */
-const transParts = () => [
-  'Mode',
-  ...(G.mode === 'air' ? ['To airport', 'Flight', 'To Sebring'] : G.mode ? ['Truck'] : [])
-];
 /** A step's parts as a sub-row of tabs (3.1, 3.2…): tap one to jump to it. */
 const subTabs = (names: string[]) =>
   `<div class="tabs sub">${names
@@ -884,18 +881,24 @@ function ctaState() {
         renderAll();
       }
     };
-  if (G.step === 'transport' && G.part < transParts().length - 1) {
-    const next = () => {
-      G.part++;
-      G.leg = G.part - 1; // the route map frames the leg
-      renderAll();
-    };
-    return !G.part
+  const tp = transParts();
+  if (G.step === 'transport' && G.part < tp.length - 1) {
+    const [, leg, what] = tp[G.part],
+      go = {
+        t: 'Continue',
+        s: 'next: ' + tp[G.part + 1][0],
+        go: () => {
+          G.part++;
+          G.leg = tp[G.part][1]; // the route map frames the leg
+          renderAll();
+        }
+      };
+    return what === 'mode'
       ? G.mode
-        ? {t: 'Continue', s: 'next: ' + transParts()[1], go: next}
+        ? go
         : {t: 'Pick road or air', s: 'Transport', dis: true}
-      : G.co[G.part - 1]
-        ? {t: 'Continue', s: 'next: ' + transParts()[G.part + 1], go: next}
+      : what === 'route' || G.co[leg]
+        ? go
         : {t: 'Hire a company', s: 'for this leg', dis: true};
   }
   if (G.step === 'class' && G.part < CLASS_PARTS.length - 1)

@@ -231,7 +231,7 @@ function frame(now: number) {
       : siteView()
         ? 'site:' + siteSpot().key
         : routeMapOn()
-          ? 'route:' + G.phase + G.part + G.leg // the close map of a truck leg opens whole (not on a new airport)
+          ? 'route:' + G.phase + G.leg // the close map of a truck leg opens whole (not on a new airport)
           : G.view === 'globe'
             ? 'globe'
             : G.cam === 'map'
