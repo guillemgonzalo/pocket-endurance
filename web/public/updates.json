@@ -1,5 +1,12 @@
 [
   {
+    "v": "2026-12-14.7",
+    "changes": [
+      "3D map: cars and the truck no longer sink into the roads",
+      "3D map: the trip route no longer dips under the ground on slopes"
+    ]
+  },
+  {
     "v": "2026-12-14.6",
     "changes": [
       "The 3D map is sharper: land, water and roads are drawn as shapes on the ground, and the roads follow the hills",
