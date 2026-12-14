@@ -1,5 +1,11 @@
 [
   {
+    "v": "2026-12-14.1",
+    "changes": [
+      "The menu keeps its scroll when you tap an option"
+    ]
+  },
+  {
     "v": "2026-12-10.16",
     "changes": [
       "Transport: each truck leg offers up to three road routes with their traffic (light, moderate or heavy, it changes by the hour and is worse at rush hour); heavier traffic means more hours at the wheel. The routes not picked show in grey on the route map",
