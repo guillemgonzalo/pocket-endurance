@@ -236,6 +236,25 @@ export function roadsOf(f: LatLon, t: LatLon) {
   }
   return roads.get(k)!;
 }
+/** Transport step parts: road or air, then per leg — a truck leg in two (where and which road, then the company),
+    a flight in one. [name, leg (-1 = none), what is picked]. */
+export const transParts = (): [string, number, 'mode' | 'route' | 'co'][] => [
+  ['Mode', -1, 'mode'],
+  ...((G.mode === 'air'
+    ? [
+        ['To airport', 0, 'route'],
+        ['Truck', 0, 'co'],
+        ['Flight', 1, 'co'],
+        ['To Sebring', 2, 'route'],
+        ['Truck', 2, 'co']
+      ]
+    : G.mode
+      ? [
+          ['Route', 0, 'route'],
+          ['Truck', 0, 'co']
+        ]
+      : []) as [string, number, 'route' | 'co'][])
+];
 /** One of the road routes between two places (alt: G.rt of its leg; the first if there are fewer). */
 export function road(f: LatLon, t: LatLon, alt = 0) {
   const r = roadsOf(f, t);
