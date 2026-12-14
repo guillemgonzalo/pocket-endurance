@@ -1,5 +1,11 @@
 [
   {
+    "v": "2026-12-14.5",
+    "changes": [
+      "Transport: the globe glides to frame each part, from its start to its end (the whole trip on Mode)"
+    ]
+  },
+  {
     "v": "2026-12-14.4",
     "changes": [
       "Transport: each truck leg now has two parts, first the route (and airport) and then the truck company"
