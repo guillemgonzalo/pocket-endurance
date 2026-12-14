@@ -241,6 +241,15 @@ const scene = new THREE.Scene(),
     polygonOffsetUnits: -8
   }),
   routeMesh = new THREE.Mesh(new THREE.BufferGeometry(), routeMat),
+  // lane markings: on the roads, under the route (see FLAT)
+  markMat = new THREE.MeshBasicMaterial({
+    color: 0xd8d4c8,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -8
+  }),
   carMat = new THREE.MeshLambertMaterial({vertexColors: true}),
   // trees: a faceted crown (like Sebring's), on the forest painted on the ground and here and there in parks
   treeGeo = new THREE.IcosahedronGeometry(0.6, 0).scale(1, 1.25, 1).translate(0, 0.75, 0),
@@ -254,7 +263,7 @@ dome.renderOrder = -1;
     buildings, trees). The layers over the ground write no depth and only beat the ground itself by a small offset, so
     each paints over the one before it, and whatever stands on them, drawn after, is never cut by them (a big depth
     offset pulled the roads over the cars' wheels at grazing angles). */
-const FLAT = {ground: -6, far: -5, drape: -4, road: -3, route: -2};
+const FLAT = {ground: -6, far: -5, drape: -4, road: -3, mark: -2.5, route: -2};
 floor.renderOrder = FLAT.far;
 // the team's facilities: a factory block with an amber roof, where the player taps (save.base.site)
 const HQ_L = 12, // 120 × 80 m, units
@@ -666,7 +675,9 @@ function overture(theme: string, z: number, tx: number, ty: number) {
 
 /** A road cars drive along: its points (x, y, z), the distance to each from the start (units), the side offset, and
     where a car goes on at each end (none: it turns round). */
-type Lane = {p: number[]; s: number[]; off: number; n: [Link[], Link[]]};
+/** A road cars drive on: its points, distance along it, lane width (signed: to the driving side) and lanes each way,
+    and the roads its ends lead to. */
+type Lane = {p: number[]; s: number[]; lw: number; nl: number; n: [Link[], Link[]]};
 /** On to lane l at distance d, going its way (dir 1) or against it (-1). */
 type Link = {l: Lane; d: number; dir: number};
 /** A chunk's cars: lane, distance along it, speed (units/s, < 0 = the other way). */
@@ -677,6 +688,7 @@ type Traffic = {
   lane: Lane[];
   at: Float32Array;
   v: Float32Array;
+  k: Uint8Array; // each car's lane, counted from the middle (kept within the road it is on)
   dt: number; // time not driven yet (from afar a chunk moves every DOTS_EVERY frames)
 };
 type Chunk = {
@@ -1407,12 +1419,54 @@ function drapeLine(c: Chunk, l: ArrayLike<number>, lift: number) {
   return out;
 }
 
+const CAP = 10, // sides of a road's round end
+  MARK = 0.04, // a lane marking's half width, units (wider than real, to read in big pixels)
+  DASH = [0.8, 1]; // a dash and the gap after it, units
+/** Lanes each way: two on motorways and trunk roads, one on the rest (Overture gives no lane count). */
+const lanesOf = (cl: string) => (cl === 'motorway' || cl === 'trunk' ? 2 : 1);
+/** A lane marking o units to the side of a road's middle line p (n: the mitred normals of its points), solid or
+    dashed, into mk. */
+function marks(mk: {pos: number[]; idx: number[]}, p: number[], n: number[], o: number, solid: boolean) {
+  const q = (i: number) => [p[i * 3] + n[i * 2] * o, p[i * 3 + 1], p[i * 3 + 2] + n[i * 2 + 1] * o];
+  let d = 0;
+  for (let i = 1; i < p.length / 3; i++) {
+    const a = q(i - 1),
+      b = q(i),
+      len = Math.hypot(b[0] - a[0], b[2] - a[2]);
+    if (len < 1e-6) continue;
+    const ux = (b[0] - a[0]) / len,
+      uz = (b[2] - a[2]) / len,
+      piece = (t0: number, t1: number) => {
+        const v = mk.pos.length / 3;
+        for (const [t, e] of [
+          [t0, 1],
+          [t0, -1],
+          [t1, 1],
+          [t1, -1]
+        ])
+          mk.pos.push(a[0] + ux * t - uz * MARK * e, a[1] + ((b[1] - a[1]) * t) / len, a[2] + uz * t + ux * MARK * e);
+        mk.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+      };
+    if (solid) piece(0, len);
+    else {
+      const per = DASH[0] + DASH[1];
+      for (let k = Math.floor(d / per) * per; k < d + len; k += per) {
+        const t0 = Math.max(k, d) - d,
+          t1 = Math.min(k + DASH[0], d + len) - d;
+        if (t1 > t0) piece(t0, t1);
+      }
+    }
+    d += len;
+  }
+}
+
 function streets(c: Chunk, roads: Feat[][]) {
   const pos: number[] = [],
     col: number[] = [],
     idx: number[] = [],
     lanes: Lane[] = [],
-    cars: [Lane, number, number][] = [], // lane, distance, speed
+    cars: [Lane, number, number, number][] = [], // road, distance, speed, lane (0 = the middle one)
+    mk = {pos: [] as number[], idx: [] as number[]}, // lane markings
     k = new THREE.Color(),
     side = LEFT.has(cur!.cc) ? -1 : 1;
   roads.forEach((fs, ti) => {
@@ -1430,27 +1484,50 @@ function streets(c: Chunk, roads: Feat[][]) {
           s = [0];
         for (let i = 3; i < p.length; i += 3)
           s.push(s[s.length - 1] + Math.hypot(p[i] - p[i - 3], p[i + 2] - p[i - 1]));
-        for (let i = 3; i < p.length; i += 3) {
-          const ax = p[i - 3],
-            ay = p[i - 2],
-            az = p[i - 1],
-            bx = p[i],
-            by = p[i + 1],
-            bz = p[i + 2],
-            len = Math.hypot(bx - ax, bz - az) || 1,
-            dx = ((bx - ax) / len) * hw,
-            dz = ((bz - az) / len) * hw,
-            v = pos.length / 3;
-          // half a width longer at each end: covers the joints
-          pos.push(ax - dx - dz, ay, az - dz + dx, ax - dx + dz, ay, az - dz - dx);
-          pos.push(bx + dx + dz, by, bz + dz - dx, bx + dx - dz, by, bz + dz + dx);
-          for (let j = 0; j < 4; j++) col.push(k.r, k.g, k.b);
-          idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
+        // one strip along the whole line, its sides mitred at the bends (a rectangle per piece left saw teeth on the
+        // curves), and a round cap at each end that fills the joints where roads meet
+        const n = p.length / 3,
+          v0 = pos.length / 3,
+          dir = (i: number) => {
+            const dx = p[i * 3 + 3] - p[i * 3],
+              dz = p[i * 3 + 5] - p[i * 3 + 2],
+              d = Math.hypot(dx, dz) || 1;
+            return [dx / d, dz / d];
+          },
+          nrm: number[] = [];
+        for (let i = 0; i < n; i++) {
+          const [ax, az] = dir(Math.max(i - 1, 0)),
+            [bx, bz] = dir(Math.min(i, n - 2)),
+            mx = ax + bx,
+            mz = az + bz,
+            ml = Math.hypot(mx, mz) || 1,
+            // the miter: the sides' normal at the joint, longer the sharper the bend (at most twice)
+            sc = 1 / Math.max(0.5, (mx * bx + mz * bz) / ml);
+          nrm.push((-mz / ml) * sc, (mx / ml) * sc);
+          const nx = nrm[i * 2] * hw,
+            nz = nrm[i * 2 + 1] * hw;
+          pos.push(p[i * 3] + nx, p[i * 3 + 1], p[i * 3 + 2] + nz, p[i * 3] - nx, p[i * 3 + 1], p[i * 3 + 2] - nz);
+          col.push(k.r, k.g, k.b, k.r, k.g, k.b);
+          if (i) idx.push(v0 + i * 2 - 2, v0 + i * 2 - 1, v0 + i * 2, v0 + i * 2 - 1, v0 + i * 2 + 1, v0 + i * 2);
         }
+        for (const e of n > 1 ? [0, n - 1] : []) {
+          const v = pos.length / 3;
+          pos.push(p[e * 3], p[e * 3 + 1], p[e * 3 + 2]);
+          for (let j = 0; j < CAP; j++) {
+            const a = (j / CAP) * Math.PI * 2;
+            pos.push(p[e * 3] + Math.cos(a) * hw, p[e * 3 + 1], p[e * 3 + 2] + Math.sin(a) * hw);
+            idx.push(v, v + 1 + j, v + 1 + ((j + 1) % CAP));
+          }
+          for (let j = 0; j <= CAP; j++) col.push(k.r, k.g, k.b);
+        }
+        // lane markings on the main roads: the middle line (solid with two lanes or more each way) and dashes
+        // between the lanes
+        const nl = lanesOf(cl);
+        if (MAIN.includes(cl)) for (let j = 1 - nl; j < nl; j++) marks(mk, p, nrm, (j * hw) / nl, j === 0 && nl > 1);
         const every = CARS[cl],
           len = s[s.length - 1];
         if (!every || len < 3) continue;
-        const lane: Lane = {p, s, off: (side * hw) / 2, n: [[], []]};
+        const lane: Lane = {p, s, lw: (side * hw) / nl, nl, n: [[], []]};
         lanes.push(lane);
         // cars start only on the part of the road inside its own tile (tiles overlap at their edges)
         for (let d = hash(p[0], p[2]) * (every / M); d < len; d += (every / M) * (0.5 + hash(d, p[0]))) {
@@ -1460,7 +1537,12 @@ function streets(c: Chunk, roads: Feat[][]) {
             [gx, gy] = xzM(x, z);
           if (Math.floor(gx * NZ * 2) !== t14x || Math.floor(gy * NZ * 2) !== t14y) continue;
           const kmh = cl === 'motorway' ? 100 : cl === 'trunk' ? 80 : MAIN.includes(cl) ? 55 : 35;
-          cars.push([lane, d, (kmh / 3.6 / M) * (0.8 + 0.4 * hash(d, z)) * (hash(z, d) < 0.5 ? 1 : -1)]);
+          cars.push([
+            lane,
+            d,
+            (kmh / 3.6 / M) * (0.8 + 0.4 * hash(d, z)) * (hash(z, d) < 0.5 ? 1 : -1),
+            Math.floor(hash(x, d) * nl)
+          ]);
         }
       }
     }
@@ -1474,6 +1556,14 @@ function streets(c: Chunk, roads: Feat[][]) {
     g.setIndex(idx);
     const m = new THREE.Mesh(g, roadMat);
     m.renderOrder = FLAT.road;
+    out.push(m);
+  }
+  if (mk.idx.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(mk.pos, 3));
+    g.setIndex(mk.idx);
+    const m = new THREE.Mesh(g, markMat);
+    m.renderOrder = FLAT.mark;
     out.push(m);
   }
   // at most 1500 a chunk, spread over all of it
@@ -1506,6 +1596,7 @@ function streets(c: Chunk, roads: Feat[][]) {
       lane: keep.map(q => q[0]),
       at: Float32Array.from(keep, q => q[1]),
       v: Float32Array.from(keep, q => q[2]),
+      k: Uint8Array.from(keep, q => q[3]),
       dt: 0
     };
     out.push(mesh, lights, dots);
@@ -1607,7 +1698,8 @@ function drive(dt: number) {
         fx = v > 0 ? AT[3] : -AT[3],
         fz = v > 0 ? AT[4] : -AT[4],
         // keep to the right of the way it goes (-fz, fx), or the left
-        off = t.lane[i].off,
+        l = t.lane[i],
+        off = (Math.min(t.k[i], l.nl - 1) + 0.5) * l.lw, // its lane's middle
         px = x - fz * off,
         pz = z + fx * off,
         r = 0.23 * g, // nose and tail
