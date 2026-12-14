@@ -460,6 +460,7 @@ function zoomBy(f: number, x: number, y: number) {
 $('gl').addEventListener('pointerdown', (e: PointerEvent) => {
   if (intro()) return; // New team: the garage car turns by itself
   touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  fly = null; // the player takes the globe
   drag = {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey};
   down = {x: e.clientX, y: e.clientY};
 });
@@ -535,6 +536,7 @@ addEventListener('pointermove', e => {
     'wheel',
     (e: WheelEvent) => {
       e.preventDefault();
+      fly = null;
       zoomBy(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
     },
     {passive: false}
@@ -781,7 +783,38 @@ function infoCard(screen: (v: THREE.Vector3) => number[] | null, out: string[]) 
   if (a) rows.push(`${km(SEB)} from ${CIRCUIT.n}`);
   out.push(`<div class="ginfo" style="left:${s[0]}px;top:${s[1]}px">${rows.join('<br>')}</div>`);
 }
+/** Transport step: when the part changes the globe glides to frame its leg (start to end; Mode: the whole trip).
+    A drag or the wheel stops it. */
+let fly: {lat: number; lon: number; z: number} | null = null,
+  flyKey = '';
+function legFrame(dt: number) {
+  const b = save.base;
+  if (G.phase !== 'paddock' || G.step !== 'transport' || !b) return void (flyKey = '');
+  const k = `${G.mode}:${G.leg}:${apFrom(b)}:${apTo()}`;
+  if (k !== flyKey) {
+    flyKey = k;
+    const [f, t] = G.mode && G.leg >= 0 ? legEnds(b, G.mode, G.leg) : [b.site || b, SEB],
+      v1 = ll(f.lat, f.lon).normalize(),
+      v2 = ll(t.lat, t.lon).normalize(),
+      m = v1.clone().add(v2).normalize(),
+      // the leg fills ~60 % of the screen height (fov 40°)
+      d = Math.max(GR * v1.angleTo(v2), 1) / (1.2 * Math.tan((20 * Math.PI) / 180));
+    fly = {
+      lat: 90 - (Math.acos(m.y) * 180) / Math.PI,
+      lon: (((Math.atan2(m.z, -m.x) * 180) / Math.PI + 360) % 360) - 180,
+      z: clampN(Math.pow((globeBase() - GR) / d, 1 / 1.15), 1, zMax())
+    };
+  }
+  if (!fly) return;
+  const [la, lo] = centerLatLon(),
+    e = 1 - Math.exp(-dt * 4),
+    dl = ((fly.lon - lo + 540) % 360) - 180;
+  faceGlobe(la + (fly.lat - la) * e, lo + dl * e);
+  setZoom(mapView.zoom * Math.pow(fly.z / mapView.zoom, e));
+  if (Math.abs(fly.lat - la) + Math.abs(dl) < 0.01 && Math.abs(Math.log(fly.z / mapView.zoom)) < 0.01) fly = null;
+}
 export function frameGlobe(dt: number) {
+  legFrame(dt);
   placeGcam();
   tierPts.forEach((p, t) => {
     p.visible = !picking() && apShown(t);
