@@ -120,7 +120,7 @@ function renderMenu() {
   // centred modal in the Pocket Pilots style: status, 4×2 grid, restart (tap twice), build
   const m = $('menu');
   m.hidden = !G.menu;
-  if (!G.menu) return;
+  if (!G.menu) return void (m.dataset.k = ''); // reopened: from the top
   const top = (t: string, back?: boolean) =>
     `<div class="top">${back ? `<button class="x" data-m="menu" aria-label="Back">${ICON.back}</button>` : ''}<b id="mT">${t}</b><button class="x" data-m="" aria-label="Close">${ICON.close}</button></div>`;
   let h;
@@ -163,7 +163,11 @@ function renderMenu() {
       <button class="mdanger" id="mReset">${G.armReset ? 'Tap again to restart · 150,000 cr, no points' : 'Restart game… tap twice'}</button>
       <div class="mfoot"><span>Build ${esc(window.BUILD || '—')}</span><button data-m="">Close menu</button></div>`;
   }
+  // keep the scroll when the same page redraws (a toggle, restart armed), not when it changes
+  const y = m.dataset.k === G.menu ? m.firstElementChild?.scrollTop || 0 : 0;
   m.innerHTML = `<div class="pn mm" role="dialog" aria-modal="true" aria-labelledby="mT">${h}</div>`;
+  m.dataset.k = G.menu;
+  m.firstElementChild!.scrollTop = y;
   m.onclick = (e: Event) => {
     if (e.target === m) {
       G.menu = '';
