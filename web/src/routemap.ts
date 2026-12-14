@@ -191,7 +191,15 @@ export function frameRouteMap(dt: number) {
     // the airports it could be instead (the trip's ends are not known yet): on the map too, framed with it
     alt =
       near && !trip ? (pick === 0 ? fromAps(b) : toAps()).filter(c => c !== legEnds(b, mode, 1)[pick ? 1 : 0].n) : [],
-    all = [...show.flatMap(l => l.pts), ...(focus ? [] : alt.map(c => [apAt(c).lat, apAt(c).lon]))],
+    rt = show.flatMap(l => l.pts),
+    // the ones close by go in the frame; far ones would shrink a short route to a dot: a tag on the edge instead
+    span = Math.max(
+      0.1,
+      ...rt.map(p => Math.hypot(p[0] - rt[0][0], p[1] - rt[0][1])) // degrees, a rough size of the route
+    ),
+    inFrame = (c: string) =>
+      !focus && rt.some(p => Math.hypot(apAt(c).lat - p[0], ((apAt(c).lon - p[1] + 540) % 360) - 180) < span * 5),
+    all = [...rt, ...alt.filter(inFrame).map(c => [apAt(c).lat, apAt(c).lon])],
     la0 = Math.min(...all.map(p => p[0])),
     la1 = Math.max(...all.map(p => p[0])),
     lo0 = Math.min(...all.map(p => p[1])),
@@ -305,8 +313,13 @@ export function frameRouteMap(dt: number) {
   const tags: string[] = [],
     at: number[][] = [],
     tag = (p: number[], cls: string, text: string) => {
-      if (at.some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 12)) return; // too close to one already up: skip
-      at.push(p);
+      // too close to one already up: stack it above (a few rows), then skip
+      let q = p;
+      for (let up = 0; at.some(a => Math.hypot(a[0] - q[0], a[1] - q[1]) < 12); up++) {
+        if (up > 3) return;
+        q = [p[0], Math.max(12, p[1] - 12 * (up + 1))]; // not past the top
+      }
+      at.push((p = q));
       tags.push(`<div class="gtag ${cls}" style="left:${p[0] * PX}px;top:${p[1] * PX}px">${text}</div>`);
     },
     line = (pts: number[][]) => {
@@ -367,10 +380,19 @@ export function frameRouteMap(dt: number) {
     tag(p, n ? '' : 'a', n ? esc(l.f.n) : team);
   });
   cands = alt.map(c => {
-    const p = P(apAt(c).lat, apAt(c).lon + Math.round((legs[pick].pts[0][1] - apAt(c).lon) / 360) * 360);
-    x.fillStyle = 'rgba(124, 196, 255, 0.5)';
-    x.fillRect(Math.round(p[0]) - 2, Math.round(p[1]) - 2, 5, 5);
-    tag(p, 'o', esc(c));
+    let p = P(apAt(c).lat, apAt(c).lon + Math.round((legs[pick].pts[0][1] - apAt(c).lon) / 360) * 360);
+    const R = W - sw / PX - 24,
+      out = p[0] < 24 || p[0] > R || p[1] < 30 || p[1] > H - 12;
+    if (out) {
+      // off the map: pinned to its edge, an arrow the way it lies
+      const a = Math.atan2(p[1] - cy, p[0] - cx);
+      p = [Math.min(R, Math.max(24, p[0])), Math.min(H - 12, Math.max(30, p[1]))];
+      tag(p, 'o', `${'→↘↓↙←↖↑↗'[((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8]} ${esc(c)}`);
+    } else {
+      x.fillStyle = 'rgba(124, 196, 255, 0.5)';
+      x.fillRect(Math.round(p[0]) - 2, Math.round(p[1]) - 2, 5, 5);
+      tag(p, 'o', esc(c));
+    }
     return [p[0] * PX, p[1] * PX, (pick ? 't:' : 'f:') + c];
   });
   const end = legs.at(-1)!.pts.at(-1)!,
