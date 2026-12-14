@@ -17,7 +17,8 @@ import {
   type Base,
   type LatLon,
   legEnds,
-  road as routeOf
+  road as routeOf,
+  roadsOf
 } from './data';
 import {G, hm, intro, showroom, persist, save} from './save';
 import {garageDrag, garageZoom} from './garage';
@@ -284,7 +285,8 @@ const APS = AIRPORTS.ap,
   apDot = new THREE.PointsMaterial({color: 0xffffff, size: 3, sizeAttenuation: false});
 let apPos: THREE.Vector3[] = [],
   tierPts: THREE.Points[] = [],
-  routePts: THREE.Vector3[] = [];
+  routePts: THREE.Vector3[] = [],
+  altPts: THREE.Vector3[][] = []; // the road routes not picked
 export function buildMap() {
   gGroup.clear();
   gGroup.quaternion.identity();
@@ -336,9 +338,11 @@ export function buildRoute(recenter = true) {
     road = roadMode();
   routeKey = globeKey();
   routePts = [];
+  altPts = [];
   if (road && save.base) roadGeom(save.base);
-  const pick = pickedRoad(), // the road route picked on the Transport step, else the one stored with the base
-    pts = pick ? pick.pts.filter((_, i) => i % Math.ceil(pick.pts.length / 400) === 0) : road && b.geom;
+  const thin = (q: number[][]) => q.filter((_, i) => i % Math.ceil(q.length / 400) === 0), // ≤ 400 points
+    pick = pickedRoad(), // the road route picked on the Transport step, else the one stored with the base
+    pts = pick ? thin(pick.pts) : road && b.geom;
   if (road && pts)
     routePts = pts.concat([[SEB.lat, SEB.lon]]).map(([la, lo]: number[]) => P(la, lo, 0.0006)); // on the ground, along the road
   else
@@ -352,6 +356,11 @@ export function buildRoute(recenter = true) {
         lon = (((Math.atan2(v.z, -v.x) * 180) / Math.PI + 360) % 360) - 180;
       routePts.push(P(lat, lon, 0.0015)); // flat on the ground, like the borders: no drift with the straight-down camera
     }
+  if (pick) {
+    const all = roadsOf(...legEnds(save.base!, 'road', 0));
+    if (all && all !== 'wait')
+      altPts = all.filter(q => q !== pick).map(q => thin(q.pts).map(([la, lo]) => P(la, lo, 0.0006)));
+  }
   if (!recenter) return;
   if (!raceOn()) return faceGlobe(b.lat, b.lon); // picking the base: no route yet, the city in the middle
   const mid = v1.clone().add(v2).normalize(),
@@ -801,12 +810,13 @@ export function drawRoute() {
   const v = new THREE.Vector3(),
     cp = gcam.position,
     k = cargoI();
-  const pts = routePts.map(p => {
+  const scr = (p: THREE.Vector3) => {
     v.copy(p).applyMatrix4(gGroup.matrixWorld);
-    if (v.dot(cp.clone().sub(v)) < 0) return null;
+    if (v.dot(cp.clone().sub(v)) < 0) return null; // behind the globe
     v.project(gcam);
     return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h];
-  }); // null: behind the globe
+  };
+  let pts = routePts.map(scr);
   const run = (a: number, b: number, col: string, dash: number[]) => {
     x.beginPath();
     x.setLineDash(dash);
@@ -816,8 +826,17 @@ export function drawRoute() {
         i > a && pts[i - 1] ? x.lineTo(...(pts[i] as [number, number])) : x.moveTo(...(pts[i] as [number, number]));
     x.stroke();
   };
-  x.lineWidth = 2;
   x.lineJoin = 'round';
+  if (G.phase === 'paddock') {
+    // comparing routes on the Transport step: the others thin and grey under it
+    x.lineWidth = 1;
+    for (const a of altPts) {
+      pts = a.map(scr);
+      run(0, pts.length - 1, 'rgba(200, 208, 218, 0.45)', []);
+    }
+    pts = routePts.map(scr);
+  }
+  x.lineWidth = 2;
   run(k, pts.length - 1, '#f6b83c', [4, 3]);
   run(0, k, '#ffffff', []); // still to go: amber dashed; travelled: white
 }

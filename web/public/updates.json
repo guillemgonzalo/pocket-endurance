@@ -1,5 +1,11 @@
 [
   {
+    "v": "2026-12-14.3",
+    "changes": [
+      "Transport by road: the routes you did not pick show thin and grey on the globe"
+    ]
+  },
+  {
     "v": "2026-12-14.2",
     "changes": [
       "Airport truck map: airport tags no longer hide each other, and airports far from the route sit on the map edge with an arrow (tap to pick), so a short route stays big"
