@@ -1,5 +1,16 @@
 [
   {
+    "v": "2026-12-15.2",
+    "changes": [
+      "Circuit: cars brake for the corners and run flat out down the straights (same lap times), so they bunch up in the turns and spread out on the straights",
+      "Circuit: cars follow a racing line through the corners and pull out to pass, instead of driving through each other",
+      "Circuit: smoother steering, cars turn gently instead of in small jerks",
+      "Circuit: pit stops drive down the pit lane into the garage and back out, instead of jumping there",
+      "Circuit: cars look bigger in the AERIAL view from afar",
+      "Circuit: the mini map shows the cars going round on the formation lap"
+    ]
+  },
+  {
     "v": "2026-12-15.1",
     "changes": [
       "3D map: a lower sun lights the hills face by face, and buildings, trees and the truck cast hard shadows",
