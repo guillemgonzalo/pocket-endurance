@@ -474,8 +474,8 @@ button:focus-visible,
   display: grid;
   gap: 8px;
 }
-/* frames a second (Options → Show FPS): top right, at the side panel's edge (the screen's when it is folded away), left
-   of the race HUD */
+/* frames a second (Options → Show FPS): top right, at the side panel's edge (the screen's when it is folded away), under
+   the race HUD */
 #fps {
   position: fixed;
   top: 10px;
@@ -495,8 +495,13 @@ button:focus-visible,
 #side:not([hidden]):not(.intro) ~ #fps {
   right: calc(min(440px, 46vw) + 10px);
 }
+/* race: under the HUD (its bottom in --hudB, set by renderRaceUI), clear of the clock at the top centre */
 #hud:not([hidden]) ~ #fps {
-  right: 282px;
+  top: var(--hudB, 10px);
+  right: 10px;
+}
+#side:not([hidden]):not(.intro) ~ #hud:not([hidden]) ~ #fps {
+  right: calc(min(440px, 46vw) + 10px);
 }
 #hud[hidden],
 #race[hidden],
@@ -602,9 +607,14 @@ button:focus-visible,
   background: var(--amber);
 }
 .wx {
+  /* top centre of the screen */
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
   padding: 5px 10px;
   font-size: 13px;
-  justify-self: start;
+  white-space: nowrap;
 }
 .radio {
   padding: 8px 10px;
@@ -1151,8 +1161,8 @@ button:focus-visible,
   #side:not([hidden]):not(.intro) ~ #fps {
     right: 10px;
   }
-  #hud:not([hidden]) ~ #fps {
-    right: 220px;
+  #side:not([hidden]):not(.intro) ~ #hud:not([hidden]) ~ #fps {
+    right: 10px;
   }
   #side:not([hidden]):not(.intro) ~ #mapui,
   #side:not([hidden]):not(.intro) ~ #vmenu {
