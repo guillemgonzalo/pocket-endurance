@@ -11,7 +11,7 @@ import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {PMTiles} from 'pmtiles';
 import {$, CIRCUIT, KM, LIVERIES, apTo, esc, km0, legEnds, road, townOf, tripLeg, type LatLon, type Spot} from './data';
 import {G, duskF, nightF, persist, save} from './save';
-import {renderer, sky} from './track';
+import {GFX, renderer, sky} from './track';
 import {
   M,
   RELIEF,
@@ -181,9 +181,14 @@ export const siteSpot = () => {
   return {key: v.key, n: v.n};
 };
 
+/** Lit per face (flat shading; Lambert lights per vertex here), no shine: the ground, its draped shapes and the
+    roads, each triangle one tone. */
+const FACET = {flatShading: true, shininess: 0, specular: 0x000000};
 const scene = new THREE.Scene(),
   cam = new THREE.PerspectiveCamera(50, 1, 5, 40000),
-  sun = new THREE.DirectionalLight(0xffffff, 0.85),
+  // a low sun from the south-west, its light per face (FACET): hills read as facets, like Pocket Pilots; hard
+  // pixelated shadows of the buildings and trees near the camera's target
+  sun = new THREE.DirectionalLight(0xffffff, 1.1),
   hemi = new THREE.HemisphereLight(0xcfe6ff, 0x5a5448, 0.6),
   fog = new THREE.Fog(SKY, 3000, 9000),
   dome = new THREE.Mesh(sky.geometry, (sky.material as THREE.MeshBasicMaterial).clone()), // the circuit's sky
@@ -213,7 +218,8 @@ const scene = new THREE.Scene(),
   drapeMats = Array.from(
     {length: 8},
     () =>
-      new THREE.MeshLambertMaterial({
+      new THREE.MeshPhongMaterial({
+        ...FACET,
         vertexColors: true,
         depthWrite: false,
         polygonOffset: true,
@@ -222,7 +228,9 @@ const scene = new THREE.Scene(),
       })
   ),
   // roads: ribbons laid on the ground's triangles, painted over the draped ground (see FLAT)
-  roadMat = new THREE.MeshBasicMaterial({
+  roadMat = new THREE.MeshPhongMaterial({
+    ...FACET,
+    color: 0xcccccc, // lit like the ground: darker than its colour so that it ends up the same by day
     vertexColors: true,
     side: THREE.DoubleSide,
     depthWrite: false,
@@ -242,8 +250,9 @@ const scene = new THREE.Scene(),
   }),
   routeMesh = new THREE.Mesh(new THREE.BufferGeometry(), routeMat),
   // lane markings: on the roads, under the route (see FLAT)
-  markMat = new THREE.MeshBasicMaterial({
-    color: 0xd8d4c8,
+  markMat = new THREE.MeshPhongMaterial({
+    ...FACET,
+    color: 0xada9a0,
     side: THREE.DoubleSide,
     depthWrite: false,
     polygonOffset: true,
@@ -362,12 +371,18 @@ new GLTFLoader().load('models/vehicles/casual/truck.glb', gl => {
     if (!(o instanceof THREE.Mesh) || o.material instanceof THREE.MeshBasicMaterial) return; // lamps stay unlit
     const t = o.material as THREE.MeshStandardMaterial;
     o.material = t.name === 'cab' ? cabMat : new THREE.MeshLambertMaterial({color: t.color});
+    o.castShadow = true;
   });
   m.applyMatrix4(toScene);
   truck.add(m);
 });
 routeMesh.frustumCulled = false; // (laid again as the camera moves)
 routeMesh.renderOrder = FLAT.route;
+sun.shadow.mapSize.set(2048, 2048);
+// the sun 2570 units from its target (see frameSite): a tight depth range, so the bias (≈ 0.2 units) leaves the
+// shadows of low houses
+sun.shadow.bias = -0.0001;
+Object.assign(sun.shadow.camera, {near: 1400, far: 3800});
 scene.add(sun, sun.target, hemi, dome, floor, hq, ghost, truck, routeMesh);
 scene.fog = fog;
 
@@ -455,6 +470,7 @@ function gabled(floors: number, roof: number) {
 
 /** Camera distance limits, units: the city map [near, far]; following the truck [near, far]. Farther out the edge
     of what is loaded (reach) shows as an island in the air; closer in the blocks fill the screen. */
+const NO_SHADOW = 250; // camera distance over which nothing casts a shadow, units
 const ZOOM = [100, 600], // 1-6 km: farther, the edge of the loaded chunks and the far land show
   CHASE = [10, 500];
 export const O = {x: 0, z: 0, d: 1000, yaw: Math.PI / 2, pitch: 0.45}; // orbit: centre, distance, angles
@@ -1001,7 +1017,8 @@ function ground(c: Chunk, tex: THREE.Texture) {
   const far = c.z !== Z,
     m = new THREE.Mesh(
       geo,
-      new THREE.MeshLambertMaterial({
+      new THREE.MeshPhongMaterial({
+        ...FACET,
         map: tex,
         stencilWrite: true,
         stencilRef: 1,
@@ -1336,6 +1353,12 @@ async function load(c: Chunk) {
     ...town(c, blds, all),
     ...(c.lite ? [] : streets(c, roads))
   ];
+  // what stands casts a shadow (buildings, trees); the ground, its shapes and the roads take it
+  for (const o of c.objs) {
+    const m = (o as THREE.Mesh).material;
+    o.castShadow = m === treeMat || m === bldMats;
+    o.receiveShadow = !(o instanceof THREE.Points);
+  }
   scene.add(...c.objs);
   clearLot(c);
   if (bare) setTimeout(() => !c.gone && key === city && drop(k, c), 20000); // built without its map: ask again
@@ -2117,7 +2140,8 @@ export function frameSite() {
   sun.color.set(dusk > 0.2 && night < 0.8 ? 0xffc08a : 0xffffff);
   hemi.intensity = 0.6 - night * 0.42;
   wallMat.emissiveIntensity = clamp(night * 1.1 + dusk * 0.2, 0, 1);
-  roadMat.color.setScalar(1 - night * 0.8 - dusk * 0.15);
+  // only near the ground: from higher up a house's shadow is a pixel or two, and the shadow pass halved the frame rate
+  sun.castShadow = GFX.shadows && night < 0.9 && O.d < NO_SHADOW;
   const now = performance.now(),
     dt = Math.min(0.1, (now - last) / 1000),
     r = v.route && road(...v.route, v.alt),
@@ -2191,8 +2215,16 @@ export function frameSite() {
   if (!v.pick) ghost.visible = false;
   viewOffset(cam); // centred in the space the side panel leaves
   cam.updateProjectionMatrix();
-  sun.target.position.set(O.x, 0, O.z);
-  sun.position.set(O.x - 450, 750, O.z + 300);
+  // the shadow covers the ground around the target, more of it from farther (coarser: big pixels, like the render)
+  const S = clamp(O.d * 1.3, 60, 260),
+    sc = sun.shadow.camera;
+  sun.target.position.set(O.x, gy, O.z);
+  sun.position.set(O.x - 1800, gy + 1500, O.z + 1050);
+  if (sc.right !== S) {
+    sc.left = sc.bottom = -S;
+    sc.right = sc.top = S;
+    sc.updateProjectionMatrix();
+  }
   renderer.setClearColor(skyC);
   routeMesh.visible = !!pts && siteReady();
   if (routeMesh.visible) layRoute(xzOf(pts!).xz, gap);

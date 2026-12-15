@@ -43,7 +43,10 @@ export function trackPoint2D(c: Car) {
   return [PTS[i].sx, PTS[i].sy];
 }
 
-export const renderer = new THREE.WebGLRenderer({canvas: $('gl'), antialias: true}); // like Pocket Pilots: rendered at low resolution WITH antialias and scaled up in blocks: big pixels, no jagged edges renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap; // hard pixelated shadows
+// like Pocket Pilots: rendered at low resolution WITH antialias and scaled up in blocks: big pixels, no jagged edges
+export const renderer = new THREE.WebGLRenderer({canvas: $('gl'), antialias: true});
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.BasicShadowMap; // hard pixelated shadows
 const PIX = 0.42;
 export const track = new THREE.Scene(),
   globe = new THREE.Scene();
@@ -61,7 +64,18 @@ export const sun = new THREE.DirectionalLight(0xffffff, 1);
 sun.position.set(-300, 500, 200);
 track.add(sun, sun.target);
 export const SUN_DIR = new THREE.Vector3(-0.45, 0.75, 0.3).normalize();
-sun.castShadow = true;
+/** Graphics options (Options menu), this browser's: shadows on or off (off by default: they cost about a third of the
+    frame rate). */
+export const GFX: {shadows: boolean} = {
+  shadows: false,
+  ...JSON.parse(localStorage.getItem('pe-gfx') || '{}')
+};
+export function setGfx(k: keyof typeof GFX, on: boolean) {
+  GFX[k] = on;
+  sun.castShadow = GFX.shadows;
+  localStorage.setItem('pe-gfx', JSON.stringify(GFX));
+}
+sun.castShadow = GFX.shadows;
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.bias = -0.0003;
 export const sky = (() => {

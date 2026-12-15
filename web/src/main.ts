@@ -446,6 +446,7 @@ window.PE = {
   setBase,
   siteO: O,
   siteReady,
+  renderer,
   get R() {
     return R;
   }

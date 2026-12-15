@@ -79,7 +79,7 @@ import {
   tankOf,
   toPaddock
 } from './sim';
-import {PTS, TRACK, paintPlayer, trackPoint2D} from './track';
+import {GFX, PTS, TRACK, paintPlayer, trackPoint2D, setGfx} from './track';
 import {buildRoute, faceGlobe, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
 import {siteMsg, siteTurn} from './site';
@@ -137,7 +137,9 @@ function renderMenu() {
     h =
       top('Options', true) +
       `<button class="mb" id="mUnlock">${G.unlock ? '☑' : '☐'} Unlock all classes <span class="js">(test mode)</span></button>
-      <button class="mb" id="mDev">${G.dev ? '☑' : '☐'} Time ×60 <span class="js">(testing only; the game runs in real time)</span></button>`;
+      <button class="mb" id="mDev">${G.dev ? '☑' : '☐'} Time ×60 <span class="js">(testing only; the game runs in real time)</span></button>
+      <div class="grp" style="color:var(--amber)">GRAPHICS</div>
+      <button class="mb" id="mShadow">${GFX.shadows ? '☑' : '☐'} Shadows <span class="js">(off: smoother on slow computers)</span></button>`;
   } else if (G.menu === 'credits') {
     h =
       top('Credits', true) +
@@ -208,6 +210,11 @@ function renderMenu() {
     $('mUnlock').onclick = () => {
       G.unlock = !G.unlock;
       if (!G.unlock && CLASSES[G.cls].lic > licLevel()) G.cls = 'GTD';
+      renderAll();
+    };
+  if ($('mShadow'))
+    $('mShadow').onclick = () => {
+      setGfx('shadows', !GFX.shadows);
       renderAll();
     };
   if ($('mDev'))
