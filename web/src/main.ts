@@ -28,7 +28,7 @@ import {
   buildCars,
   cam,
   carObjs,
-  carWorld,
+  placeCars,
   classMat,
   fog,
   GFX,
@@ -185,15 +185,9 @@ function frame(now: number) {
     $('tags').innerHTML = '';
     drawRoute();
     lighting(R ? raceMs(R.t) : Date.now(), R ? raining(R.t) : false);
-    let me: any = null;
-    carObjs.forEach(({g, c}, i) => {
-      g.visible = !c.me || (G.phase !== 'paddock' && G.phase !== 'trip');
-      const w = carWorld(c, i);
-      g.position.set(w.x, 0, w.z);
-      g.rotation.y = -w.h;
-      if (c.me) me = w;
-    });
-    const carS = G.cam === 'aerial' ? Math.max(CAR_S, VC.ah / 2500) : CAR_S;
+    carObjs.forEach(({g, c}) => (g.visible = !c.me || (G.phase !== 'paddock' && G.phase !== 'trip')));
+    const me: any = placeCars(dt);
+    const carS = G.cam === 'aerial' ? CAR_S * Math.max(1, VC.ah / 400) : CAR_S;
     carObjs.forEach(({g}) => g.scale.setScalar(carS));
     if (G.cam === 'aerial' || !me) {
       // orbit around the circuit centre: left = rotate, right = pan, wheel = distance
@@ -467,5 +461,8 @@ window.PE = {
   renderer,
   get R() {
     return R;
+  },
+  get cars() {
+    return carObjs;
   }
 }; // for tests (tests/smoke.mjs) and the console
