@@ -461,12 +461,64 @@ export function parse(r: ArrayBuffer, z: number, tx: number, ty: number) {
 export type Read = {id: number; read: string; bytes: ArrayBuffer};
 export type ReadOut = {id: number; feats?: Feat[]; err?: string};
 const KEEP = ['class', 'subtype', 'height', 'num_floors', 'is_underground'];
+/** A road's one-way rule from its Overture access restrictions: 1 = only along its line, -1 = only against it, 0 = both
+    ways (a heading denied to everyone, at all times, whatever the vehicle). */
+function oneway(ar: unknown) {
+  if (typeof ar !== 'string') return 0;
+  try {
+    for (const r of JSON.parse(ar) as {access_type?: string; when?: Record<string, unknown>}[]) {
+      const w = r.when;
+      if (r.access_type === 'denied' && w && Object.keys(w).length === 1)
+        if (w.heading === 'backward') return 1;
+        else if (w.heading === 'forward') return -1;
+    }
+  } catch {
+    // not JSON: no rule
+  }
+  return 0;
+}
+/** A road's bridges and tunnels: its Overture level rules (or else its bridge and tunnel flags) as "from,to,level;…",
+    fractions of its length, level 1 = a bridge, -1 = a tunnel. A road cut at the tile's edge keeps only the rules for
+    all of it (the fractions are of the whole road). */
+function levels(f: Feat, z: number, x: number, y: number) {
+  const N = 2 ** z,
+    e = 1e-9,
+    cut =
+      f.g.length !== 1 ||
+      f.g.some(l => l.some((v, i) => (i & 1 ? v * N - y : v * N - x) < -e || (i & 1 ? v * N - y : v * N - x) > 1 + e)),
+    out: string[] = [];
+  try {
+    const lr =
+        typeof f.p.level_rules === 'string'
+          ? (JSON.parse(f.p.level_rules) as {value?: number; between?: number[]}[])
+          : [],
+      fl =
+        typeof f.p.road_flags === 'string'
+          ? (JSON.parse(f.p.road_flags) as {values?: string[]; between?: number[]}[])
+          : [],
+      rules = lr.length
+        ? lr.map(r => [r.value || 0, r.between] as const)
+        : fl.map(
+            r => [r.values?.includes('is_bridge') ? 1 : r.values?.includes('is_tunnel') ? -1 : 0, r.between] as const
+          );
+    for (const [v, b] of rules) if (v && (!b || !cut)) out.push(`${b ? b[0] : 0},${b ? b[1] : 1},${v}`);
+  } catch {
+    // not JSON: none
+  }
+  return out.join(';');
+}
 function read(j: Read): ReadOut {
   const [, z, x, y] = j.read.split('/').map(Number),
     feats = parse(j.bytes, z, x, y);
   for (const f of feats) {
     const p: Feat['p'] = {};
     for (const k of KEEP) if (k in f.p) p[k] = f.p[k];
+    const w = oneway(f.p.access_restrictions);
+    if (w) p.oneway = w;
+    if (f.layer === 'segment') {
+      const lv = levels(f, z, x, y);
+      if (lv) p.lv = lv;
+    }
     f.p = p;
   }
   return {id: j.id, feats};

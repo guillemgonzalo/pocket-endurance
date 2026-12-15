@@ -5,7 +5,12 @@
       "3D map: a lower sun lights the hills face by face, and buildings, trees and the truck cast hard shadows",
       "Circuit: cars, buildings and trees cast their shadows (they had been switched off by mistake)",
       "Options: a Graphics section to turn shadows on (off by default: they cost frame rate)",
-      "3D map: shadows only near the ground; zoomed out they are off and the map runs smoother"
+      "3D map: shadows only near the ground; zoomed out they are off and the map runs smoother",
+      "3D map: one-way roads and split motorways carry traffic one way only, with no wrong-way cars",
+      "3D map: wide roads have two or three lanes each way",
+      "3D map: the truck drives in the outer lane of the road it is on",
+      "3D map: thinner lane markings that stop short of junctions and roundabouts",
+      "3D map: bridges rise over the roads below them and tunnels go underground"
     ]
   },
   {

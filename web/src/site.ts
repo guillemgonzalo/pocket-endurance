@@ -238,6 +238,16 @@ const scene = new THREE.Scene(),
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -8
   }),
+  // bridges and the ramps up to them: like the roads, but over what passes under them (they write depth)
+  deckMat = new THREE.MeshPhongMaterial({
+    ...FACET,
+    color: 0xcccccc,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -8
+  }),
   // the trip's route on the ground: white behind the truck, amber dashes ahead (hidden by what stands in front)
   routeMat = new THREE.MeshBasicMaterial({
     vertexColors: true,
@@ -286,7 +296,7 @@ dome.renderOrder = -1;
     buildings, trees). The layers over the ground write no depth and only beat the ground itself by a small offset, so
     each paints over the one before it, and whatever stands on them, drawn after, is never cut by them (a big depth
     offset pulled the roads over the cars' wheels at grazing angles). */
-const FLAT = {ground: -6, far: -5, drape: -4, road: -3, mark: -2.5, route: -2};
+const FLAT = {ground: -6, far: -5, drape: -4, road: -3, deck: -2.8, mark: -2.5, route: -2};
 floor.renderOrder = FLAT.far;
 // the team's facilities: a factory block with an amber roof, where the player taps (save.base.site)
 const HQ_L = 12, // 120 × 80 m, units
@@ -703,11 +713,10 @@ function overture(theme: string, z: number, tx: number, ty: number) {
   return t;
 }
 
-/** A road cars drive along: its points (x, y, z), the distance to each from the start (units), the side offset, and
-    where a car goes on at each end (none: it turns round). */
 /** A road cars drive on: its points, distance along it, lane width (signed: to the driving side) and lanes each way,
-    and the roads its ends lead to. */
-type Lane = {p: number[]; s: number[]; lw: number; nl: number; n: [Link[], Link[]]};
+    and the roads its ends lead to. ow: one-way (1 along its line, -1 against it, 0 both ways); a lane's middle is o0 +
+    (lane + 0.5) * lw to the side of the line (to the right of the car's way when lw > 0). */
+type Lane = {p: number[]; s: number[]; ow: number; o0: number; lw: number; nl: number; n: [Link[], Link[]]};
 /** On to lane l at distance d, going its way (dir 1) or against it (-1). */
 type Link = {l: Lane; d: number; dir: number};
 /** A chunk's cars: lane, distance along it, speed (units/s, < 0 = the other way). */
@@ -732,6 +741,7 @@ type Chunk = {
   free?: Uint8Array; // per ground texture pixel, what stops the facilities there (LOT_NO index + 1), 0 = free
   props?: Prop[]; // trees and filler blocks, hidden under the facilities
   lite?: boolean; // past the reach, only seen from afar: no traffic or street ribbons
+  roads?: Lane[]; // the roads cars drive on (the truck too, see laneAt())
 };
 /** An instance of a tree or filler block: hidden (its matrix kept in o) where the facilities stand. */
 type Prop = {m: THREE.InstancedMesh; i: number; x: number; z: number; o?: THREE.Matrix4};
@@ -1395,7 +1405,8 @@ function link(lanes: Lane[]) {
         x = l.p[j],
         z = l.p[j + 2];
       for (const [m, me] of ends.get(key(x, z)) || [])
-        if (m !== l || me !== e) l.n[e].push(me ? {l: m, d: len(m), dir: -1} : {l: m, d: 0, dir: 1});
+        if ((m !== l || me !== e) && m.ow !== (me ? 1 : -1))
+          l.n[e].push(me ? {l: m, d: len(m), dir: -1} : {l: m, d: 0, dir: 1});
       if (l.n[e].length) continue;
       // the way out of this end
       const o = e ? j - 3 : j + 3,
@@ -1415,7 +1426,7 @@ function link(lanes: Lane[]) {
         if (Math.abs(dot) < 0.8) continue;
         const u = clamp(((x - ax) * sx + (z - az) * sz) / (sl * sl), 0, 1),
           dd = Math.hypot(ax + sx * u - x, az + sz * u - z);
-        if (dd < bd) {
+        if (dd < bd && m.ow !== (dot > 0 ? -1 : 1)) {
           bd = dd;
           best = {l: m, d: m.s[i / 3 - 1] + u * sl, dir: dot > 0 ? 1 : -1};
         }
@@ -1457,142 +1468,305 @@ function drapeLine(c: Chunk, l: ArrayLike<number>, lift: number) {
 }
 
 const CAP = 10, // sides of a road's round end
-  MARK = 0.04, // a lane marking's half width, units (wider than real, to read in big pixels)
+  MARK = 0.02, // a lane marking's half width, units (0.4 m wide: wider than real, to read in big pixels)
   DASH = [0.8, 1]; // a dash and the gap after it, units
-/** Lanes each way: two on motorways and trunk roads, one on the rest (Overture gives no lane count). */
-const lanesOf = (cl: string) => (cl === 'motorway' || cl === 'trunk' ? 2 : 1);
-/** A lane marking o units to the side of a road's middle line p (n: the mitred normals of its points), solid or
-    dashed, into mk. */
-function marks(mk: {pos: number[]; idx: number[]}, p: number[], n: number[], o: number, solid: boolean) {
-  const q = (i: number) => [p[i * 3] + n[i * 2] * o, p[i * 3 + 1], p[i * 3 + 2] + n[i * 2 + 1] * o];
-  let d = 0;
+/** Lanes each way on a road whose one way is w metres wide as drawn: as many as fit LANE_M wide, 1 to 3 (Overture
+    gives no lane count). */
+const LANE_M = 3.5, // a real lane (a car is drawn 1.5 times its size close up, where it still fits)
+  lanesOf = (w: number) => clamp(Math.floor(w / LANE_M), 1, 3);
+/** A lane marking o units to the side of a road's middle line (w.p; w.n: the mitred normals of its points), solid or
+    dashed, into mk; only between lo and hi along the line (it stops short of the junctions). */
+function marks(mk: {pos: number[]; idx: number[]}, w: Way, o: number, solid: boolean, lo: number, hi: number) {
+  const {p, n, s} = w,
+    q = (i: number) => [p[i * 3] + n[i * 2] * o, p[i * 3 + 1], p[i * 3 + 2] + n[i * 2 + 1] * o],
+    per = DASH[0] + DASH[1];
   for (let i = 1; i < p.length / 3; i++) {
+    const s0 = s[i - 1],
+      L = s[i] - s0,
+      u0 = Math.max(s0, lo),
+      u1 = Math.min(s[i], hi);
+    if (L < 1e-6 || u1 <= u0) continue;
     const a = q(i - 1),
       b = q(i),
-      len = Math.hypot(b[0] - a[0], b[2] - a[2]);
-    if (len < 1e-6) continue;
-    const ux = (b[0] - a[0]) / len,
+      len = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1,
+      ux = (b[0] - a[0]) / len,
       uz = (b[2] - a[2]) / len,
+      // from t0 to t1 along the middle line, on this piece
       piece = (t0: number, t1: number) => {
         const v = mk.pos.length / 3;
-        for (const [t, e] of [
-          [t0, 1],
-          [t0, -1],
-          [t1, 1],
-          [t1, -1]
-        ])
-          mk.pos.push(a[0] + ux * t - uz * MARK * e, a[1] + ((b[1] - a[1]) * t) / len, a[2] + uz * t + ux * MARK * e);
+        for (const t of [t0, t1])
+          for (const e of [1, -1]) {
+            const f = (t - s0) / L;
+            mk.pos.push(
+              a[0] + (b[0] - a[0]) * f - uz * MARK * e,
+              a[1] + (b[1] - a[1]) * f,
+              a[2] + (b[2] - a[2]) * f + ux * MARK * e
+            );
+          }
         mk.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
       };
-    if (solid) piece(0, len);
-    else {
-      const per = DASH[0] + DASH[1];
-      for (let k = Math.floor(d / per) * per; k < d + len; k += per) {
-        const t0 = Math.max(k, d) - d,
-          t1 = Math.min(k + DASH[0], d + len) - d;
+    if (solid) piece(u0, u1);
+    else
+      for (let k = Math.floor(u0 / per) * per; k < u1; k += per) {
+        const t0 = Math.max(k, u0),
+          t1 = Math.min(k + DASH[0], u1);
         if (t1 > t0) piece(t0, t1);
       }
+  }
+}
+
+/** A road's line in a chunk, ready to draw: its class, colour, one-way rule, half width, points (x, y, z), distance to
+    each, mitred normals, and how far each point is raised over the ground (a bridge, or under it: a tunnel). */
+type Way = {cl: string; k: THREE.Color; ow: number; hw: number; p: number[]; s: number[]; n: number[]; up: number[]};
+const LV = 0.6, // a level up or down (a bridge over a road, a tunnel), units (6 m)
+  RAMP = 6, // the ramp up to a bridge or down into a tunnel, units (60 m)
+  smooth = (t: number) => t * t * (3 - 2 * t);
+/** Points put into a way at distances ds along it (its height and rise as on its line there). */
+function insert(w: Way, ds: number[]) {
+  const p: number[] = [],
+    s: number[] = [],
+    up: number[] = [];
+  let j = 0;
+  ds = ds.filter(d => d > 1e-3 && d < w.s[w.s.length - 1] - 1e-3).sort((a, b) => a - b);
+  for (let i = 0; i < w.s.length; i++) {
+    for (; j < ds.length && ds[j] < w.s[i]; j++) {
+      const d = ds[j],
+        f = (d - w.s[i - 1]) / (w.s[i] - w.s[i - 1]);
+      if (d - w.s[i - 1] < 1e-3) continue;
+      for (let c = 0; c < 3; c++) p.push(w.p[i * 3 - 3 + c] + (w.p[i * 3 + c] - w.p[i * 3 - 3 + c]) * f);
+      s.push(d);
+      up.push(w.up[i - 1] + (w.up[i] - w.up[i - 1]) * f);
     }
-    d += len;
+    p.push(w.p[i * 3], w.p[i * 3 + 1], w.p[i * 3 + 2]);
+    s.push(w.s[i]);
+    up.push(w.up[i]);
+  }
+  Object.assign(w, {p, s, up});
+}
+/** Raise a way by r at distance d0 along it, easing to nothing RAMP away towards dir (1 = on, -1 = back): the ramp
+    up to a bridge (r < 0: down into a tunnel), where it is not raised more already. */
+function ramp(w: Way, d0: number, dir: number, r: number) {
+  insert(
+    w,
+    Array.from({length: 8}, (_, k) => d0 + (dir * RAMP * (k + 1)) / 8)
+  );
+  for (let i = 0; i < w.s.length; i++) {
+    const t = ((w.s[i] - d0) * dir) / RAMP;
+    if (t < 0 || t > 1) continue;
+    const v = r * smooth(1 - t);
+    if (Math.abs(v) > Math.abs(w.up[i])) w.up[i] = v;
   }
 }
 
 function streets(c: Chunk, roads: Feat[][]) {
-  const pos: number[] = [],
-    col: number[] = [],
-    idx: number[] = [],
+  const flat = {pos: [] as number[], col: [] as number[], idx: [] as number[]},
+    deck = {pos: [] as number[], col: [] as number[], idx: [] as number[]}, // bridges and their ramps
     lanes: Lane[] = [],
     cars: [Lane, number, number, number][] = [], // road, distance, speed, lane (0 = the middle one)
     mk = {pos: [] as number[], idx: [] as number[]}, // lane markings
     k = new THREE.Color(),
-    side = LEFT.has(cur!.cc) ? -1 : 1;
+    side = LEFT.has(cur!.cc) ? -1 : 1,
+    ways: [Way, number, number][] = [], // and the z14 tile it came in
+    // the ways' ends at each point: [way, which end, its way out (x, z)]
+    nodes = new Map<string, {at: [Way, number, number, number][]; r: number}>(),
+    key = (x: number, z: number) => `${Math.round(x * 2)},${Math.round(z * 2)}`,
+    node = (x: number, z: number) => nodes.get(key(x, z)) || nodes.set(key(x, z), {at: [], r: 0}).get(key(x, z))!,
+    cum = (p: number[]) => {
+      const s = [0];
+      for (let i = 3; i < p.length; i += 3) s.push(s[s.length - 1] + Math.hypot(p[i] - p[i - 3], p[i + 2] - p[i - 1]));
+      return s;
+    };
+  // first every way, raised where it is a bridge (sunk in a tunnel); a bridge that ends where the way does leaves its
+  // height at that point, for the ways that go on from it
   roads.forEach((fs, ti) => {
-    const t14x = c.tx * 2 + (ti & 1),
-      t14y = c.ty * 2 + (ti >> 1);
     for (const f of fs) {
       const cl = String(f.p.class),
-        w = ROADW[cl];
-      if (f.type !== 2 || f.p.subtype !== 'road' || !w) continue;
-      k.set(cl === 'motorway' || cl === 'trunk' ? HIGHWAY : ROAD);
-      const hw = w / M / 2,
-        lift = 0.05 + w / 1000; // wider roads over narrower ones where they cross
+        wd = ROADW[cl];
+      if (f.type !== 2 || f.p.subtype !== 'road' || !wd) continue;
+      // one-way (Overture's access restrictions, see oneway() in paint.ts): narrower, all its lanes the same way
+      const ow = Number(f.p.oneway) || 0,
+        hw = ((ow ? 0.6 : 1) * wd) / M / 2,
+        lift = 0.05 + wd / 1000, // wider roads over narrower ones where they cross
+        lv = f.p.lv
+          ? String(f.p.lv)
+              .split(';')
+              .map(r => r.split(',').map(Number))
+          : [];
       for (const l of f.g) {
         const p = drapeLine(c, l, lift),
-          s = [0];
-        for (let i = 3; i < p.length; i += 3)
-          s.push(s[s.length - 1] + Math.hypot(p[i] - p[i - 3], p[i + 2] - p[i - 1]));
-        // one strip along the whole line, its sides mitred at the bends (a rectangle per piece left saw teeth on the
-        // curves), and a round cap at each end that fills the joints where roads meet
-        const n = p.length / 3,
-          v0 = pos.length / 3,
-          dir = (i: number) => {
-            const dx = p[i * 3 + 3] - p[i * 3],
-              dz = p[i * 3 + 5] - p[i * 3 + 2],
-              d = Math.hypot(dx, dz) || 1;
-            return [dx / d, dz / d];
+          w: Way = {
+            cl,
+            k: new THREE.Color(cl === 'motorway' || cl === 'trunk' ? HIGHWAY : ROAD),
+            ow,
+            hw,
+            p,
+            s: cum(p),
+            n: [],
+            up: new Array(p.length / 3).fill(0)
           },
-          nrm: number[] = [];
-        for (let i = 0; i < n; i++) {
-          const [ax, az] = dir(Math.max(i - 1, 0)),
-            [bx, bz] = dir(Math.min(i, n - 2)),
-            mx = ax + bx,
-            mz = az + bz,
-            ml = Math.hypot(mx, mz) || 1,
-            // the miter: the sides' normal at the joint, longer the sharper the bend (at most twice)
-            sc = 1 / Math.max(0.5, (mx * bx + mz * bz) / ml);
-          nrm.push((-mz / ml) * sc, (mx / ml) * sc);
-          const nx = nrm[i * 2] * hw,
-            nz = nrm[i * 2 + 1] * hw;
-          pos.push(p[i * 3] + nx, p[i * 3 + 1], p[i * 3 + 2] + nz, p[i * 3] - nx, p[i * 3 + 1], p[i * 3 + 2] - nz);
-          col.push(k.r, k.g, k.b, k.r, k.g, k.b);
-          if (i) idx.push(v0 + i * 2 - 2, v0 + i * 2 - 1, v0 + i * 2, v0 + i * 2 - 1, v0 + i * 2 + 1, v0 + i * 2);
-        }
-        for (const e of n > 1 ? [0, n - 1] : []) {
-          const v = pos.length / 3;
-          pos.push(p[e * 3], p[e * 3 + 1], p[e * 3 + 2]);
-          for (let j = 0; j < CAP; j++) {
-            const a = (j / CAP) * Math.PI * 2;
-            pos.push(p[e * 3] + Math.cos(a) * hw, p[e * 3 + 1], p[e * 3 + 2] + Math.sin(a) * hw);
-            idx.push(v, v + 1 + j, v + 1 + ((j + 1) % CAP));
+          len = w.s[w.s.length - 1];
+        if (len < 1e-6) continue;
+        for (const [a, b, v] of lv) {
+          const d0 = a * len,
+            d1 = b * len;
+          insert(w, [d0, d1]);
+          const y = (d: number) => {
+              const i = Math.max(
+                  1,
+                  w.s.findIndex(x => x >= d - 1e-6)
+                ),
+                f = (d - w.s[i - 1]) / (w.s[i] - w.s[i - 1] || 1);
+              return w.p[i * 3 - 2] + (w.p[i * 3 + 1] - w.p[i * 3 - 2]) * f;
+            },
+            y0 = y(d0),
+            y1 = y(d1);
+          // the deck: straight from end to end, a level (or more) over the ground; a tunnel under it
+          for (let i = 0; i < w.s.length; i++)
+            if (w.s[i] >= d0 - 1e-6 && w.s[i] <= d1 + 1e-6) {
+              const g = w.p[i * 3 + 1],
+                base = v > 0 ? Math.max(y0 + ((y1 - y0) * (w.s[i] - d0)) / (d1 - d0 || 1), g) : g;
+              w.up[i] = base - g + v * LV;
+            }
+          for (const [d, dir] of [
+            [d0, -1],
+            [d1, 1]
+          ]) {
+            const r = w.up[w.s.findIndex(x => x >= d - 1e-6)];
+            if (d > 1e-3 && d < len - 1e-3) ramp(w, d, dir, r);
+            else node(...((d < 1e-3 ? [p[0], p[2]] : [p[p.length - 3], p[p.length - 1]]) as [number, number])).r = r;
           }
-          for (let j = 0; j <= CAP; j++) col.push(k.r, k.g, k.b);
         }
-        // lane markings on the main roads: the middle line (solid with two lanes or more each way) and dashes
-        // between the lanes
-        const nl = lanesOf(cl);
-        if (MAIN.includes(cl)) for (let j = 1 - nl; j < nl; j++) marks(mk, p, nrm, (j * hw) / nl, j === 0 && nl > 1);
-        const every = CARS[cl],
-          len = s[s.length - 1];
-        if (!every || len < 3) continue;
-        const lane: Lane = {p, s, lw: (side * hw) / nl, nl, n: [[], []]};
-        lanes.push(lane);
-        // cars start only on the part of the road inside its own tile (tiles overlap at their edges)
-        for (let d = hash(p[0], p[2]) * (every / M); d < len; d += (every / M) * (0.5 + hash(d, p[0]))) {
-          at(lane, d);
-          const x = AT[0],
-            z = AT[2],
-            [gx, gy] = xzM(x, z);
-          if (Math.floor(gx * NZ * 2) !== t14x || Math.floor(gy * NZ * 2) !== t14y) continue;
-          const kmh = cl === 'motorway' ? 100 : cl === 'trunk' ? 80 : MAIN.includes(cl) ? 55 : 35;
-          cars.push([
-            lane,
-            d,
-            (kmh / 3.6 / M) * (0.8 + 0.4 * hash(d, z)) * (hash(z, d) < 0.5 ? 1 : -1),
-            Math.floor(hash(x, d) * nl)
-          ]);
-        }
+        ways.push([w, ti, 0]);
       }
     }
   });
+  for (const [w] of ways)
+    for (const e of [0, 1]) {
+      const j = e ? w.p.length - 3 : 0,
+        o = e ? j - 3 : j + 3,
+        dl = Math.hypot(w.p[o] - w.p[j], w.p[o + 2] - w.p[j + 2]) || 1;
+      node(w.p[j], w.p[j + 2]).at.push([w, e, (w.p[o] - w.p[j]) / dl, (w.p[o + 2] - w.p[j + 2]) / dl]);
+    }
+  // the ways that go on from a bridge's (or a tunnel's) end ramp up to it (down to it)
+  for (const nd of nodes.values())
+    if (nd.r)
+      for (const [w, e] of nd.at) {
+        const len = w.s[w.s.length - 1];
+        if (!w.up[e ? w.up.length - 1 : 0]) ramp(w, e ? len : 0, e ? -1 : 1, nd.r);
+      }
+  // where three roads or more meet (copies of a road from the next tile go the same way: one), its lane markings stop
+  // short of the widest one's side
+  const trim = (w: Way, e: number) => {
+    const j = e ? w.p.length - 3 : 0,
+      nd = nodes.get(key(w.p[j], w.p[j + 2]));
+    if (!nd) return 0;
+    const dirs: number[][] = [];
+    for (const [, , x, z] of nd.at) if (!dirs.some(d => d[0] * x + d[1] * z > 0.98)) dirs.push([x, z]);
+    return dirs.length > 2 ? Math.max(...nd.at.map(a => a[0].hw)) + 0.3 : 0;
+  };
+  for (const [w, ti] of ways) {
+    const {p, cl, k, ow, hw} = w,
+      t14x = c.tx * 2 + (ti & 1),
+      t14y = c.ty * 2 + (ti >> 1);
+    for (let i = 0; i < w.up.length; i++) p[i * 3 + 1] += w.up[i];
+    w.s = cum(p);
+    // one strip along the whole line, its sides mitred at the bends (a rectangle per piece left saw teeth on the
+    // curves), and a round cap at each end that fills the joints where roads meet; a bridge (and its ramps) apart
+    const n = p.length / 3,
+      b = w.up.some(u => u > 0.02) ? deck : flat,
+      v0 = b.pos.length / 3,
+      dir = (i: number) => {
+        const dx = p[i * 3 + 3] - p[i * 3],
+          dz = p[i * 3 + 5] - p[i * 3 + 2],
+          d = Math.hypot(dx, dz) || 1;
+        return [dx / d, dz / d];
+      },
+      nrm = w.n;
+    for (let i = 0; i < n; i++) {
+      const [ax, az] = dir(Math.max(i - 1, 0)),
+        [bx, bz] = dir(Math.min(i, n - 2)),
+        mx = ax + bx,
+        mz = az + bz,
+        ml = Math.hypot(mx, mz) || 1,
+        // the miter: the sides' normal at the joint, longer the sharper the bend (at most twice)
+        sc = 1 / Math.max(0.5, (mx * bx + mz * bz) / ml);
+      nrm.push((-mz / ml) * sc, (mx / ml) * sc);
+      const nx = nrm[i * 2] * hw,
+        nz = nrm[i * 2 + 1] * hw;
+      b.pos.push(p[i * 3] + nx, p[i * 3 + 1], p[i * 3 + 2] + nz, p[i * 3] - nx, p[i * 3 + 1], p[i * 3 + 2] - nz);
+      b.col.push(k.r, k.g, k.b, k.r, k.g, k.b);
+      if (i) b.idx.push(v0 + i * 2 - 2, v0 + i * 2 - 1, v0 + i * 2, v0 + i * 2 - 1, v0 + i * 2 + 1, v0 + i * 2);
+    }
+    // a bridge's sides: a darker edge down from the deck
+    if (b === deck)
+      for (let i = 1; i < n; i++)
+        if (w.up[i - 1] > 0.3 || w.up[i] > 0.3)
+          for (const sd of [1, -1]) {
+            const v = deck.pos.length / 3;
+            for (const q of [i - 1, i]) {
+              const x = p[q * 3] + nrm[q * 2] * hw * sd,
+                z = p[q * 3 + 2] + nrm[q * 2 + 1] * hw * sd;
+              deck.pos.push(x, p[q * 3 + 1], z, x, p[q * 3 + 1] - 0.25, z);
+              deck.col.push(k.r * 0.6, k.g * 0.6, k.b * 0.6, k.r * 0.45, k.g * 0.45, k.b * 0.45);
+            }
+            deck.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+          }
+    for (const e of n > 1 ? [0, n - 1] : []) {
+      const v = b.pos.length / 3;
+      b.pos.push(p[e * 3], p[e * 3 + 1], p[e * 3 + 2]);
+      for (let j = 0; j < CAP; j++) {
+        const a = (j / CAP) * Math.PI * 2;
+        b.pos.push(p[e * 3] + Math.cos(a) * hw, p[e * 3 + 1], p[e * 3 + 2] + Math.sin(a) * hw);
+        b.idx.push(v, v + 1 + j, v + 1 + ((j + 1) % CAP));
+      }
+      for (let j = 0; j <= CAP; j++) b.col.push(k.r, k.g, k.b);
+    }
+    // lane markings on the main roads: on a two-way road the middle line (solid with two lanes or more each way)
+    // and dashes between the lanes; on a one-way road only the dashes. Not in a tunnel.
+    const nl = lanesOf(hw * M * (ow ? 2 : 1)),
+      len = w.s[w.s.length - 1],
+      lo = trim(w, 0),
+      hi = len - trim(w, 1);
+    if (MAIN.includes(cl) && !w.up.some(u => u < -0.3))
+      if (ow) for (let j = 1; j < nl; j++) marks(mk, w, ((2 * j) / nl - 1) * hw, false, lo, hi);
+      else for (let j = 1 - nl; j < nl; j++) marks(mk, w, (j * hw) / nl, j === 0 && nl > 1, lo, hi);
+    const every = CARS[cl];
+    if (!every || len < 3) continue;
+    const s = w.s,
+      lane: Lane = ow
+        ? {p, s, ow, o0: -hw, lw: (2 * hw) / nl, nl, n: [[], []]}
+        : {p, s, ow, o0: 0, lw: (side * hw) / nl, nl, n: [[], []]};
+    lanes.push(lane);
+    // cars start only on the part of the road inside its own tile (tiles overlap at their edges)
+    for (let d = hash(p[0], p[2]) * (every / M); d < len; d += (every / M) * (0.5 + hash(d, p[0]))) {
+      at(lane, d);
+      const x = AT[0],
+        z = AT[2],
+        [gx, gy] = xzM(x, z);
+      if (Math.floor(gx * NZ * 2) !== t14x || Math.floor(gy * NZ * 2) !== t14y) continue;
+      const kmh = cl === 'motorway' ? 100 : cl === 'trunk' ? 80 : MAIN.includes(cl) ? 55 : 35;
+      cars.push([
+        lane,
+        d,
+        (kmh / 3.6 / M) * (0.8 + 0.4 * hash(d, z)) * (ow || (hash(z, d) < 0.5 ? 1 : -1)),
+        Math.floor(hash(x, d) * nl)
+      ]);
+    }
+  }
   link(lanes);
+  c.roads = lanes;
   const out: THREE.Object3D[] = [];
-  if (idx.length) {
+  for (const [b, mat, order] of [
+    [flat, roadMat, FLAT.road],
+    [deck, deckMat, FLAT.deck]
+  ] as const) {
+    if (!b.idx.length) continue;
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.setIndex(idx);
-    const m = new THREE.Mesh(g, roadMat);
-    m.renderOrder = FLAT.road;
+    g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+    g.setIndex(b.idx);
+    const m = new THREE.Mesh(g, mat);
+    m.renderOrder = order;
     out.push(m);
   }
   if (mk.idx.length) {
@@ -1683,8 +1857,13 @@ function move(t: Traffic, i: number) {
       over = e ? d - len : -d,
       ls = l.n[e];
     if (!ls.length) {
-      t.v[i] = -t.v[i];
-      t.at[i] = e ? len - over : over;
+      // a dead end: turn back; on a one-way road (no turning back) start over from its other end
+      // ponytail: the car pops from one end to the other, a turn-off it may take if that shows
+      if (l.ow) t.at[i] = e ? over : len - over;
+      else {
+        t.v[i] = -t.v[i];
+        t.at[i] = e ? len - over : over;
+      }
       continue;
     }
     const k = ls[Math.floor(Math.random() * ls.length)];
@@ -1736,7 +1915,7 @@ function drive(dt: number) {
         fz = v > 0 ? AT[4] : -AT[4],
         // keep to the right of the way it goes (-fz, fx), or the left
         l = t.lane[i],
-        off = (Math.min(t.k[i], l.nl - 1) + 0.5) * l.lw, // its lane's middle
+        off = l.o0 + (Math.min(t.k[i], l.nl - 1) + 0.5) * l.lw, // its lane's middle
         px = x - fz * off,
         pz = z + fx * off,
         r = 0.23 * g, // nose and tail
@@ -2088,6 +2267,43 @@ function layRoute(xz: number[][], gap?: [At, At]) {
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
 }
 
+/** The middle of the outer lane of the nearest road going the truck's way (hx, hz) within 3 units (30 m) of (x, z),
+    on the driving side (left: LEFT), and the road's height there (on a bridge, the deck's), or null. */
+function laneAt(x: number, z: number, hx: number, hz: number, left: boolean): [number, number, number] | null {
+  const [gx, gy] = xzM(x, z),
+    c = chunks.get(`${Math.floor(gx * NZ)},${Math.floor(gy * NZ)}`);
+  let best: [number, number, number] | null = null,
+    bd = 3;
+  for (const l of c?.roads ?? []) {
+    const p = l.p;
+    for (let i = 3; i < p.length; i += 3) {
+      const ax = p[i - 3],
+        az = p[i - 1],
+        sx = p[i] - ax,
+        sz = p[i + 2] - az,
+        sl = Math.hypot(sx, sz);
+      if (sl < 1e-6) continue;
+      const dot = (sx * hx + sz * hz) / sl,
+        dir = dot > 0 ? 1 : -1;
+      if (Math.abs(dot) < 0.9 || (l.ow && l.ow !== dir)) continue;
+      const u = clamp(((x - ax) * sx + (z - az) * sz) / (sl * sl), 0, 1),
+        px = ax + sx * u,
+        pz = az + sz * u,
+        dd = Math.hypot(px - x, pz - z);
+      if (dd >= bd) continue;
+      bd = dd;
+      const fx = (sx / sl) * dir,
+        fz = (sz / sl) * dir,
+        // the outer lane: on a one-way road its lanes count from the left
+        k = l.ow && left ? 0 : l.nl - 1,
+        off = l.o0 + (k + 0.5) * l.lw;
+      best = [px - fz * off, pz + fx * off, p[i - 2] + (p[i + 1] - p[i - 2]) * u];
+    }
+  }
+  return best;
+}
+
+const snap = [NaN, NaN]; // the truck's place from the route's line, eased
 let path: {pts: number[][]; key: string; xz: number[][]; cum: number[]} | null = null, // the route in scene units
   head = NaN, // the chase camera's heading, eased
   face = NaN; // the truck's, eased a little (no snapping at the route's kinks)
@@ -2165,15 +2381,22 @@ export function frameSite() {
       : head + Math.atan2(Math.sin(t.yaw - head), Math.cos(t.yaw - head)) * Math.min(1, dt * 1.5);
     O.x = t.x;
     O.z = t.z;
-    // facing the way the road goes, in the lane of the country's driving side (right, or left in LEFT)
+    // facing the way the road goes, in the outer lane of the map's road under it (the route's line is not the
+    // map's), or else a little to the country's driving side (right, or left in LEFT); eased, no jumps where roads
+    // meet
     const g = carG(),
       off = (LEFT.has(v.cc) ? -1 : 1) * 0.15 * g,
-      x = t.x - Math.sin(t.yaw) * off,
-      z = t.z + Math.cos(t.yaw) * off;
+      on = laneAt(t.x, t.z, Math.cos(t.yaw), Math.sin(t.yaw), LEFT.has(v.cc)),
+      to = on ?? [t.x - Math.sin(t.yaw) * off, t.z + Math.cos(t.yaw) * off],
+      e = isNaN(snap[0]) ? 1 : Math.min(1, dt * 4);
+    snap[0] = (isNaN(snap[0]) ? 0 : snap[0] * (1 - e)) + (to[0] - t.x) * e;
+    snap[1] = (isNaN(snap[1]) ? 0 : snap[1] * (1 - e)) + (to[1] - t.z) * e;
+    const x = t.x + snap[0],
+      z = t.z + snap[1];
     face = isNaN(face)
       ? t.yaw
       : face + Math.atan2(Math.sin(t.yaw - face), Math.cos(t.yaw - face)) * Math.min(1, dt * 8);
-    truck.position.set(x, yAt(x, z) + 0.1, z); // on the road ribbon (just over the ground)
+    truck.position.set(x, on ? on[2] : yAt(x, z) + 0.1, z); // on the road ribbon (a bridge's deck)
     truck.rotation.y = -face;
     truck.scale.setScalar(g);
     cabMat.color.set(LIVERIES[G.livery].c);
