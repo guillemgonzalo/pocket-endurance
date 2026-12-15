@@ -10,7 +10,10 @@
       "3D map: wide roads have two or three lanes each way",
       "3D map: the truck drives in the outer lane of the road it is on",
       "3D map: thinner lane markings that stop short of junctions and roundabouts",
-      "3D map: bridges rise over the roads below them and tunnels go underground"
+      "3D map: bridges rise over the roads below them and tunnels go underground",
+      "The game draws at most 60 frames a second, also on 120 Hz screens",
+      "Options: Show FPS puts a frames-a-second counter at the top right",
+      "3D map: much smoother on trips through forests: trees and buildings off screen are no longer drawn, far trees are simpler"
     ]
   },
   {

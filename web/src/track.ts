@@ -65,9 +65,10 @@ sun.position.set(-300, 500, 200);
 track.add(sun, sun.target);
 export const SUN_DIR = new THREE.Vector3(-0.45, 0.75, 0.3).normalize();
 /** Graphics options (Options menu), this browser's: shadows on or off (off by default: they cost about a third of the
-    frame rate). */
-export const GFX: {shadows: boolean} = {
+    frame rate), the frame-rate counter. */
+export const GFX: {shadows: boolean; fps: boolean} = {
   shadows: false,
+  fps: false,
   ...JSON.parse(localStorage.getItem('pe-gfx') || '{}')
 };
 export function setGfx(k: keyof typeof GFX, on: boolean) {

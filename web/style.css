@@ -474,6 +474,30 @@ button:focus-visible,
   display: grid;
   gap: 8px;
 }
+/* frames a second (Options → Show FPS): top right, at the side panel's edge (the screen's when it is folded away), left
+   of the race HUD */
+#fps {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  padding: 3px 7px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+#fps[hidden] {
+  display: none;
+}
+#side:not([hidden]):not(.intro) ~ #fps {
+  right: calc(min(440px, 46vw) + 10px);
+}
+#hud:not([hidden]) ~ #fps {
+  right: 282px;
+}
 #hud[hidden],
 #race[hidden],
 #mini[hidden],
@@ -1123,6 +1147,12 @@ button:focus-visible,
   #side[hidden] ~ #sideT {
     right: 10px;
     bottom: 0;
+  }
+  #side:not([hidden]):not(.intro) ~ #fps {
+    right: 10px;
+  }
+  #hud:not([hidden]) ~ #fps {
+    right: 220px;
   }
   #side:not([hidden]):not(.intro) ~ #mapui,
   #side:not([hidden]):not(.intro) ~ #vmenu {

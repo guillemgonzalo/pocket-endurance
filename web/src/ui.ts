@@ -139,7 +139,8 @@ function renderMenu() {
       `<button class="mb" id="mUnlock">${G.unlock ? '☑' : '☐'} Unlock all classes <span class="js">(test mode)</span></button>
       <button class="mb" id="mDev">${G.dev ? '☑' : '☐'} Time ×60 <span class="js">(testing only; the game runs in real time)</span></button>
       <div class="grp" style="color:var(--amber)">GRAPHICS</div>
-      <button class="mb" id="mShadow">${GFX.shadows ? '☑' : '☐'} Shadows <span class="js">(off: smoother on slow computers)</span></button>`;
+      <button class="mb" id="mShadow">${GFX.shadows ? '☑' : '☐'} Shadows <span class="js">(off: smoother on slow computers)</span></button>
+      <button class="mb" id="mFps">${GFX.fps ? '☑' : '☐'} Show FPS <span class="js">(frames a second, top right)</span></button>`;
   } else if (G.menu === 'credits') {
     h =
       top('Credits', true) +
@@ -215,6 +216,11 @@ function renderMenu() {
   if ($('mShadow'))
     $('mShadow').onclick = () => {
       setGfx('shadows', !GFX.shadows);
+      renderAll();
+    };
+  if ($('mFps'))
+    $('mFps').onclick = () => {
+      setGfx('fps', !GFX.fps);
       renderAll();
     };
   if ($('mDev'))
