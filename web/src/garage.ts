@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader';
 import {$, CLASSES, LIVERIES, chassisOf} from './data';
 import {G, intro} from './save';
-import {MODEL, renderer} from './track';
+import {GFX, MODEL, renderer} from './track';
 
 const scene = new THREE.Scene(),
   cam = new THREE.PerspectiveCamera(30, 1, 0.1, 100),
@@ -106,6 +106,7 @@ export function garageZoom(f: number) {
   idle = 4;
 }
 export function frameGarage(dt: number) {
+  key.castShadow = GFX.shadows;
   swapCar();
   if (intro()) ((pitch = 0.25), (zoom = 1)); // New team keeps its fixed view
   if ((idle -= dt) < 0) car.rotation.y += dt * 0.25; // slow turn

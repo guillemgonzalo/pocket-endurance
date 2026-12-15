@@ -1,5 +1,14 @@
 [
   {
+    "v": "2026-12-15.1",
+    "changes": [
+      "3D map: a lower sun lights the hills face by face, and buildings, trees and the truck cast hard shadows",
+      "Circuit: cars, buildings and trees cast their shadows (they had been switched off by mistake)",
+      "Options: a Graphics section to turn shadows on (off by default: they cost frame rate)",
+      "3D map: shadows only near the ground; zoomed out they are off and the map runs smoother"
+    ]
+  },
+  {
     "v": "2026-12-14.7",
     "changes": [
       "3D map: cars and the truck no longer sink into the roads",
