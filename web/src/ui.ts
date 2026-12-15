@@ -1058,22 +1058,30 @@ export function renderRaceUI() {
     rain = raining(R.t),
     left = RACE - R.t;
   const prize = prizeFor(pos, c.dnf, c.cls)[0];
-  $('tlBody').innerHTML = `<div class="pn" id="race">
+  // built once, then only the contents change: rebuilding it every 300 ms ate the clicks on MINI
+  if (!$('bMini')) {
+    $('tlBody').innerHTML = `<div class="pn" id="race"></div><div class="pn wx" id="wx"></div>
+    <div class="ibs"><button class="ib" id="bMini" aria-label="Minimap">${ICON.map}<span>MINI</span></button></div>
+    <div class="pn" id="mini" hidden></div><div class="pn radio" id="radio"></div>`;
+    $('bMini').onclick = () => {
+      G.showMini = !G.showMini;
+      renderRaceUI();
+    };
+  }
+  $('race').innerHTML = `
     <div class="rl"><b>SEB 12 Hours of Sebring</b><span>${R.t < -FORM ? 'On the grid' : R.t < 0 ? 'Formation lap' : hm(left)} ${G.dev ? '<span class="devb">×60</span>' : ''}</span></div>
     <div class="prog"><i style="width:${(Math.max(0, R.t) / RACE) * 100}%"></i></div>
     <div class="rl"><span>${c.dnf ? 'Retired' : 'P' + pos + ' ' + esc(c.cls)} · ${c.laps} laps</span><span class="am">finish ${sebClock(raceMs(RACE))}</span></div>
-    <div class="rl"><span class="am">${fmt(prize)} · ${esc(drv(c).n)}</span><span class="mu">${drv(c).r}</span></div></div>
-    <div class="pn wx">${sebClock(raceMs(R.t))} <span class="${y || R.t < 0 ? 'ye' : 'gr'}">${R.t < 0 ? 'Safety car' : y ? 'Yellow' : 'Green'}</span> <span class="${rain ? 'bl' : 'mu'}">${rain ? 'Rain' : 'Dry'}</span>${isNight(R.t) ? ' <span class="mu">Night</span>' : ''}</div>
-    <div class="ibs"><button class="ib ${G.showMini ? 'on' : ''}" id="bMini" aria-label="Minimap">${ICON.map}<span>MINI</span></button></div>
-    <div class="pn" id="mini" ${G.showMini ? '' : 'hidden'}>${miniSVG()}</div>
-    <div class="pn radio">${R.log
-      .slice(0, 3)
-      .map((l: string) => `<span>${esc(l)}</span>`)
-      .join('')}</div>`;
-  $('bMini').onclick = () => {
-    G.showMini = !G.showMini;
-    renderRaceUI();
-  };
+    <div class="rl"><span class="am">${fmt(prize)} · ${esc(drv(c).n)}</span><span class="mu">${drv(c).r}</span></div>`;
+  $('wx').innerHTML =
+    `${sebClock(raceMs(R.t))} <span class="${y || R.t < 0 ? 'ye' : 'gr'}">${R.t < 0 ? 'Safety car' : y ? 'Yellow' : 'Green'}</span> <span class="${rain ? 'bl' : 'mu'}">${rain ? 'Rain' : 'Dry'}</span>${isNight(R.t) ? ' <span class="mu">Night</span>' : ''}`;
+  $('bMini').classList.toggle('on', !!G.showMini);
+  $('mini').hidden = !G.showMini;
+  if (G.showMini) $('mini').innerHTML = miniSVG();
+  $('radio').innerHTML = R.log
+    .slice(0, 3)
+    .map((l: string) => `<span>${esc(l)}</span>`)
+    .join('');
   const segs = (f: number, cls: string) =>
     `<div class="seg ${cls}">${Array.from({length: 12}, (_, i) => `<i class="${i < Math.round(f * 12) ? 'on' : ''}"></i>`).join('')}</div>`;
   const fuelF = Math.max(0, 1 - c.fuel / tank),
@@ -1092,6 +1100,8 @@ export function renderRaceUI() {
   const hud = $('hud');
   hud.hidden = false;
   hud.style.right = G.showBoard && innerWidth > 760 ? 'calc(min(440px,46vw) + 10px)' : '10px';
+  // standings open: the clock centres in the space left of the panel, clear of the HUD
+  if ($('wx')) $('wx').style.left = G.showBoard && innerWidth > 760 ? 'calc((100vw - min(440px,46vw)) / 2)' : '';
   hud.innerHTML = `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · kit ${R.kit}${c.damage ? ' · <span style="color:var(--red)">damage</span>' : ''}</span></div>
     <div class="nums"><div><b>${c.dnf ? '—' : 'P' + pos}</b><span>POS ${esc(k.short)}</span></div><div><b>${c.laps}</b><span>LAPS</span></div>
     <div><b>${Math.round(fuelF * 100)}%</b><span>FUEL</span>${segs(fuelF, '')}</div><div><b>${Math.round(tyreF * 100)}%</b><span>TYRES${c.wets ? ' WET' : ''}</span>${segs(tyreF, tyreF < 0.12 ? 'w' : 't')}</div></div>
@@ -1102,6 +1112,11 @@ export function renderRaceUI() {
     renderRaceUI();
     renderVM();
   };
+  // FPS counter under the HUD (above it on phones, where the HUD sits at the bottom)
+  document.body.style.setProperty(
+    '--hudB',
+    (innerWidth > 760 ? hud.offsetTop + hud.offsetHeight + 8 : hud.offsetTop - $('fps').offsetHeight - 8) + 'px'
+  );
   if (G.showBoard) renderBoard();
 }
 export function miniSVG(cars: any[] = R.cars, big?: boolean) {

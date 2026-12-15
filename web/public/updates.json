@@ -1,5 +1,13 @@
 [
   {
+    "v": "2026-12-15.3",
+    "changes": [
+      "Race: the MINI button opens and closes the mini map on the first tap",
+      "Race: the clock, flag and weather sit at the top centre of the screen",
+      "Race: the FPS counter sits under the car info panel, clear of the clock at the top centre"
+    ]
+  },
+  {
     "v": "2026-12-15.2",
     "changes": [
       "Circuit: cars brake for the corners and run flat out down the straights (same lap times), so they bunch up in the turns and spread out on the straights",
