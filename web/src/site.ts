@@ -286,6 +286,13 @@ const scene = new THREE.Scene(),
       return b;
     })
   ),
+  // far off (past TREE_LOD) only the crown, a plain octahedron: 8 triangles, not 40 (Atlanta has a million trees in view)
+  treeLow = (() => {
+    const b = new THREE.OctahedronGeometry(0.6, 0).scale(1, 1.25, 1).translate(0, 1.05, 0);
+    b.deleteAttribute('uv');
+    b.setAttribute('color', new THREE.BufferAttribute(new Float32Array(b.attributes.position.count * 3).fill(1), 3));
+    return b;
+  })(),
   treeMat = new THREE.MeshLambertMaterial({vertexColors: true}),
   // filler houses, where the ground is built-up but the map has no buildings: a gabled house with windows
   // all the same footprint, 3 to 5 floors, a tiled or a grey roof
@@ -1368,6 +1375,7 @@ async function load(c: Chunk) {
     const m = (o as THREE.Mesh).material;
     o.castShadow = m === treeMat || m === bldMats;
     o.receiveShadow = !(o instanceof THREE.Points);
+    if (o instanceof THREE.InstancedMesh && o.castShadow) cullable(o); // trees and buildings: they stand still
   }
   scene.add(...c.objs);
   clearLot(c);
@@ -1949,6 +1957,50 @@ function stow(k: string, c: Chunk) {
   }
 }
 
+/** An instanced mesh (trees, buildings) drawn only when on screen: three culls it by its geometry's bounding sphere,
+    which for a shared geometry is one instance's at the origin, so it gets its own geometry (on the same buffers)
+    whose sphere wraps every instance. Trees also get the far one (treeLow), swapped in by lod(). */
+function cullable(m: THREE.InstancedMesh) {
+  const src = m.geometry,
+    b = new THREE.Box3(),
+    p = new THREE.Vector3(),
+    m4 = new THREE.Matrix4();
+  if (!src.boundingSphere) src.computeBoundingSphere();
+  let sc = 0;
+  for (let i = 0; i < m.count; i++) {
+    m.getMatrixAt(i, m4);
+    b.expandByPoint(p.setFromMatrixPosition(m4));
+    sc = Math.max(sc, m4.getMaxScaleOnAxis());
+  }
+  const sphere = b.getBoundingSphere(new THREE.Sphere());
+  sphere.radius += (src.boundingSphere!.center.length() + src.boundingSphere!.radius) * sc;
+  const own = (g: THREE.BufferGeometry) => {
+    const o = new THREE.BufferGeometry();
+    for (const k in g.attributes) o.setAttribute(k, g.attributes[k]);
+    o.index = g.index;
+    for (const gr of g.groups) o.addGroup(gr.start, gr.count, gr.materialIndex);
+    o.boundingSphere = sphere;
+    o.userData.shared = true; // its buffers are the shared geometry's: never disposed (see drop())
+    return o;
+  };
+  m.geometry = own(src);
+  m.frustumCulled = true; // (an InstancedMesh starts with it off)
+  if (src === treeGeo) {
+    m.userData.lod = [m.geometry, own(treeLow)];
+    lods.add(m);
+  }
+}
+const lods = new Set<THREE.InstancedMesh>(), // tree meshes with a near and a far geometry
+  TREE_LOD = 250; // units from the camera to a chunk's trees where they turn into crowns alone (a trunk ≈ 2 px there)
+/** Near trees whole, far ones crowns alone: each chunk's by the distance from the camera to its nearest tree. */
+function lod() {
+  for (const m of lods) {
+    const [near, far] = m.userData.lod as THREE.BufferGeometry[],
+      s = near.boundingSphere!;
+    m.geometry = s.center.distanceTo(cam.position) - s.radius < TREE_LOD ? near : far;
+  }
+}
+
 function drop(k: string, c: Chunk) {
   c.gone = true;
   const m = c.z === Z ? chunks : lands;
@@ -1957,7 +2009,8 @@ function drop(k: string, c: Chunk) {
   for (const o of c.objs) {
     scene.remove(o);
     const m = o as THREE.Mesh;
-    if (m.geometry === carGeo || m.geometry === treeGeo || houseGeos.includes(m.geometry)) continue; // shared
+    lods.delete(m as THREE.InstancedMesh);
+    if (m.geometry === carGeo || m.geometry.userData.shared || houseGeos.includes(m.geometry)) continue; // shared
     m.geometry.dispose();
     if (m.material instanceof THREE.MeshLambertMaterial) {
       m.material.map?.dispose();
@@ -2451,6 +2504,7 @@ export function frameSite() {
   renderer.setClearColor(skyC);
   routeMesh.visible = !!pts && siteReady();
   if (routeMesh.visible) layRoute(xzOf(pts!).xz, gap);
+  lod();
   renderer.render(scene, cam);
   $('tags').innerHTML = siteReady() ? tags(v) : '';
 }

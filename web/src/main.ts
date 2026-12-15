@@ -31,6 +31,7 @@ import {
   carWorld,
   classMat,
   fog,
+  GFX,
   groundY,
   hemi,
   playerMat,
@@ -135,9 +136,26 @@ const LOAD_MS = 1000,
   SITE_MAX = 90000; // the city map waits for everything to the horizon: its chunks fall back to bare land on errors
 let loadKey = '',
   loadT = 0; // loadT: when the loading screen came up, 0 = hidden
+const FPS = 60;
+let nextF = 0, // when the next frame is due, ms
+  fpsN = 0,
+  fpsT = 0;
 function frame(now: number) {
+  // at most 60 frames a second (a 120 Hz screen would draw twice as many for nothing): each frame due 1/60 s after
+  // the last one was due, so a 90 or 100 Hz screen still averages 60, not every other refresh (1 ms early is on time)
+  if (now < nextF - 1) return requestAnimationFrame(frame);
+  nextF = Math.max(nextF + 1000 / FPS, now - 1000 / FPS);
   const dt = Math.min(0.1, (now - lastF) / 1000);
   lastF = now;
+  // the frame-rate counter (Options → Show FPS): frames drawn over the last half second
+  fpsN++;
+  if (now - fpsT > 500) {
+    const el = $('fps');
+    el.hidden = !GFX.fps;
+    if (GFX.fps) el.textContent = `${Math.round((fpsN * 1000) / (now - fpsT))} FPS`;
+    fpsN = 0;
+    fpsT = now;
+  }
   if (G.phase === 'race' && R && !R.done) {
     const target = Math.min(RACE, ((Date.now() - R.startMs) / 1000) * MULT());
     let n = 0;
