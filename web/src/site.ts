@@ -9,8 +9,32 @@ import * as THREE from 'three';
 import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {PMTiles} from 'pmtiles';
-import {$, CIRCUIT, KM, LIVERIES, apTo, esc, km0, legEnds, road, townOf, tripLeg, type LatLon, type Spot} from './data';
-import {G, duskF, nightF, persist, save} from './save';
+import {
+  AIRLINES,
+  $,
+  CIRCUIT,
+  KM,
+  LIVERIES,
+  apTo,
+  esc,
+  flightAt,
+  flight,
+  flightNow,
+  customs,
+  km0,
+  legEnds,
+  road,
+  slerp,
+  tripLeg,
+  climbM,
+  glideM,
+  speedAt,
+  CRUISE_M,
+  type Flight,
+  type LatLon,
+  type Spot
+} from './data';
+import {G, duskF, nightF, hm, persist, save} from './save';
 import {GFX, renderer, sky} from './track';
 import {
   M,
@@ -79,7 +103,7 @@ import {
 import {renderAll, skyDay, skyDusk, skyK, skyNight, viewOffset} from './main';
 
 /** A label on the map. */
-type Pin = LatLon & {cls: string; text: string};
+type Pin = LatLon & {cls: string; text: string; up?: number}; // (up: units over the ground)
 /** What the map shows: its centre and name, the country (driving side), the airport (runway lights), what the first
     view frames (units), labels, a road route, the team's facilities (hq) and whether a tap places them. */
 type View = LatLon & {
@@ -94,6 +118,11 @@ type View = LatLon & {
   hq?: LatLon & {rot?: number};
   pick?: boolean;
   follow?: number; // a truck on the route, this far along it (0-1), with a chase camera
+  fly?: Flight; // instead of a road route: a flight (take-off, great circle, landing), the plane following it
+  way?: number[][]; // the flight's path and its taxi to the apron after it, [lat, lon]
+  len?: number; // its length, m
+  from?: LatLon; // a truck leaving from a landed plane: its stand, before the road route
+  parked?: number[][]; // that plane's way (it sits at the end)
 };
 const apLL = (code: string) => {
   const a = AIRPORTS.ap.find(x => x[2] === code);
@@ -110,29 +139,42 @@ const frame = (a: LatLon, b: LatLon | undefined) => {
 function view(): View {
   const b = save.base!,
     team = (save.team || 'Base').toUpperCase();
-  if (G.phase === 'trip' && G.stop) {
-    // the circuit's airport, where a flown cargo lands
-    const code = apTo(),
-      a = apLL(code)!,
-      t = townOf(code, a);
+  const k = G.phase === 'trip' && G.trans ? tripLeg() : null;
+  if (k && !k.road) {
+    // the cargo flying: the plane over the map. The map is flat around its centre: a new centre every FLY_KM km
+    const {fl, s: at, sec} = flightNow()!,
+      {f, t} = fl,
+      tx = taxiOf(fl),
+      cu = customs(),
+      // after the landing roll it taxis to its stand (TAXI m/s) and waits there through customs
+      m = at < fl.S ? at : fl.S + Math.min(tx.len - fl.S, Math.max(0, sec - fl.ts[fl.ts.length - 1]) * TAXI),
+      s = Math.floor(at / 1000 / FLY_KM),
+      c = flightAt(fl, Math.min(fl.S, (s + 0.5) * FLY_KM * 1000)),
+      end = at < fl.S / 2 ? f : t;
     return {
-      key: 'stop:' + code,
-      ...a,
-      n: t.n,
-      cc: CIRCUIT.cc,
-      ap: code,
-      span: 450,
+      key: `fly:${k.i}:${f.ap}:${t.ap}:${s}`,
+      ...c,
+      n: `${f.ap} → ${t.ap}`,
+      cc: end.cc,
+      ap: end.ap!,
+      span: 300,
       pins: [
-        {...t, cls: 'w', text: esc(t.n.toUpperCase())},
-        {...a, cls: '', text: code}
-      ]
+        ...[f, t].map(a => ({...a, cls: '', text: esc(a.ap!)})),
+        // landed: a sign over the plane while customs keep the cargo (the truck leaves after)
+        ...(cu ? [{...flightAt({...fl, pts: tx.way}, m), cls: 'a', text: `CUSTOMS · ${hm(cu.left)}`, up: 5}] : [])
+      ],
+      fly: fl,
+      way: tx.way,
+      len: tx.len,
+      follow: m / tx.len
     };
   }
-  const k = G.phase === 'trip' && G.trans ? tripLeg() : null;
   if (k?.road) {
     // the cargo on a truck leg: the truck along its road route
     const [f, t] = legEnds(b, G.trans!.kind, k.i),
-      home = k.i === 0 && !!b.site;
+      home = k.i === 0 && !!b.site,
+      // the truck from the airport: it leaves from the stand where the plane is parked
+      pk = k.i === 2 && G.trans!.kind === 'air' ? landed() : null;
     return {
       key: `trip:${G.trans!.kind}${k.i}:${f.lat},${f.lon}`,
       lat: f.lat,
@@ -148,7 +190,8 @@ function view(): View {
       route: [f, t],
       alt: G.rt[k.i],
       hq: home ? b.site : undefined,
-      follow: k.p
+      follow: k.p,
+      ...(pk && pk.len > pk.fl.S ? {from: pk.stand, parked: pk.way} : {})
     };
   }
   // the base: the city and its airport, where a tap places the team's facilities
@@ -171,10 +214,121 @@ function view(): View {
     pick: true
   };
 }
+const TAXI = 8; // taxiing, m/s
+/** Where a landed plane parks: the point of an apron (Overture, from OpenStreetMap) nearest to `to` (where the truck
+    leaves) within 3 km of where its landing roll stopped; undefined while the tiles load, null if there is none. */
+const stands = new Map<string, LatLon | null | 'wait'>();
+function standOf(stop: LatLon, to: LatLon) {
+  const key = `${stop.lat},${stop.lon},${to.lat},${to.lon}`;
+  if (!stands.has(key)) {
+    stands.set(key, 'wait');
+    const [gx, gy] = llM(stop.lat, stop.lon),
+      [ox, oy] = llM(to.lat, to.lon),
+      u = 1 / (40075016 * Math.cos(stop.lat * RAD)), // 1 m in mercator units here
+      tx = Math.floor(gx * NZ),
+      ty = Math.floor(gy * NZ);
+    Promise.all([0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => overture('base', Z, tx + (i % 3) - 1, ty + ((i / 3) | 0) - 1)))
+      .then(fs => {
+        let best: number[] | null = null,
+          top = Infinity;
+        for (const f of fs.flat()) {
+          if (f.layer !== 'infrastructure' || f.type !== 3 || f.p.class !== 'apron') continue;
+          let x0 = 1,
+            y0 = 1,
+            x1 = 0,
+            y1 = 0;
+          for (const r of f.g)
+            for (let i = 0; i < r.length; i += 2) {
+              [x0, x1, y0, y1] = [
+                Math.min(x0, r[i]),
+                Math.max(x1, r[i]),
+                Math.min(y0, r[i + 1]),
+                Math.max(y1, r[i + 1])
+              ];
+            }
+          // ponytail: 40 m samples inside the apron (even-odd over its rings), not its true middle or a free stand
+          for (let x = x0; x < x1; x += 40 * u)
+            for (let y = y0; y < y1; y += 40 * u) {
+              if (Math.hypot(x - gx, y - gy) > 3000 * u) continue;
+              let inside = false;
+              for (const r of f.g)
+                for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2)
+                  if (
+                    r[i + 1] > y !== r[j + 1] > y &&
+                    x < ((r[j] - r[i]) * (y - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]
+                  )
+                    inside = !inside;
+              const d = Math.hypot(x - ox, y - oy);
+              if (inside && d < top) [top, best] = [d, [x, y]];
+            }
+        }
+        stands.set(
+          key,
+          best && {lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * best[1]))) / RAD, lon: best[0] * 360 - 180}
+        );
+      })
+      .catch(() => stands.delete(key)); // asked again
+  }
+  const s = stands.get(key);
+  return s === 'wait' ? undefined : s;
+}
+/** A flight with its taxi after landing: off the runway toward the stand's side, along it (a parallel taxiway, ~190 m
+    out) and into the apron. Without a stand (yet), the flight alone. */
+const taxied = new Map<Flight, {stand: LatLon; way: number[][]; len: number}>();
+function taxiOf(fl: Flight) {
+  const [a, z] = fl.pts.slice(-2),
+    stop = {lat: z[0], lon: z[1]},
+    b = save.base!,
+    [, sb] = legEnds(b, 'air', 2),
+    r = road(fl.t, sb, G.rt[2]),
+    st = r === 'wait' ? undefined : standOf(stop, r ? {lat: r.pts[0][0], lon: r.pts[0][1]} : fl.t);
+  if (!st) return {stand: stop, way: fl.pts, len: fl.S};
+  const old = taxied.get(fl);
+  if (old && old.stand === st) return old;
+  const c = Math.cos(stop.lat * RAD),
+    loc = (p: number[]) => [(p[1] - stop.lon) * 111320 * c, (p[0] - stop.lat) * 110574],
+    ll = (p: number[]) => [stop.lat + p[1] / 110574, stop.lon + p[0] / (111320 * c)],
+    h = loc(a).map(v => -v / (Math.hypot(...loc(a)) || 1)), // the runway's heading
+    q = loc([st.lat, st.lon]),
+    al = q[0] * h[0] + q[1] * h[1],
+    side = q[0] * -h[1] + q[1] * h[0], // left of the heading > 0
+    off = Math.sign(side) * Math.min(Math.abs(side), 190),
+    n = [-h[1] * off, h[0] * off],
+    p1 = [h[0] * 150 + n[0], h[1] * 150 + n[1]], // a rapid exit
+    p2 = [h[0] * al + n[0], h[1] * al + n[1]],
+    taxi = [p1, p2, q].map(ll),
+    way = [...fl.pts, ...taxi];
+  let len = fl.S;
+  for (let i = fl.pts.length; i < way.length; i++)
+    len += KM({lat: way[i - 1][0], lon: way[i - 1][1]}, {lat: way[i][0], lon: way[i][1]}) * 1000;
+  const o = {stand: st, way, len};
+  taxied.set(fl, o);
+  return o;
+}
+/** The cargo's plane parked at its stand at the circuit's end of the flight (its leg done), or null. */
+function landed() {
+  const b = save.base!,
+    L = G.trans!.legs[1],
+    [f, t] = legEnds(b, 'air', 1),
+    fl = flight(f, t, (L.h - 4) * 3600);
+  return {fl, ...taxiOf(fl)};
+}
 export const siteView = () =>
   !!save.base &&
   ((G.phase === 'paddock' && G.step === 'base' && G.site) ||
-    (G.phase === 'trip' && (G.stop || (G.tripMap === '3d' && !!tripLeg()?.road))));
+    (G.phase === 'trip' && (G.stop || (G.tripMap === '3d' && !!tripLeg()))));
+const FLY_KM = 300,
+  HIGH_M = 2500; // a plane above this (m over its airports) loads no chunks // a flight's map: a new centre every FLY_KM km (the flat map's stretch stays small)
+/** The airports' heights, m (apLevel: the median of the relief along their runways), once known. */
+const apElev = new Map<string, number>();
+function elevOf(code: string, at: LatLon) {
+  if (!apElev.has(code)) {
+    apElev.set(code, NaN);
+    const rw = AIRPORTS.rw[code] || [[at.lat, at.lon, at.lat, at.lon]];
+    apLevel(code, rw).then(e => apElev.set(code, e));
+  }
+  return apElev.get(code)!;
+}
 /** The map's key and name (the loading screen). */
 export const siteSpot = () => {
   const v = view();
@@ -393,6 +547,165 @@ new GLTFLoader().load('models/vehicles/casual/truck.glb', gl => {
   m.applyMatrix4(toScene);
   truck.add(m);
 });
+// the cargo planes (flights), one per airline model (AIRLINES glb), their own colours, lit face by face (low poly like
+// the cars). Each leg of the landing gear (gear_<leg>_*) hangs from a pivot at its top: [pivot, axis, fold sign]
+const plane = new THREE.Group(),
+  planes: Record<string, THREE.Group> = {},
+  gear: [THREE.Object3D, 'x' | 'z', number][] = [],
+  strobes: THREE.Object3D[] = [],
+  beacons: THREE.Object3D[] = [],
+  landL: THREE.Object3D[] = []; // landing lights
+// each model's lights, in its metres (x back, y up, z to the left): the left wingtip (red; green on the right, the
+// strobes just behind), the tail, the top and belly beacons, the left landing light at the wing root (both sides),
+// and the engines' exhausts (contrails)
+const LAMPS: Record<
+  string,
+  {tip: number[]; tail: number[]; top: number[]; low: number[]; land: number[]; eng: number[][]}
+> = {
+  cargo: {
+    tip: [11.8, 5.6, 29.3],
+    tail: [29.3, 7.4],
+    top: [-2, 8.3],
+    low: [-12, 1.9],
+    land: [-7, 3, 3.2],
+    eng: [[-1.7, 2.1, 10]]
+  },
+  cargo_2: {
+    tip: [14.7, 6.8, 39.9],
+    tail: [36.4, 9],
+    top: [-2, 10.5],
+    low: [-12, 1.5],
+    land: [-16, 3, 4],
+    eng: [
+      [-4.8, 2.75, 14.2],
+      [2.2, 3.75, 24.5]
+    ]
+  }
+};
+// contrails: two crossed strips (flat and upright) from just behind each exhaust, TRAIL m long, widening and fading
+// out (alpha map along them); shown high up (CON_M) only
+const TRAIL = 1200,
+  CON_M = 8000,
+  trailMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    alphaMap: (() => {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 1;
+      const g = c.getContext('2d')!,
+        gr = g.createLinearGradient(0, 0, 64, 0);
+      gr.addColorStop(0, '#000');
+      gr.addColorStop(0.04, '#aaa');
+      gr.addColorStop(1, '#000');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 64, 1);
+      return new THREE.CanvasTexture(c);
+    })()
+  }),
+  trailGeo = (() => {
+    const x0 = 12,
+      w0 = 0.8,
+      w1 = 8,
+      ps: number[] = [],
+      uv: number[] = [];
+    for (const [ay, az] of [
+      [0, 1],
+      [1, 0]
+    ])
+      for (const [x, w, u] of [
+        [x0, w0, 0],
+        [x0 + TRAIL, w1, 1]
+      ])
+        (ps.push(x, -w * ay, -w * az, x, w * ay, w * az), uv.push(u, 0, u, 1));
+    return new THREE.BufferGeometry()
+      .setAttribute('position', new THREE.Float32BufferAttribute(ps, 3))
+      .setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+      .setIndex([0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6]);
+  })(),
+  trails: THREE.Object3D[] = [];
+for (const [k, L] of Object.entries(LAMPS)) {
+  const grp = (planes[k] = new THREE.Group());
+  grp.visible = false;
+  plane.add(grp);
+  new GLTFLoader().load(`models/vehicles/air/${k}.glb`, gl => {
+    gl.scene.traverse(o => {
+      if (!(o instanceof THREE.Mesh)) return;
+      o.geometry = o.geometry.toNonIndexed();
+      o.geometry.computeVertexNormals();
+      o.material = new THREE.MeshLambertMaterial({color: (o.material as THREE.MeshStandardMaterial).color});
+      o.castShadow = true;
+    });
+    gl.scene.updateMatrixWorld(true);
+    const legs = new Map<string, THREE.Object3D[]>();
+    gl.scene.traverse(o => {
+      const k = /^gear_([a-z]+)_/.exec(o.name)?.[1];
+      if (k) legs.set(k, [...(legs.get(k) || []), o]);
+    });
+    for (const [k, os] of legs) {
+      const b = new THREE.Box3();
+      os.forEach(o => b.expandByObject(o));
+      const c = b.getCenter(new THREE.Vector3()),
+        pv = new THREE.Group();
+      pv.position.set(c.x, b.max.y, c.z);
+      gl.scene.add(pv);
+      os.forEach(o => pv.attach(o));
+      // the nose leg folds back (nose is -x), the others in toward the belly
+      gear.push(k === 'nose' ? [pv, 'z', 1] : [pv, 'x', -Math.sign(c.z)]);
+    }
+    // steady red/green wingtips and white tail, white strobes flashing twice at the tips and tail, red beacons
+    // blinking on top and under the belly
+    const lamp = (c: number, px: number, ps: number[][]) => {
+      const p = new THREE.Points(
+        new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(ps.flat(), 3)),
+        new THREE.PointsMaterial({color: c, size: px, sizeAttenuation: false})
+      );
+      gl.scene.add(p);
+      return p;
+    };
+    const [x, y, z] = L.tip;
+    lamp(0xff2a2a, 4, [[x, y, z]]); // left (z+: the model's right is -z)
+    lamp(0x2aff5a, 4, [[x, y, -z]]);
+    lamp(0xffffff, 4, [[L.tail[0], L.tail[1], 0]]);
+    strobes.push(
+      lamp(0xffffff, 7, [
+        [x + 1.1, y, -z],
+        [x + 1.1, y, z],
+        [L.tail[0] + 0.1, L.tail[1], 0]
+      ])
+    );
+    beacons.push(
+      lamp(0xff3020, 6, [
+        [L.top[0], L.top[1], 0],
+        [L.low[0], L.low[1], 0]
+      ])
+    );
+    landL.push(
+      lamp(0xfff6d8, 8, [
+        [L.land[0], L.land[1], L.land[2]],
+        [L.land[0], L.land[1], -L.land[2]]
+      ])
+    );
+    for (const [ex, ey, ez] of L.eng)
+      for (const z of [ez, -ez]) {
+        const t = new THREE.Mesh(trailGeo, trailMat);
+        t.position.set(ex, ey, z);
+        t.renderOrder = 1;
+        gl.scene.add(t);
+        trails.push(t);
+      }
+    gl.scene.applyMatrix4(toScene);
+    grp.add(gl.scene);
+  });
+}
+/** Show the model of the airline flying the cargo (G.co[1]): cargo_2 (A380F) or cargo (twin). */
+const pickPlane = () => {
+  const k = AIRLINES[G.co[1]]?.glb || 'cargo';
+  for (const [m, g] of Object.entries(planes)) g.visible = m === k;
+};
+scene.add(plane);
 routeMesh.frustumCulled = false; // (laid again as the camera moves)
 routeMesh.renderOrder = FLAT.route;
 sun.shadow.mapSize.set(2048, 2048);
@@ -1884,7 +2197,8 @@ function move(t: Traffic, i: number) {
 }
 
 /** Car (and truck) size: three times real size from afar (the roads are wide too), down to 1.5 close up. */
-const carG = () => clamp(O.d / 30, 1.5, 3);
+const carG = () => clamp(O.d / 30, 1.5, 3),
+  PLANE_S = 1; // the plane: real size, whatever the camera's distance
 /** Move the cars near the camera on by dt seconds. Close up a block car (carG times real size);
     from afar, where it would be under a pixel, one pixel for its headlight; farther still, none. Cars go on from road
     to road (see link()); ponytail: they drive through each other, no queues or lights. */
@@ -2026,7 +2340,10 @@ const reach = () => clamp(O.d * 2.5, 1500, 2400);
     ahead of the truck (half the reach around the point one reach ahead, after the ones around the truck), so they are
     in when it gets there. */
 function stream() {
-  const ts = chunkM() / M, // chunk side, units
+  const fn = cur?.fly ? flightNow() : null,
+    // a plane well up: the far land only (cheap, and nothing of a chunk shows from there)
+    high = !!fn && Math.min(climbM(fn.fl, fn.s), glideM(fn.fl, fn.s)) > HIGH_M,
+    ts = chunkM() / M, // chunk side, units
     R = reach(),
     spots = [[O.x, O.z, R], ...(ahead ? [[ahead[0], ahead[1], R / 2]] : [])].map(([x, z, r]) => {
       const [gx, gy] = xzM(x, z);
@@ -2053,7 +2370,7 @@ function stream() {
     if (c.lite && c.Y && p < 0) drop(k, c);
     else if (p > ts && !seen(c.tx, c.ty, ts)) stow(k, c);
   }
-  for (const p of spots) {
+  for (const p of high ? [] : spots) {
     const n = Math.ceil(p.r / ts) + 1;
     for (let ty = Math.floor(p.cy) - n; ty <= Math.floor(p.cy) + n; ty++)
       for (let tx = Math.floor(p.cx) - n; tx <= Math.floor(p.cx) + n; tx++) if (past(tx, ty) < ts / 2) ask(tx, ty);
@@ -2061,7 +2378,8 @@ function stream() {
   const n = Math.ceil(SEEN / ts) + 1,
     cx = Math.floor(spots[0].cx),
     cy = Math.floor(spots[0].cy);
-  for (let ty = cy - n; ty <= cy + n; ty++) for (let tx = cx - n; tx <= cx + n; tx++) if (seen(tx, ty)) ask(tx, ty);
+  if (!high)
+    for (let ty = cy - n; ty <= cy + n; ty++) for (let tx = cx - n; tx <= cx + n; tx++) if (seen(tx, ty)) ask(tx, ty);
   want.sort((a, b) => a[0] - b[0]);
   for (const [, tx, ty] of want) {
     const lite = past(tx, ty) >= ts / 2,
@@ -2098,9 +2416,10 @@ function stream() {
     const vals = [...chunks.values()];
     // the lite ones past the reach come in after it (the far land is under them)
     ready =
-      vals.some(c => c.Y) &&
-      !want.some(w => past(w[1], w[2]) < ts / 2 && inFrame(Z, w[1], w[2])) &&
-      !vals.some(c => !c.Y && !c.lite && inFrame(Z, c.tx, c.ty));
+      high ||
+      (vals.some(c => c.Y) &&
+        !want.some(w => past(w[1], w[2]) < ts / 2 && inFrame(Z, w[1], w[2])) &&
+        !vals.some(c => !c.Y && !c.lite && inFrame(Z, c.tx, c.ty)));
   }
   streamFar();
 }
@@ -2212,7 +2531,7 @@ async function start() {
     O,
     v.follow === undefined
       ? {x: 0, z: 0, d: clamp(fit, 300, ZOOM[1]), yaw: Math.PI / 2, pitch: 0.45}
-      : {x: 0, z: 0, d: 15, yaw: 0, pitch: 0.3} // chase: yaw is from behind the truck
+      : {x: 0, z: 0, d: v.fly ? 60 : 15, yaw: 0, pitch: 0.3} // chase: yaw is from behind the truck (plane)
   );
   head = NaN;
   // heights from the lowest land at the centre
@@ -2234,7 +2553,8 @@ export function siteDrag(dx: number, dy: number, pan: boolean) {
     O.z = clamp(O.z - fx * dx * s + fz * dy * s * k, -PAN, PAN);
   } else {
     O.yaw += dx * 0.008;
-    O.pitch = clamp(O.pitch + dy * 0.006, 0.2, 1.5);
+    // in flight the camera may go under the plane to see it from below (never under the ground, see frameSite)
+    O.pitch = clamp(O.pitch + dy * 0.006, cur?.fly ? -1.3 : 0.2, 1.5);
   }
 }
 export const siteZoom = (f: number) => {
@@ -2248,7 +2568,7 @@ function tags(v: View) {
   return v.pins
     .map(p => {
       const [x, z] = toXZ(p.lat, p.lon);
-      tmp.set(x, yAt(x, z), z).project(cam);
+      tmp.set(x, yAt(x, z) + (p.up || 0), z).project(cam);
       if (tmp.z > 1) return '';
       return `<div class="gtag ${p.cls}" style="left:${((tmp.x + 1) / 2) * innerWidth}px;top:${((1 - tmp.y) / 2) * innerHeight}px">${p.text}</div>`;
     })
@@ -2359,6 +2679,7 @@ function laneAt(x: number, z: number, hx: number, hz: number, left: boolean): [n
 const snap = [NaN, NaN]; // the truck's place from the route's line, eased
 let path: {pts: number[][]; key: string; xz: number[][]; cum: number[]} | null = null, // the route in scene units
   head = NaN, // the chase camera's heading, eased
+  bank = 0, // a plane's, eased
   face = NaN; // the truck's, eased a little (no snapping at the route's kinks)
 /** A route in scene units, with the distance along it at each point (kept for the route on screen). */
 function xzOf(pts: number[][]) {
@@ -2394,6 +2715,14 @@ function along(pts: number[][], d: number) {
   return {...p, yaw: Math.atan2(a.z - b.z, a.x - b.x)};
 }
 
+/** A truck's road route from a parked plane's stand: the stand first, when it is near the route's start (< 3 km). */
+let fromed: [number[][], LatLon, number[][]] | null = null;
+function fromStand(pts: number[][], at?: LatLon) {
+  if (!at || KM(at, {lat: pts[0][0], lon: pts[0][1]}) > 3) return pts;
+  if (fromed?.[0] !== pts || fromed[1] !== at) fromed = [pts, at, [[at.lat, at.lon], ...pts]];
+  return fromed[2];
+}
+
 export function frameSite() {
   const v = view();
   if (v.key !== city) start();
@@ -2410,16 +2739,20 @@ export function frameSite() {
   hemi.intensity = 0.6 - night * 0.42;
   wallMat.emissiveIntensity = clamp(night * 1.1 + dusk * 0.2, 0, 1);
   // only near the ground: from higher up a house's shadow is a pixel or two, and the shadow pass halved the frame rate
-  sun.castShadow = GFX.shadows && night < 0.9 && O.d < NO_SHADOW;
+  sun.castShadow = GFX.shadows && night < 0.9 && O.d < NO_SHADOW; // (and not from a plane high up: below)
   const now = performance.now(),
     dt = Math.min(0.1, (now - last) / 1000),
     r = v.route && road(...v.route, v.alt),
-    pts = r && r !== 'wait' ? r.pts : null;
+    pts = v.way || (r && r !== 'wait' ? fromStand(r.pts, v.from) : null);
   drive(dt);
   last = now;
   // the truck: the orbit's centre, the camera behind it (drag turns around it)
-  let gap: [At, At] | undefined;
-  truck.visible = v.follow !== undefined;
+  let gap: [At, At] | undefined,
+    lift = 0; // a plane's height over the ground: the camera looks at it
+  // (in customs the truck waits at the parked plane's stand)
+  truck.visible = v.follow !== undefined && (!v.fly || (v.follow * v.len! > v.fly.S && v.follow > 0.9999));
+  plane.visible = v.follow !== undefined && (!!v.fly || !!v.parked);
+  if (plane.visible) pickPlane();
   if (v.follow === undefined) ahead = null;
   if (v.follow !== undefined) {
     const d = pts ? v.follow * xzOf(pts).cum.at(-1)! : 0,
@@ -2434,6 +2767,73 @@ export function frameSite() {
       : head + Math.atan2(Math.sin(t.yaw - head), Math.cos(t.yaw - head)) * Math.min(1, dt * 1.5);
     O.x = t.x;
     O.z = t.z;
+    face = isNaN(face)
+      ? t.yaw
+      : face + Math.atan2(Math.sin(t.yaw - face), Math.cos(t.yaw - face)) * Math.min(1, dt * 8);
+  }
+  if (v.follow !== undefined && v.fly) {
+    // the plane's height: over the departure runway while climbing, down a 3° glide path to the arrival one, never
+    // over the cruise level (real heights, over the relief exaggerated ×RELIEF; airports at their own level)
+    const fl = v.fly,
+      s = v.follow * v.len!,
+      ground = yAt(O.x, O.z),
+      lvl = (a: Spot) => {
+        const e = elevOf(a.ap!, a),
+          [x, z] = toXZ(a.lat, a.lon);
+        return isNaN(e) ? [0, yAt(x, z)] : [e, ((Math.max(0, e) - low) / M) * RELIEF];
+      },
+      [eA, yA] = lvl(fl.f),
+      [eB, yB] = lvl(fl.t),
+      up = climbM(fl, s),
+      dn = glideM(fl, s),
+      ym = (s: number) => Math.min(eA + climbM(fl, s), eB + glideM(fl, s), CRUISE_M);
+    lift =
+      Math.max(Math.min(yA + up / M, yB + dn / M, Math.max(yA, yB) + (CRUISE_M - Math.max(eA, eB)) / M), ground) -
+      ground +
+      0.3;
+    // pitch = the flight path's angle + the wing's angle of attack (more the slower it flies: ~6° at take-off and
+    // landing, ~2.5° in the cruise): rotating ~4°/s just before lift-off, ~11° up the climb, ~2.5° down the glide
+    // path, ~6° in the flare (glideM), the nose coming down over 250 m after touchdown; banked in turns (tan bank =
+    // v² × curvature / g, at most the standard 25°)
+    const air = clamp((s - fl.lo + 250) / 250, 0, 1) * clamp((fl.S - s - fl.td + 250) / 250, 0, 1),
+      gam = Math.atan2(ym(s + 100) - ym(s - 100), 200),
+      d = v.follow * xzOf(pts!).cum.at(-1)!,
+      y0 = along(pts!, d - 20).yaw,
+      y1 = along(pts!, d + 20).yaw,
+      sp = speedAt(fl, s),
+      tilt = clamp(
+        Math.atan((sp * sp * Math.atan2(Math.sin(y1 - y0), Math.cos(y1 - y0))) / (40 * M * 9.81)),
+        -0.44,
+        0.44
+      ),
+      aoa = clamp(2 + 4 * (78 / Math.max(sp, 1)) ** 2, 2, 7) * RAD,
+      h = Math.min(up, dn);
+    bank += (tilt * air - bank) * Math.min(1, dt * 1.5);
+    plane.rotation.set(bank, -face, air * (gam + aoa), 'YZX');
+    // landing lights below 10,000 ft and on the runway; contrails in the cruise
+    for (const o of landL) o.visible = h < 3048 && sp > 3;
+    trailMat.opacity = clamp((h - CON_M) / 1000, 0, 1);
+    for (const o of trails) o.visible = trailMat.opacity > 0;
+    // the gear folds up just after lift-off and comes down again 450 m over the arrival runway
+    const g = s < fl.S / 2 ? clamp((up - 15) / 100, 0, 1) : clamp((dn - 450) / 150, 0, 1);
+    const t = performance.now() / 1000,
+      f = t % 1.2;
+    for (const o of strobes) o.visible = f < 0.05 || (f > 0.15 && f < 0.2); // a double flash
+    for (const o of beacons) o.visible = (t + 0.5) % 1 < 0.12;
+    for (const [pv, ax, k] of gear) {
+      pv.rotation[ax] = ((k * Math.PI) / 2) * g;
+      pv.visible = g < 1;
+    }
+    plane.position.set(O.x, yAt(O.x, O.z) + lift, O.z);
+    plane.scale.setScalar(PLANE_S);
+    if (truck.visible) {
+      truck.position.set(O.x, yAt(O.x, O.z) + 0.1, O.z);
+      truck.rotation.y = -face;
+      truck.scale.setScalar(carG());
+      cabMat.color.set(LIVERIES[G.livery].c);
+    }
+  } else if (v.follow !== undefined && pts) {
+    const t = along(pts, v.follow * xzOf(pts).cum.at(-1)!);
     // facing the way the road goes, in the outer lane of the map's road under it (the route's line is not the
     // map's), or else a little to the country's driving side (right, or left in LEFT); eased, no jumps where roads
     // meet
@@ -2441,19 +2841,29 @@ export function frameSite() {
       off = (LEFT.has(v.cc) ? -1 : 1) * 0.15 * g,
       on = laneAt(t.x, t.z, Math.cos(t.yaw), Math.sin(t.yaw), LEFT.has(v.cc)),
       to = on ?? [t.x - Math.sin(t.yaw) * off, t.z + Math.cos(t.yaw) * off],
-      e = isNaN(snap[0]) ? 1 : Math.min(1, dt * 4);
+      e = isNaN(snap[0]) ? 1 : Math.min(1, dt * 4),
+      d = v.follow * xzOf(pts).cum.at(-1)!;
     snap[0] = (isNaN(snap[0]) ? 0 : snap[0] * (1 - e)) + (to[0] - t.x) * e;
     snap[1] = (isNaN(snap[1]) ? 0 : snap[1] * (1 - e)) + (to[1] - t.z) * e;
     const x = t.x + snap[0],
       z = t.z + snap[1];
-    face = isNaN(face)
-      ? t.yaw
-      : face + Math.atan2(Math.sin(t.yaw - face), Math.cos(t.yaw - face)) * Math.min(1, dt * 8);
     truck.position.set(x, on ? on[2] : yAt(x, z) + 0.1, z); // on the road ribbon (a bridge's deck)
     truck.rotation.y = -face;
     truck.scale.setScalar(g);
     cabMat.color.set(LIVERIES[G.livery].c);
     for (const [w, r] of wheels) w.rotation.z = (d * M) / r; // rolling (nose at the model's −x): metres / radius
+    if (v.parked) {
+      // the plane the cargo came on, parked at its stand (facing the way it taxied in), gear down
+      const [a, b] = v.parked.slice(-2).map(([la, lo]) => toXZ(la, lo));
+      plane.position.set(b[0], yAt(b[0], b[1]) + 0.3, b[1]);
+      plane.rotation.set(0, -Math.atan2(b[1] - a[1], b[0] - a[0]), 0, 'YZX');
+      plane.scale.setScalar(PLANE_S);
+      for (const [pv, ax] of gear) {
+        pv.rotation[ax] = 0;
+        pv.visible = true;
+      }
+      for (const o of [...landL, ...trails]) o.visible = false;
+    }
   }
   // load around the camera's target: on a trip only once the road says where the truck is (before that the map
   // would load at the start of the leg and call itself ready while the truck is far down the road)
@@ -2465,7 +2875,8 @@ export function frameSite() {
   carGlow.size = clamp(24 / O.d, 1.6, 5);
   cam.aspect = innerWidth / innerHeight;
   const p = O.pitch,
-    gy = yAt(O.x, O.z),
+    ground = yAt(O.x, O.z),
+    gy = ground + lift,
     R = reach(),
     yaw = O.yaw + (v.follow === undefined ? 0 : head + Math.PI);
   const cx = O.x + Math.cos(yaw) * Math.cos(p) * O.d,
@@ -2477,8 +2888,8 @@ export function frameSite() {
   cam.far = FAR * 1.2 + O.d * 2; // the far land to the horizon
   cam.near = clamp(O.d * 0.05, 0.2, 5); // zoomed in on the truck the near plane must not cut the street
   // a light haze over the chunks, thicker over the far land; its edge fades into the sky
-  fog.near = O.d * 0.6 + R * 0.5;
-  fog.far = FAR + O.d * Math.cos(p); // nothing past FAR shows
+  fog.near = O.d * 0.6 + R * 0.5 + lift * 0.8; // (from a plane up high the ground is that much farther)
+  fog.far = Math.hypot(FAR, lift) + O.d * Math.cos(p); // nothing past FAR shows
   dome.position.copy(cam.position);
   dome.scale.setScalar((cam.far * 0.9) / 4500); // the dome's radius
   floor.position.set(O.x, bottom - 6, O.z);
@@ -2492,17 +2903,21 @@ export function frameSite() {
   viewOffset(cam); // centred in the space the side panel leaves
   cam.updateProjectionMatrix();
   // the shadow covers the ground around the target, more of it from farther (coarser: big pixels, like the render)
-  const S = clamp(O.d * 1.3, 60, 260),
-    sc = sun.shadow.camera;
-  sun.target.position.set(O.x, gy, O.z);
-  sun.position.set(O.x - 1800, gy + 1500, O.z + 1050);
+  // (a plane's shadow falls away from it: the frame takes in both)
+  const S = clamp(O.d * 1.3, 60, 260) + lift * 0.7,
+    sc = sun.shadow.camera,
+    sx = O.x + lift * 0.6,
+    sz = O.z - lift * 0.35;
+  sun.target.position.set(sx, ground, sz);
+  sun.position.set(sx - 1800, ground + 1500, sz + 1050);
   if (sc.right !== S) {
     sc.left = sc.bottom = -S;
     sc.right = sc.top = S;
     sc.updateProjectionMatrix();
   }
+  if (lift > 100) sun.castShadow = false;
   renderer.setClearColor(skyC);
-  routeMesh.visible = !!pts && siteReady();
+  routeMesh.visible = !!pts && !v.fly && siteReady(); // no line under a flight
   if (routeMesh.visible) layRoute(xzOf(pts!).xz, gap);
   lod();
   renderer.render(scene, cam);
