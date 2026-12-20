@@ -91,7 +91,18 @@ export function trackPoint2D(c: Car) {
 }
 
 // like Pocket Pilots: rendered at low resolution WITH antialias and scaled up in blocks: big pixels, no jagged edges
-export const renderer = new THREE.WebGLRenderer({canvas: $('gl'), antialias: true});
+export const renderer = (() => {
+  try {
+    return new THREE.WebGLRenderer({canvas: $('gl'), antialias: true});
+  } catch (e) {
+    // the browser's GPU process is down (or WebGL is off): say so and retry until it is back
+    $('loadT').textContent = 'NO 3D GRAPHICS · RETRYING… (RESTART THE BROWSER IF IT LASTS)';
+    setTimeout(() => location.reload(), 10000);
+    throw e;
+  }
+})();
+// GPU lost mid-game (driver reset, browser GPU process crash): reload, the game saves on pagehide
+$('gl').addEventListener('webglcontextlost', () => setTimeout(() => location.reload(), 1000));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.BasicShadowMap; // hard pixelated shadows
 const PIX = 0.42;

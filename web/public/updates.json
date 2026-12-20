@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-20.5",
+    "changes": ["If the browser loses its 3D graphics the game says so and reloads by itself instead of staying on the loading screen"]
+  },
+  {
     "v": "2026-12-15.3",
     "changes": [
       "Race: the MINI button opens and closes the mini map on the first tap",
