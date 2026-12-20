@@ -4,6 +4,45 @@
     "changes": ["If the browser loses its 3D graphics the game says so and reloads by itself instead of staying on the loading screen"]
   },
   {
+    "v": "2026-12-20.4",
+    "changes": [
+      "After landing the cargo plane taxis off the runway to its stand on the apron and waits there through customs",
+      "An alert at the arrival airport keeps the plane in view instead of jumping to another map",
+      "The truck to the circuit leaves from beside the parked plane",
+      "Trip: after landing the card says how long customs take; the truck waits at the plane until then",
+      "3D map: a CUSTOMS sign with the time left over the landed plane",
+      "3D map: the plane at its real size, the same when the camera moves away",
+      "Planes climb like real freighters: about 2,400 ft/min after take-off easing to 1,100 ft/min, reaching cruise in about 20 minutes, and speed up to 250 kt within 3 minutes",
+      "Flights keep 250 kt below 10,000 ft, fly level at 3,000 ft before catching the 3\u00b0 glide path on a longer final and flare before touchdown",
+      "Planes pitch like real ones: rotation at take-off, nose up in the climb and the flare, nose lowering after touchdown, turns banked up to 25\u00b0",
+      "Landing lights below 10,000 ft and contrails in the cruise",
+      "Skyvault Cargo now flies a four-engine double-deck Airbus A380F, with its own model on the 3D map; Meridian keeps the twin freighter"
+    ]
+  },
+  {
+    "v": "2026-12-20.3",
+    "changes": ["Trip: the 3D map loads far faster while the plane is high up: only the land, no streets, buildings or traffic that can't be seen from there"]
+  },
+  {
+    "v": "2026-12-20.2",
+    "changes": [
+      "Trip: real flights: the plane takes off down a real runway, climbs out, turns for its destination, cruises at 10,700 m, comes down a 3° glide path lined up with the arrival runway, lands and brakes to a stop",
+      "Trip: the plane noses up to climb and banks in its turns",
+      "Trip: planes take off and land into the live wind at each airport, on the runway that faces it",
+      "Trip: on the route map and the globe the plane is where it really is: slow on the runway, fast at cruise"
+    ]
+  },
+  {
+    "v": "2026-12-20.1",
+    "changes": [
+      "Trip: in the 3D view the cargo plane flies over the 3D map with the camera behind it, like the truck, climbing after take-off and coming down to land, with no route line under it",
+      "Trip: the route map shows a plane icon while flying, and the 3D button turns into a plane",
+      "Trip: a new low-poly cargo plane that folds its landing gear up after take-off and lowers it to land",
+      "Trip: in flight the 3D camera can turn under the plane to see it from below",
+      "Trip: the cargo plane has its lights: red and green wingtips, white tail, flashing white strobes and red beacons"
+    ]
+  },
+  {
     "v": "2026-12-15.3",
     "changes": [
       "Race: the MINI button opens and closes the mini map on the first tap",

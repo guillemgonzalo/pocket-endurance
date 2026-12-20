@@ -20,6 +20,8 @@ import {
   storm,
   townOf,
   weatherAt,
+  windAt,
+  legEnds,
   type Wx
 } from './data';
 import {CAUTION_PACE, FAIL_PER_LAP, TYRE_DEG, TYRE_LIFE, pitTime, prizeFor} from './rules';
@@ -62,6 +64,16 @@ export function sendCargo() {
     asked: false,
     road: tr.kind === 'road'
   };
+  if (tr.kind === 'air' && save.base) {
+    // the wind at each airport picks its runway (into it); the flight is laid once it is in
+    const w: Record<string, number | null> = {},
+      trip = G.trip,
+      ends = legEnds(save.base, 'air', 1);
+    Promise.all(ends.map(e => windAt(e).then(d => (w[e.ap!] = d)))).then(() => {
+      trip.wind = w;
+      persistState();
+    });
+  }
   persistState();
   renderAll();
 }

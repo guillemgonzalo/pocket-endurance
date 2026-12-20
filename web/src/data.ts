@@ -102,8 +102,9 @@ export const TRUCKS = table({
 export const AIRLINES = table({
   skyvault: {
     n: 'Skyvault Cargo',
-    v: 'Airbus A330-200F',
-    note: 'twin-engine freighter · 870 km/h',
+    v: 'Airbus A380F',
+    note: 'four-engine double-deck freighter · 870 km/h',
+    glb: 'cargo_2', // its model on the 3D map (models/vehicles/air/)
     kmh: 870,
     range: 8500,
     cost: 40000,
@@ -114,6 +115,7 @@ export const AIRLINES = table({
     n: 'Meridian Air Freight',
     v: 'Airbus A300-600F',
     note: 'veteran freighter · 830 km/h',
+    glb: 'cargo',
     kmh: 830,
     range: 4800,
     cost: 30000,
@@ -304,6 +306,11 @@ export function tripLeg() {
   }
   return null;
 }
+/** How far along its leg the cargo is, 0-1: by time on the road, by distance flown in the air. */
+export function legDone(l: {p: number; road: boolean}) {
+  const fn = l.road ? null : flightNow();
+  return fn ? Math.min(1, fn.s / fn.fl.S) : l.p;
+}
 /** Where the cargo is now: along its leg's OSRM route by road (by point), straight between the ends otherwise. */
 export function cargoAt(): LatLon | null {
   const l = tripLeg();
@@ -314,7 +321,8 @@ export function cargoAt(): LatLon | null {
     const [lat, lon] = r.pts[Math.round(l.p * (r.pts.length - 1))];
     return {lat, lon};
   }
-  return slerp(f, t, l.p);
+  const fn = l.road ? null : flightNow(); // a plane: where its flight is (rolling, climbing, cruising, landed)
+  return fn ? flightAt(fn.fl, fn.s) : slerp(f, t, l.p);
 }
 /** The point a fraction p of the way from a to b along the great circle (a plane's way). */
 export function slerp(a: LatLon, b: LatLon, p: number): LatLon {
@@ -341,6 +349,14 @@ export function nearTown(p: LatLon) {
   }
   return best[0];
 }
+/** The wind at an airport now from Open-Meteo: where it blows from, degrees; null if calm (< 10 km/h) or offline. */
+export const windAt = (p: LatLon): Promise<number | null> =>
+  fetch(
+    `https://api.open-meteo.com/v1/forecast?latitude=${p.lat.toFixed(2)}&longitude=${p.lon.toFixed(2)}&current=wind_speed_10m,wind_direction_10m`
+  )
+    .then(r => r.json())
+    .then(d => (d.current.wind_speed_10m >= 10 ? d.current.wind_direction_10m : null))
+    .catch(() => null);
 /** Live weather at a point from Open-Meteo (NOAA GFS and other models), null offline: the WMO code, gusts km/h, °C. */
 export type Wx = {code: number; gust: number; temp: number};
 export const weatherAt = (p: LatLon): Promise<Wx | null> =>
@@ -482,3 +498,256 @@ export const ICON: Record<string, string> = {
   back: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4l-6 6 6 6"/></svg>',
   map: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 5l5-2 6 2 5-2v12l-5 2-6-2-5 2z M7 3v12M13 5v12"/></svg>'
 };
+/* ================= flights ================= */
+const RAD = Math.PI / 180,
+  clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+export const CRUISE_M = 10700, // cruise level, m above the sea (FL350)
+  VS0 = 12, // climb rate just after lift-off, m/s (~2,400 ft/min) …
+  VS_TOP = 5.5, // … falling to this at the cruise level (~1,100 ft/min), levelling off over ~40 s: ~20 min up
+  GLIDE = Math.tan(3 * RAD), // the approach: a 3° glide path to the runway
+  ACC = 1.8, // take-off roll, m/s² (a heavy freighter: ~45 s, ~1.8 km to lift-off)
+  VR = 80, // lift-off, m/s
+  VREF = 72, // touchdown, m/s
+  SPEEDUP = 0.0011, // before touchdown the speed falls this much per m …
+  SPEEDUP_UP = 0.004, // … and after lift-off it grows this much (250 kt ~3 min after take-off), up to the cruise
+  OUT = 5000, // straight out along the runway after take-off, m, before turning toward the destination
+  FINAL = 18000, // the final approach, straight in along the runway, m (the glide path is caught 17.7 km out)
+  TURN = 4000, // turn radius, m
+  V250 = 128, // 250 kt: the speed limit below 10,000 ft (3048 m) …
+  LOW_M = 3048,
+  VGAIN = 0.03, // … and above it a little more per m of height, up to the cruise
+  ILS_M = 914, // the arrival flies level at 3,000 ft until it meets the glide path …
+  LEVEL = 8000, // … for this many m
+  FLARE = 250; // the glide path aims this far before the touchdown: the flare (h = GLIDE·x²/4·FLARE) floats to it
+
+/** A runway at an airport for a heading (unit vector east, north, in m around the airport): the one pointing the
+    most that way, longer ones first; [start, end] in local m. Without runway data, 3 km along the heading. */
+function runwayFor(code: string, at: LatLon, h: number[]) {
+  const wd = G.trip?.wind?.[code], // into the wind if there is some: it outweighs the heading
+    u = wd == null ? null : [Math.sin(wd * RAD), Math.cos(wd * RAD)];
+  const loc = (la: number, lo: number) => [(lo - at.lon) * 111320 * Math.cos(at.lat * RAD), (la - at.lat) * 110574];
+  let best: number[][] | null = null,
+    top = -9;
+  for (const w of AIRPORTS.rw[code] || AIRPORTS.rs?.[code] || []) {
+    const a = loc(w[0], w[1]),
+      b = loc(w[2], w[3]),
+      len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    for (const [p, q] of [
+      [a, b],
+      [b, a]
+    ]) {
+      const sc =
+        ((q[0] - p[0]) * h[0] + (q[1] - p[1]) * h[1]) / len +
+        Math.min(len, 3500) / 3500 +
+        (u ? (3 * ((q[0] - p[0]) * u[0] + (q[1] - p[1]) * u[1])) / len : 0);
+      if (sc > top) [top, best] = [sc, [p, q]];
+    }
+  }
+  return (
+    best || [
+      [-1500 * h[0], -1500 * h[1]],
+      [1500 * h[0], 1500 * h[1]]
+    ]
+  );
+}
+/** One end of a flight in local m around its airport: the runway [start, end], straight on for `out` m, then a turn
+    toward the point q until heading for it. Read backwards it is an arrival. */
+function departure(rw: number[][], out: number, q: number[]) {
+  const [a, b] = rw,
+    l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
+    h = [(b[0] - a[0]) / l, (b[1] - a[1]) / l],
+    p = [b[0] + h[0] * out, b[1] + h[1] * out],
+    pts = [a, b, [...p]];
+  for (let i = 0; i < 72; i++) {
+    const want = Math.atan2(q[1] - p[1], q[0] - p[0]),
+      now = Math.atan2(h[1], h[0]),
+      d = Math.atan2(Math.sin(want - now), Math.cos(want - now));
+    if (Math.abs(d) < 0.09) break;
+    const r = now + Math.sign(d) * 0.087; // 5° a step
+    h[0] = Math.cos(r);
+    h[1] = Math.sin(r);
+    p[0] += h[0] * TURN * 0.087;
+    p[1] += h[1] * TURN * 0.087;
+    pts.push([...p]);
+  }
+  return pts;
+}
+export type Flight = {
+  f: Spot; // from (airport)
+  t: Spot; // to
+  pts: number[][]; // [lat, lon] from the take-off runway's start to where the landing roll stops
+  S: number; // its length, m
+  lo: number; // lift-off, m from the start
+  td: number; // touchdown, m before the end
+  ss: Float64Array; // m along it …
+  ts: Float64Array; // … reached at this many s after the start
+  hc: Float64Array; // … and the climb's height there, m over the departure runway
+};
+let flown: [string, Flight] | null = null;
+/** A flight from airport f to t lasting `sec` s: the path (take-off, climb out on the runway's heading, a turn onto
+    the great circle, the same backwards to land) and when it is where: rolling at ACC to VR, speeding up to a
+    cruise speed that makes it last `sec`, slowing down to VREF at touchdown, braking to a stop. */
+export function flight(f: Spot, t: Spot, sec: number): Flight {
+  const key = `${f.ap},${t.ap},${f.lat},${t.lat},${sec},${G.trip?.wind?.[f.ap!]},${G.trip?.wind?.[t.ap!]}`;
+  if (flown?.[0] === key) return flown[1];
+  const km = KM(f, t) || 1,
+    near = (a: Spot, b: Spot) => slerp(a, b, Math.min(1, 60 / km)), // 60 km toward the other end
+    loc = (o: LatLon, p: LatLon) => [(p.lon - o.lon) * 111320 * Math.cos(o.lat * RAD), (p.lat - o.lat) * 110574],
+    ll = (o: LatLon, p: number[]) => [o.lat + p[1] / 110574, o.lon + p[0] / (111320 * Math.cos(o.lat * RAD))],
+    unit = (v: number[]) => v.map(c => c / (Math.hypot(v[0], v[1]) || 1)),
+    qf = loc(f, near(f, t)),
+    qt = loc(t, near(t, f)),
+    rf = runwayFor(f.ap!, f, unit(qf)),
+    // landing the way the flight comes in: the runway pointing away from where it comes from
+    [ta, tb] = runwayFor(t.ap!, t, unit(qt.map(c => -c))),
+    tl = Math.hypot(tb[0] - ta[0], tb[1] - ta[1]) || 1,
+    th = [(tb[0] - ta[0]) / tl, (tb[1] - ta[1]) / tl],
+    roll = clamp(tl - 300, 1200, 2200), // the landing roll stops this far past the threshold
+    stop = [ta[0] + th[0] * roll, ta[1] + th[1] * roll],
+    dep = departure(rf, OUT, qf).map(p => ll(f, p)),
+    arr = departure([stop, ta], FINAL, qt)
+      .map(p => ll(t, p))
+      .reverse(),
+    a = {lat: dep.at(-1)![0], lon: dep.at(-1)![1]},
+    b = {lat: arr[0][0], lon: arr[0][1]},
+    n = Math.max(1, Math.ceil(KM(a, b) / 2)),
+    mid = Array.from({length: n - 1}, (_, i) => slerp(a, b, (i + 1) / n)).map(p => [p.lat, p.lon]),
+    pts = [...dep, ...mid, ...arr];
+  let S = 0;
+  for (let i = 1; i < pts.length; i++)
+    S += KM({lat: pts[i - 1][0], lon: pts[i - 1][1]}, {lat: pts[i][0], lon: pts[i][1]}) * 1000;
+  const lo = (VR * VR) / (2 * ACC),
+    td = Math.max(roll - 300, 600), // touching down 300 m past the threshold
+    dec = (VREF * VREF) / (2 * td),
+    grid: number[] = [0];
+  for (let s = 0; s < S;) grid.push((s = Math.min(S, s + clamp(Math.min(s, S - s) * 0.01, 2, 2000))));
+  // the climb: its rate (by height) over a typical speed there (250 kt low down, up to ~490 kt) is how much it gains
+  // per m flown
+  const ss = Float64Array.from(grid),
+    hc = new Float64Array(grid.length);
+  for (let i = 1, h = 0; i < grid.length; i++) {
+    const s = (grid[i] + grid[i - 1]) / 2;
+    if (s > lo) {
+      const vn = Math.min(250, V250 + VGAIN * Math.max(0, h - LOW_M), VR + SPEEDUP_UP * (s - lo)),
+        vs = Math.min(VS0 + ((VS_TOP - VS0) * h) / CRUISE_M, (CRUISE_M - h) / 40);
+      h = Math.min(CRUISE_M, h + ((grid[i] - grid[i - 1]) * vs) / vn);
+      if (CRUISE_M - h < 1) h = CRUISE_M;
+    }
+    hc[i] = h;
+  }
+  const fl0 = {S, lo, td, ss, hc} as Flight,
+    hm = (s: number) => Math.min(climbM(fl0, s), glideM(fl0, s)),
+    v = (s: number, vc: number) =>
+      Math.max(
+        0.5,
+        Math.min(
+          vc,
+          V250 + VGAIN * Math.max(0, hm(s) - LOW_M), // 250 kt below 10,000 ft
+          s < lo ? Math.sqrt(2 * ACC * s) : VR + SPEEDUP_UP * (s - lo),
+          S - s < td ? Math.sqrt(2 * dec * (S - s)) : VREF + SPEEDUP * (S - s - td)
+        )
+      );
+  const time = (vc: number, out?: Float64Array) => {
+    let T = 0;
+    for (let i = 1; i < grid.length; i++) {
+      T += (grid[i] - grid[i - 1]) / v((grid[i] + grid[i - 1]) / 2, vc);
+      if (out) out[i] = T;
+    }
+    return T;
+  };
+  // the cruise speed that makes the flight last `sec` (bisection: slower cruise, longer flight)
+  let a0 = 60,
+    a1 = 400;
+  for (let i = 0; i < 40; i++)
+    if (time((a0 + a1) / 2) > sec) a0 = (a0 + a1) / 2;
+    else a1 = (a0 + a1) / 2;
+  const ts = new Float64Array(grid.length),
+    T = time(a1, ts),
+    k = sec / T; // the rest when even 400 m/s (or 60) cannot make it
+  for (let i = 0; i < ts.length; i++) ts[i] *= k;
+  const fl = {f, t, pts, S, lo, td, ss, ts, hc};
+  flown = [key, fl];
+  return fl;
+}
+/** Where a flight is (m along it) after `sec` s. */
+export function flownAt(fl: Flight, sec: number) {
+  const {ss, ts} = fl;
+  if (sec <= 0) return 0;
+  if (sec >= ts[ts.length - 1]) return fl.S;
+  let lo = 0,
+    hi = ts.length - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (ts[m] <= sec) lo = m;
+    else hi = m;
+  }
+  return ss[lo] + ((ss[hi] - ss[lo]) * (sec - ts[lo])) / (ts[hi] - ts[lo] || 1);
+}
+/** A flight's speed s m along it, m/s. */
+export function speedAt(fl: Flight, s: number) {
+  const {ss, ts} = fl;
+  let lo = 0,
+    hi = ss.length - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (ss[m] <= s) lo = m;
+    else hi = m;
+  }
+  return (ss[hi] - ss[lo]) / (ts[hi] - ts[lo] || 1);
+}
+/** Height over the departure airport while climbing (m, from s m along the flight), and over the arrival one on
+    the way down: the plane flies at the lower of the two, and never over the cruise level. */
+export const climbM = (fl: Flight, s: number) => {
+    const {ss, hc} = fl;
+    if (s >= ss[ss.length - 1]) return hc[hc.length - 1];
+    let lo = 0,
+      hi = ss.length - 1;
+    while (hi - lo > 1) {
+      const m = (lo + hi) >> 1;
+      if (ss[m] <= s) lo = m;
+      else hi = m;
+    }
+    return hc[lo] + ((hc[hi] - hc[lo]) * (s - ss[lo])) / (ss[hi] - ss[lo] || 1);
+  },
+  glideM = (fl: Flight, s: number) => {
+    // x m before the touchdown: the flare, the 3° glide path, level at 3,000 ft, then 3° again up to the cruise
+    const x = fl.S - s - fl.td,
+      x1 = ILS_M / GLIDE + FLARE; // where the glide path reaches 3,000 ft
+    if (x <= 0) return 0;
+    if (x < 2 * FLARE) return (GLIDE * x * x) / (4 * FLARE);
+    if (x < x1) return GLIDE * (x - FLARE);
+    return x < x1 + LEVEL ? ILS_M : ILS_M + GLIDE * (x - x1 - LEVEL);
+  };
+/** The point s m along a flight, [lat, lon]. */
+export function flightAt(fl: Flight, s: number) {
+  let d = 0;
+  for (let i = 1; i < fl.pts.length; i++) {
+    const [a, b] = [fl.pts[i - 1], fl.pts[i]],
+      l = KM({lat: a[0], lon: a[1]}, {lat: b[0], lon: b[1]}) * 1000;
+    if (d + l >= s || i === fl.pts.length - 1) {
+      const u = clamp((s - d) / (l || 1), 0, 1);
+      return {lat: a[0] + (b[0] - a[0]) * u, lon: a[1] + (b[1] - a[1]) * u};
+    }
+    d += l;
+  }
+  return {lat: fl.pts[0][0], lon: fl.pts[0][1]};
+}
+/** The flight the cargo is on now, the s into its leg and how far along it (m; after landing it waits at its end,
+    customs), or null. */
+export function flightNow() {
+  const k = tripLeg();
+  if (!k || k.road || !save.base || !G.trans) return null;
+  const [f, t] = legEnds(save.base, G.trans.kind, k.i),
+    L = G.trans.legs[k.i],
+    fl = flight(f, t, (L.h - 4) * 3600); // in the air, then 4 h of customs
+  const sec = k.p * L.h * 3600; // s into the leg
+  return {k, fl, sec, s: flownAt(fl, sec)};
+}
+/** A landed cargo plane in customs: its airport and the s left before the truck leaves, or null. */
+export function customs() {
+  const fn = flightNow(),
+    t = G.trip,
+    L = G.trans?.legs;
+  if (!fn || fn.s < fn.fl.S || !t || !L) return null;
+  return {ap: fn.fl.t.ap!, left: Math.max(0, (t.hours - L[L.length - 1].h - t.p * t.hours) * 3600)};
+}

@@ -6,8 +6,10 @@ import {
   CIRCUIT,
   esc,
   fromAps,
+  ICON,
   km0,
   legEnds,
+  legDone,
   legsOf,
   road,
   roadsOf,
@@ -18,6 +20,8 @@ import {
 } from './data';
 import {G, save} from './save';
 import {flatTile} from './site';
+
+const PLANE = new Path2D(ICON.plane.match(/ d="([^"]+)"/)![1]); // the cargo plane's icon (20 × 20, nose at +x)
 import {LAND} from './paint';
 /* ================= 2D route map (Transport step) =================
    While the transport is planned: a flat pixel map (Natural Earth borders, web/public/world.js) with the chosen
@@ -178,7 +182,7 @@ export function frameRouteMap(dt: number) {
   }
   // trace the legs in order, each once its route is in (a failed one as a straight line)
   const i = done.findIndex(d => d < 1);
-  if (trip) done = legs.map((_, n) => (n < trip.i ? 1 : n > trip.i ? 0 : trip.p));
+  if (trip) done = legs.map((_, n) => (n < trip.i ? 1 : n > trip.i ? 0 : legDone(trip)));
   else if (i >= 0 && !legs[i].wait) done[i] = Math.min(1, done[i] + dt / TRACE);
   // frame the picked leg, or the whole trip; the legs join, so shift each to start where the last one ended
   let o = 0;
@@ -364,8 +368,22 @@ export function frameRouteMap(dt: number) {
     const hp = P(head[0], head[1]);
     if (trip && n === trip.i) {
       // the cargo: a truck or plane, and the time left
-      x.fillStyle = l.kind === 'air' ? '#7cc4ff' : '#f6b83c';
-      x.fillRect(Math.round(hp[0]) - 3, Math.round(hp[1]) - 3, 7, 7);
+      if (l.kind === 'air') {
+        // the plane icon (nose at +x), turned the way it flies
+        const a = P(l.pts[m - 1][0], l.pts[m - 1][1]),
+          b = P(l.pts[m][0], l.pts[m][1]);
+        x.save();
+        x.translate(Math.round(hp[0]), Math.round(hp[1]));
+        x.rotate(Math.atan2(b[1] - a[1], b[0] - a[0]));
+        x.scale(0.6, 0.6);
+        x.translate(-10, -10);
+        x.fillStyle = '#7cc4ff';
+        x.fill(PLANE);
+        x.restore();
+      } else {
+        x.fillStyle = '#f6b83c';
+        x.fillRect(Math.round(hp[0]) - 3, Math.round(hp[1]) - 3, 7, 7);
+      }
       tag(hp, 'a', `${l.kind === 'air' ? 'FLIGHT' : 'TRUCK'} ${km0(l.km * done[n])} / ${km0(l.km)}`);
     } else if (!trip && done[n] > 0 && done[n] < 1) {
       x.fillStyle = '#fff';

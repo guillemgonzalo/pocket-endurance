@@ -27,6 +27,7 @@ export type Trip = {
   asked: boolean;
   road: boolean;
   jump?: boolean;
+  wind?: Record<string, number | null>; // by air: the wind at each airport as it left (degrees from), for the runways
 };
 export const intro = () => G.phase === 'paddock' && G.step === 'team'; // new game: the car under the "New team" card, no globe
 export const showroom = () => !!G.garage || (G.phase === 'paddock' && (G.step === 'team' || G.step === 'class')); // the garage scene instead of the globe

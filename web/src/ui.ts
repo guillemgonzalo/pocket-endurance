@@ -5,6 +5,8 @@ import {
   CLASSES,
   DRIVERS,
   ICON,
+  tripLeg,
+  customs,
   KITS,
   LIC,
   LIVERIES,
@@ -992,7 +994,7 @@ function tripRows() {
     tg: 'TRIP',
     t: G.trans!.n,
     em: tripFrom() + ' → SEB',
-    s: `${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))} left · arrives ${sebClock(t.startMs + (t.hours * 3600000) / MULT())}`
+    s: `${customs() ? `customs ${hm(customs()!.left)} · ` : ''}${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))} left · arrives ${sebClock(t.startMs + (t.hours * 3600000) / MULT())}`
   });
 }
 
@@ -1011,8 +1013,9 @@ export function renderTL() {
     };
     h = `<div class="pn hint"><b>${isRaceStep(G.step) ? 'RACE' : 'TEAM'} ${stepNo(G.step)}/${stepsOf(G.step).length}</b>${G.site && G.step === 'base' ? `${esc(save.base!.n)} and its airport: look around` : HINT[G.step]}<span>${raceOn() ? 'The car stays at your base until it reaches Sebring' : 'Then choose the race you will go to'}</span></div>`;
   } else if (G.phase === 'trip') {
-    const t = G.trip!;
-    h = `<div class="pn" id="race"><div class="rl"><b>${esc(tripFrom())} → SEB · ${esc(G.trans!.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">Car · gear · ${esc(kitObj().n.toLowerCase())}</span><span class="mu">arrives ${sebClock(t.startMs + (t.hours * 3600000) / MULT())}</span></div></div><div class="ibs">${(
+    const t = G.trip!,
+      cu = customs(); // landed, waiting for customs: the truck leaves after
+    h = `<div class="pn" id="race"><div class="rl"><b>${esc(tripFrom())} → SEB · ${esc(G.trans!.n)}</b><span>${hm(Math.max(0, t.hours * 3600 * (1 - t.p)))}</span></div><div class="prog"><i style="width:${t.p * 100}%"></i></div><div class="rl"><span class="am">${cu ? `Customs at ${esc(cu.ap)} · ${hm(cu.left)}` : `Car · gear · ${esc(kitObj().n.toLowerCase())}`}</span><span class="mu">arrives ${sebClock(t.startMs + (t.hours * 3600000) / MULT())}</span></div></div><div class="ibs">${(
       [
         ['3d', '3D', 'Follow the cargo on the map'],
         ['2d', 'ROUTE', 'The route map']
@@ -1020,7 +1023,7 @@ export function renderTL() {
     )
       .map(
         ([k, s, a]) =>
-          `<button class="ib ${G.tripMap === k ? 'on' : ''}" data-tm="${k}" aria-label="${a}">${k === '3d' ? `<svg viewBox="0 0 20 20">${ICON.truck}</svg>` : ICON.map}<span>${s}</span></button>`
+          `<button class="ib ${G.tripMap === k ? 'on' : ''}" data-tm="${k}" aria-label="${a}">${k === '3d' ? `<svg viewBox="0 0 20 20">${tripLeg()?.road === false ? ICON.plane : ICON.truck}</svg>` : ICON.map}<span>${s}</span></button>`
       )
       .join('')}</div>`;
   } else if (G.phase === 'arrived') {
