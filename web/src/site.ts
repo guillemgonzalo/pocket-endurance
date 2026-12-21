@@ -692,7 +692,9 @@ const plane = new THREE.Group(),
   gear: [THREE.Object3D, 'x' | 'z', number][] = [],
   strobes: THREE.Object3D[] = [],
   beacons: THREE.Object3D[] = [],
-  landL: THREE.Object3D[] = []; // landing lights
+  landL: THREE.Object3D[] = [], // landing lights
+  spoilers: THREE.Object3D[] = [], // spoiler panels on the wings (hinged at their front edge), up after touchdown
+  revs: THREE.Object3D[] = []; // the thrust reversers' open cascades round each engine, while braking
 // each model's lights, in its metres (x back, y up, z to the left): the left wingtip (red; green on the right, the
 // strobes just behind), the tail, the top and belly beacons, the left landing light at the wing root (both sides),
 // and the engines' exhausts (contrails)
@@ -834,6 +836,64 @@ for (const [k, L] of Object.entries(LAMPS)) {
         gl.scene.add(t);
         trails.push(t);
       }
+    // spoilers and reversers, laid on the model where rays down (and up) hit its wings and engines
+    const rc = new THREE.Raycaster(),
+      hitY = (o: THREE.Object3D | undefined, x: number, z: number, down = true) => {
+        if (!o) return undefined;
+        rc.set(new THREE.Vector3(x, down ? 50 : -50, z), new THREE.Vector3(0, down ? -1 : 1, 0));
+        return rc.intersectObject(o, true)[0]?.point.y;
+      },
+      span = (o: THREE.Object3D | undefined, x0: number, x1: number, z: number) => {
+        let a = Infinity,
+          b = -Infinity;
+        for (let x = x0; x <= x1; x += 0.2) if (hitY(o, x, z) !== undefined) [a, b] = [Math.min(a, x), Math.max(b, x)];
+        return b - a > 0.5 ? [a, b] : null;
+      },
+      wing = gl.scene.getObjectByName('wings'),
+      skin = new THREE.MeshLambertMaterial({color: 0xd4d8dc}),
+      // 5 panels a side from the wing root to ~60% of the span, a sixth of the chord wide, a third ahead of the
+      // trailing edge (where the flaps start)
+      z0 = L.land[2] + 1,
+      z1 = 0.62 * L.tip[2],
+      NSP = 5;
+    for (const side of [1, -1])
+      for (let i = 0; i < NSP; i++) {
+        const z = side * (z0 + ((z1 - z0) * (i + 0.5)) / NSP),
+          ch = span(wing, -30, 30, z);
+        if (!ch) continue;
+        const c = ch[1] - ch[0],
+          xh = ch[1] - 0.33 * c,
+          yh = hitY(wing, xh, z);
+        if (yh === undefined) continue;
+        const pv = new THREE.Group(),
+          m = new THREE.Mesh(new THREE.BoxGeometry(0.17 * c, 0.08, ((z1 - z0) / NSP) * 0.92), skin);
+        m.position.x = 0.085 * c;
+        pv.add(m);
+        pv.position.set(xh, yh + 0.03, z);
+        pv.visible = false;
+        gl.scene.add(pv);
+        spoilers.push(pv);
+      }
+    const eng = gl.scene.getObjectByName('engines'),
+      cascade = new THREE.MeshLambertMaterial({color: 0x2b2b2e, side: THREE.DoubleSide});
+    // (on the inner engines only: the A380's outer ones have none)
+    for (const [ex, , ez] of L.eng.slice(0, 1))
+      for (const z of [ez, -ez]) {
+        const n = span(eng, ex - 12, ex + 2, z);
+        if (!n) continue;
+        const l = n[1] - n[0],
+          xb = n[1] - 0.38 * l, // the sleeve slides back here, opening the cascades
+          top = hitY(eng, xb, z),
+          bot = hitY(eng, xb, z, false);
+        if (top === undefined || bot === undefined) continue;
+        const r = (top - bot) / 2,
+          band = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.03, r * 1.03, 0.22 * l, 10, 1, true), cascade);
+        band.rotation.z = Math.PI / 2;
+        band.position.set(xb, (top + bot) / 2, z);
+        band.visible = false;
+        gl.scene.add(band);
+        revs.push(band);
+      }
     gl.scene.applyMatrix4(toScene);
     grp.add(gl.scene);
   });
@@ -847,7 +907,7 @@ scene.add(plane);
 // tyre smoke: grey puffs left on the runway where the main wheels touch down, growing and fading out in PUFF_S s
 const PUFF_S = 2,
   puffGeo = new THREE.IcosahedronGeometry(1, 0),
-  puffs = Array.from({length: 48}, () => {
+  puffs = Array.from({length: 64}, () => {
     const m = new THREE.Mesh(
       puffGeo,
       new THREE.MeshPhongMaterial({
@@ -863,8 +923,9 @@ const PUFF_S = 2,
     scene.add(m);
     return m;
   });
-let puffAt = 0; // the last puff, s
-function smoke(now: number, dt: number, on: boolean) {
+let puffAt = 0, // the last puff, s
+  revAt = 0; // and off the reversers
+function smoke(now: number, dt: number, on: boolean, rev: boolean) {
   if (on && now - puffAt > 0.07) {
     puffAt = now;
     const w = new THREE.Vector3();
@@ -876,6 +937,23 @@ function smoke(now: number, dt: number, on: boolean) {
       p.position.set(w.x, yAt(w.x, w.z) + 0.1, w.z);
       p.rotation.set(Math.random() * 3, Math.random() * 3, 0);
       p.userData.t = now;
+      p.userData.a = 0.55;
+      p.visible = true;
+    }
+  }
+  // reverse thrust: the air blown forward off each open reverser stirs the runway beside the engine
+  if (rev && now - revAt > 0.25) {
+    revAt = now;
+    const w = new THREE.Vector3();
+    for (const o of revs) {
+      if (!o.parent?.parent?.visible) continue;
+      const p = puffs.find(p => !p.visible);
+      if (!p) break;
+      o.getWorldPosition(w);
+      p.position.set(w.x, yAt(w.x, w.z) + 0.2, w.z);
+      p.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+      p.userData.t = now;
+      p.userData.a = 0.25;
       p.visible = true;
     }
   }
@@ -885,7 +963,7 @@ function smoke(now: number, dt: number, on: boolean) {
     if (k >= 1) p.visible = false;
     p.scale.setScalar((0.12 + 0.3 * Math.sqrt(k)) * PLANE_S); // ~2.5 m to ~8 m across
     p.position.y += dt * 0.05;
-    (p.material as THREE.MeshPhongMaterial).opacity = 0.55 * (1 - k) ** 2;
+    (p.material as THREE.MeshPhongMaterial).opacity = p.userData.a * (1 - k) ** 2;
   }
 }
 routeMesh.frustumCulled = false; // (laid again as the camera moves)
@@ -2862,6 +2940,7 @@ const snap = [NaN, NaN]; // the truck's place from the route's line, eased
 let path: {pts: number[][]; key: string; xz: number[][]; cum: number[]} | null = null, // the route in scene units
   head = NaN, // the chase camera's heading, eased
   bank = 0, // a plane's, eased
+  spoil = 0, // its spoilers' deflection, 0-1, eased
   face = NaN; // the truck's, eased a little (no snapping at the route's kinks)
 /** A route in scene units, with the distance along it at each point (kept for the route on screen). */
 function xzOf(pts: number[][]) {
@@ -2996,9 +3075,17 @@ export function frameSite() {
     for (const o of landL) o.visible = h < 3048 && sp > 3;
     trailMat.opacity = clamp((h - CON_M) / 1000, 0, 1);
     for (const o of trails) o.visible = trailMat.opacity > 0;
-    // tyre smoke over the first ~40 m after the main wheels touch down
-    const tdS = fl.S - fl.td;
-    smoke(performance.now() / 1000, dt, s >= tdS && s < tdS + 40);
+    const tdS = fl.S - fl.td,
+      rev = s >= tdS + 60 && s < fl.S && sp > 36; // reversers open ~1 s after touchdown, idle at ~70 kt
+    // tyre smoke over the first ~40 m after the main wheels touch down, and the reversers' blown air
+    smoke(performance.now() / 1000, dt, s >= tdS && s < tdS + 40, rev);
+    // spoilers up 50° on touchdown until slowed to a taxi
+    spoil += ((s >= tdS && s < fl.S && sp > 12 ? 1 : 0) - spoil) * Math.min(1, dt * 3);
+    for (const o of spoilers) {
+      o.rotation.z = spoil * 0.87;
+      o.visible = spoil > 0.02;
+    }
+    for (const o of revs) o.visible = rev;
     // the gear folds up just after lift-off and comes down again 450 m over the arrival runway
     const g = s < fl.S / 2 ? clamp((up - 15) / 100, 0, 1) : clamp((dn - 450) / 150, 0, 1);
     const t = performance.now() / 1000,
