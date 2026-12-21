@@ -287,6 +287,89 @@ function standOf(stop: LatLon, to: LatLon, from: LatLon) {
   const s = stands.get(key);
   return s === 'wait' ? undefined : s;
 }
+/** Airport life: other airlines' planes parked nose-in at an airport's gates (Overture `airport_gate` points, from
+    OpenStreetMap, at the terminal): [lat, lon, heading east, north], the plane's middle between the gate and the
+    nearest taxiway or taxilane (≤ 200 m), one every 60 m at most. */
+const gates = new Map<string, number[][] | 'wait'>();
+function gatesOf(at: LatLon) {
+  const key = `${at.lat},${at.lon}`;
+  if (!gates.has(key)) {
+    gates.set(key, 'wait');
+    const [gx, gy] = llM(at.lat, at.lon),
+      u = 1 / (40075016 * Math.cos(at.lat * RAD)),
+      tx = Math.floor(gx * NZ),
+      ty = Math.floor(gy * NZ);
+    Promise.all([0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => overture('base', Z, tx + (i % 3) - 1, ty + ((i / 3) | 0) - 1)))
+      .then(fs => {
+        const all = fs.flat(),
+          ways = all.filter(f => f.layer === 'infrastructure' && f.type === 2 && /^taxi/.test(String(f.p.class))),
+          out: number[][] = [],
+          put: number[][] = [];
+        for (const f of all) {
+          if (f.layer !== 'infrastructure' || f.type !== 1 || f.p.class !== 'airport_gate') continue;
+          const [x, y] = [f.g[0][0], f.g[0][1]];
+          if (Math.hypot(x - gx, y - gy) > 6000 * u || put.some(q => Math.hypot(q[0] - x, q[1] - y) < 60 * u)) continue;
+          // ponytail: the nearest taxiway vertex (not segment), fine on the dense Overture lines
+          let best = 200 * u,
+            nx = 0,
+            ny = 0;
+          for (const w of ways)
+            for (const r of w.g)
+              for (let i = 0; i < r.length; i += 2) {
+                const d = Math.hypot(r[i] - x, r[i + 1] - y);
+                if (d < best && d > 40 * u) [best, nx, ny] = [d, r[i] - x, r[i + 1] - y];
+              }
+          if (!nx && !ny) continue;
+          const k = 38 * u, // the twin's nose (29 m) and some room to the gate
+            ex = nx / best,
+            ey = ny / best,
+            mx = x + ex * k,
+            my = y + ey * k;
+          put.push([x, y]);
+          out.push([
+            Math.atan(Math.sinh(Math.PI * (1 - 2 * my))) / RAD,
+            mx * 360 - 180,
+            -ex, // the nose toward the gate (mercator y is south)
+            ey
+          ]);
+        }
+        gates.set(key, out);
+      })
+      .catch(() => gates.delete(key));
+  }
+  const g = gates.get(key);
+  return g === 'wait' ? undefined : g;
+}
+const TAILS = [0x2a5caa, 0x1f8a5a, 0xc8a020, 0x7a3fa0, 0x30a0c0, 0xd06020, 0x222831].map(
+  c => new THREE.MeshLambertMaterial({color: c})
+);
+/** The parked planes of the map's big airports (≤ 15 km from its centre), made once their gates and level are known;
+    none where the team's own plane stands (the way's ends). */
+// ponytail: one clone per plane (~15 draw calls each, ≤ ~40 per airport); instance them if the frame rate suffers
+const parked = new THREE.Group();
+let parkedFor = '';
+function park(v: View) {
+  if (parkedFor === v.key || !shells.cargo || starting) return;
+  const aps = AIRPORTS.ap.filter(a => a[3] === 0 && KM({lat: a[0], lon: a[1]}, v) < 15);
+  const lists = aps.map(a => [a, gatesOf({lat: a[0], lon: a[1]}), elevOf(a[2], {lat: a[0], lon: a[1]})] as const);
+  if (lists.some(([, g, e]) => !g || isNaN(e))) return;
+  parkedFor = v.key;
+  parked.clear();
+  const ends = v.way ? [v.way[0], v.way.at(-1)!] : v.parked ? [v.parked.at(-1)!] : [];
+  for (const [, g, e] of lists)
+    for (const [lat, lon, he, hn] of g!) {
+      if (ends.some(p => KM({lat: p[0], lon: p[1]}, {lat, lon}) < 0.12)) continue;
+      const m = shells.cargo.clone(),
+        tail = TAILS[Math.abs(Math.round(lat * 1e5 + lon * 1e5)) % TAILS.length],
+        [x, z] = toXZ(lat, lon);
+      m.traverse(o => {
+        if (o instanceof THREE.Mesh && (o.material as THREE.Material).name === 'livery') o.material = tail;
+      });
+      m.position.set(x, ((Math.max(0, e) - low) / M) * RELIEF + 0.02, z);
+      m.rotation.y = Math.atan2(hn, he);
+      parked.add(m);
+    }
+}
 /** The way from a runway to a stand along an airport's taxiways and taxilanes (Overture lines, mercator x, y): a
     graph of their points (points < 8 m apart are one node: where lines meet, and where a tile cut them), the
     shortest way from the stand back to a taxiway node on the runway's centreline ahead of the stop (`stop`, rolling
@@ -721,6 +804,7 @@ new GLTFLoader().load('models/vehicles/casual/truck.glb', gl => {
 // the cars). Each leg of the landing gear (gear_<leg>_*) hangs from a pivot at its top: [pivot, axis, fold sign]
 const plane = new THREE.Group(),
   planes: Record<string, THREE.Group> = {},
+  shells: Record<string, THREE.Object3D> = {}, // the bare models, for the planes parked at the gates
   gear: [THREE.Object3D, 'x' | 'z', number][] = [],
   strobes: THREE.Object3D[] = [],
   beacons: THREE.Object3D[] = [],
@@ -864,9 +948,12 @@ for (const [k, L] of Object.entries(LAMPS)) {
       if (!(o instanceof THREE.Mesh)) return;
       o.geometry = o.geometry.toNonIndexed();
       o.geometry.computeVertexNormals();
-      o.material = new THREE.MeshLambertMaterial({color: (o.material as THREE.MeshStandardMaterial).color});
+      const m = o.material as THREE.MeshStandardMaterial;
+      o.material = new THREE.MeshLambertMaterial({color: m.color, name: m.name});
       o.castShadow = true;
     });
+    shells[k] = gl.scene.clone(); // (gear down, no lights: the parked ones)
+    shells[k].applyMatrix4(toScene);
     gl.scene.updateMatrixWorld(true);
     const legs = new Map<string, THREE.Object3D[]>();
     gl.scene.traverse(o => {
@@ -1021,7 +1108,7 @@ const pickPlane = () => {
   const k = AIRLINES[G.co[1]]?.glb || 'cargo';
   for (const [m, g] of Object.entries(planes)) g.visible = m === k;
 };
-scene.add(plane);
+scene.add(plane, parked);
 // tyre smoke: grey puffs left on the runway where the main wheels touch down, growing and fading out in PUFF_S s
 const PUFF_S = 2,
   puffGeo = new THREE.IcosahedronGeometry(1, 0),
@@ -2894,6 +2981,8 @@ async function start() {
   ffails.clear();
   city = key;
   cur = v;
+  parked.clear();
+  parkedFor = '';
   ready = shown = false;
   loading = 0;
   bottom = 0;
@@ -3133,6 +3222,7 @@ export function frameSite() {
   truck.visible = v.follow !== undefined && (!v.fly || (v.follow * v.len! - v.pre! > v.fly.S && v.follow > 0.9999));
   plane.visible = v.follow !== undefined && (!!v.fly || !!v.parked);
   if (plane.visible) pickPlane();
+  park(v);
   loader.visible = false; // (customs only, below)
   if (v.follow === undefined) ahead = null;
   if (v.follow !== undefined) {
