@@ -216,9 +216,12 @@ function view(): View {
 }
 const TAXI = 8; // taxiing, m/s
 /** Where a landed plane parks: the point of an apron (Overture, from OpenStreetMap) nearest to `to` (where the truck
-    leaves) within 3 km of where its landing roll stopped; undefined while the tiles load, null if there is none. */
-const stands = new Map<string, LatLon | null | 'wait'>();
-function standOf(stop: LatLon, to: LatLon) {
+    leaves) within 3 km of where its landing roll stopped, and its way there along the airport's taxiways (`taxi`,
+    [lat, lon] from the runway exit, when they lead there); undefined while the tiles load, null if there is none.
+    `from`: the runway point behind the stop (its heading). */
+type Stand = LatLon & {taxi?: number[][]};
+const stands = new Map<string, Stand | null | 'wait'>();
+function standOf(stop: LatLon, to: LatLon, from: LatLon) {
   const key = `${stop.lat},${stop.lon},${to.lat},${to.lon}`;
   if (!stands.has(key)) {
     stands.set(key, 'wait');
@@ -262,18 +265,152 @@ function standOf(stop: LatLon, to: LatLon) {
               if (inside && d < top) [top, best] = [d, [x, y]];
             }
         }
-        stands.set(
-          key,
-          best && {lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * best[1]))) / RAD, lon: best[0] * 360 - 180}
-        );
+        const toLL = (p: number[]) => [Math.atan(Math.sinh(Math.PI * (1 - 2 * p[1]))) / RAD, p[0] * 360 - 180];
+        if (!best) return stands.set(key, null);
+        const [lat, lon] = toLL(best),
+          path = taxiway(fs.flat(), [gx, gy], llM(from.lat, from.lon), best, u);
+        stands.set(key, {lat, lon, taxi: path?.map(toLL)});
       })
       .catch(() => stands.delete(key)); // asked again
   }
   const s = stands.get(key);
   return s === 'wait' ? undefined : s;
 }
-/** A flight with its taxi after landing: off the runway toward the stand's side, along it (a parallel taxiway, ~190 m
-    out) and into the apron. Without a stand (yet), the flight alone. */
+/** The way from a runway to a stand along an airport's taxiways and taxilanes (Overture lines, mercator x, y): a
+    graph of their points (points < 8 m apart are one node: where lines meet, and where a tile cut them), the
+    shortest way from the stand back to a taxiway node on the runway's centreline ahead of the stop (`stop`, rolling
+    from `back`), then on to the stand. Null when no taxiway leads there. u: 1 m in mercator units. */
+function taxiway(fs: Feat[], stop: number[], back: number[], stand: number[], u: number) {
+  const nodes: number[][] = [],
+    adj: number[][] = [],
+    cell = new Map<string, number[]>(),
+    R = 8 * u,
+    id = (x: number, y: number) => {
+      const cx = Math.floor(x / R),
+        cy = Math.floor(y / R);
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (const i of cell.get(`${cx + dx},${cy + dy}`) || [])
+            if (Math.hypot(nodes[i][0] - x, nodes[i][1] - y) < R) return i;
+      nodes.push([x, y]);
+      adj.push([]);
+      const k = `${cx},${cy}`;
+      cell.set(k, [...(cell.get(k) || []), nodes.length - 1]);
+      return nodes.length - 1;
+    };
+  // the lines' segments, cut where they cross and where another one's point is < 15 m from them: the tiles are
+  // simplified, and lose the points where taxiways meet
+  const segs: number[][] = [];
+  for (const f of fs)
+    if (f.layer === 'infrastructure' && f.type === 2 && /taxi/.test(String(f.p.class)))
+      for (const l of f.g)
+        for (let i = 2; i < l.length; i += 2)
+          if (Math.hypot(l[i] - stop[0], l[i + 1] - stop[1]) < 4000 * u)
+            segs.push([l[i - 2], l[i - 1], l[i], l[i + 1]]);
+  const cuts = segs.map(() => [0, 1]),
+    links: number[][][] = [],
+    SNAP = 15 * u;
+  // ponytail: all pairs (a few thousand segments, once a flight); a grid if it shows
+  for (let i = 0; i < segs.length; i++) {
+    const [ax, ay, bx, by] = segs[i],
+      dx = bx - ax,
+      dy = by - ay,
+      l2 = dx * dx + dy * dy || 1;
+    for (let j = 0; j < segs.length; j++) {
+      if (i === j) continue;
+      const [cx, cy, ex, ey] = segs[j];
+      if (j > i) {
+        const fx = ex - cx,
+          fy = ey - cy,
+          den = dx * fy - dy * fx;
+        if (den) {
+          const t = ((cx - ax) * fy - (cy - ay) * fx) / den,
+            w = ((cx - ax) * dy - (cy - ay) * dx) / den;
+          if (t > 0 && t < 1 && w > 0 && w < 1) (cuts[i].push(t), cuts[j].push(w));
+        }
+      }
+      for (const [px, py] of [
+        [cx, cy],
+        [ex, ey]
+      ]) {
+        const t = ((px - ax) * dx + (py - ay) * dy) / l2;
+        if (t <= 0 || t >= 1) continue;
+        const q = [ax + dx * t, ay + dy * t];
+        if (Math.hypot(px - q[0], py - q[1]) < SNAP) (cuts[i].push(t), links.push([[px, py], q]));
+      }
+    }
+  }
+  const edge = (a: number, b: number) => a !== b && (adj[a].push(b), adj[b].push(a));
+  segs.forEach(([ax, ay, bx, by], i) => {
+    const ks = cuts[i].sort((a, b) => a - b).map(t => id(ax + (bx - ax) * t, ay + (by - ay) * t));
+    for (let k = 1; k < ks.length; k++) edge(ks[k - 1], ks[k]);
+  });
+  for (const [p, q] of links) edge(id(p[0], p[1]), id(q[0], q[1]));
+  const n = nodes.length,
+    d2 = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  let end = -1;
+  for (let i = 0; i < n; i++) if (adj[i].length && (end < 0 || d2(nodes[i], stand) < d2(nodes[end], stand))) end = i;
+  if (end < 0 || d2(nodes[end], stand) > 600 * u) return null;
+  // ponytail: O(n²) Dijkstra (a few thousand nodes at a big airport, once a flight); a heap if it shows
+  const dist = new Float64Array(n).fill(Infinity),
+    next = new Int32Array(n).fill(-1),
+    done = new Uint8Array(n);
+  dist[end] = 0;
+  for (;;) {
+    let i = -1;
+    for (let j = 0; j < n; j++) if (!done[j] && dist[j] < Infinity && (i < 0 || dist[j] < dist[i])) i = j;
+    if (i < 0) break;
+    done[i] = 1;
+    for (const j of adj[i]) {
+      const w = dist[i] + d2(nodes[i], nodes[j]);
+      if (w < dist[j]) [dist[j], next[j]] = [w, i];
+    }
+  }
+  // the exit: a node on the centreline (< 45 m off it), up to 2.5 km ahead, the shortest roll + taxi
+  const l = d2(stop, back) || 1,
+    h = [(stop[0] - back[0]) / l, (stop[1] - back[1]) / l];
+  let start = -1,
+    top = Infinity;
+  for (let i = 0; i < n; i++) {
+    const v = [nodes[i][0] - stop[0], nodes[i][1] - stop[1]],
+      al = v[0] * h[0] + v[1] * h[1],
+      off = Math.abs(v[0] * h[1] - v[1] * h[0]);
+    if (off < 45 * u && al > -30 * u && al < 2500 * u && dist[i] + al < top) [top, start] = [dist[i] + al, i];
+  }
+  if (start < 0) return null;
+  const way: number[][] = [];
+  for (let i = start; i >= 0; i = next[i]) way.push(nodes[i]);
+  way.push(stand);
+  // without the merged points' wobble (points < 4 m off the line between their neighbours go), corners rounded
+  const keep = (a: number, b: number): number[][] => {
+    let k = -1,
+      top = 4 * u;
+    for (let i = a + 1; i < b; i++) {
+      const [p, q, r] = [way[a], way[b], way[i]],
+        l = d2(p, q) || 1,
+        off = Math.abs((q[0] - p[0]) * (p[1] - r[1]) - (p[0] - r[0]) * (q[1] - p[1])) / l;
+      if (off > top) [top, k] = [off, i];
+    }
+    return k < 0 ? [way[a]] : [...keep(a, k), ...keep(k, b)];
+  };
+  let out = [...keep(0, way.length - 1), stand];
+  for (let it = 0; it < 2; it++)
+    out = [
+      out[0],
+      ...out.slice(1).flatMap((q, i) => {
+        const p = out[i];
+        return [
+          [p[0] * 0.75 + q[0] * 0.25, p[1] * 0.75 + q[1] * 0.25],
+          [p[0] * 0.25 + q[0] * 0.75, p[1] * 0.25 + q[1] * 0.75]
+        ];
+      }),
+      stand
+    ];
+  return out;
+}
+/** A flight with its taxi after landing: along the airport's taxiways to the stand (taxiway()), or where they don't
+    join up an L: off the runway toward the stand's side, along it (a parallel taxiway, ~190 m out) and into the
+    apron. Without a stand (yet), the flight alone. */
 const taxied = new Map<Flight, {stand: LatLon; way: number[][]; len: number}>();
 function taxiOf(fl: Flight) {
   const [a, z] = fl.pts.slice(-2),
@@ -281,7 +418,8 @@ function taxiOf(fl: Flight) {
     b = save.base!,
     [, sb] = legEnds(b, 'air', 2),
     r = road(fl.t, sb, G.rt[2]),
-    st = r === 'wait' ? undefined : standOf(stop, r ? {lat: r.pts[0][0], lon: r.pts[0][1]} : fl.t);
+    st =
+      r === 'wait' ? undefined : standOf(stop, r ? {lat: r.pts[0][0], lon: r.pts[0][1]} : fl.t, {lat: a[0], lon: a[1]});
   if (!st) return {stand: stop, way: fl.pts, len: fl.S};
   const old = taxied.get(fl);
   if (old && old.stand === st) return old;
@@ -296,7 +434,7 @@ function taxiOf(fl: Flight) {
     n = [-h[1] * off, h[0] * off],
     p1 = [h[0] * 150 + n[0], h[1] * 150 + n[1]], // a rapid exit
     p2 = [h[0] * al + n[0], h[1] * al + n[1]],
-    taxi = [p1, p2, q].map(ll),
+    taxi = st.taxi || [p1, p2, q].map(ll), // along the taxiways, or an L: a rapid exit, a parallel taxiway
     way = [...fl.pts, ...taxi];
   let len = fl.S;
   for (let i = fl.pts.length; i < way.length; i++)
