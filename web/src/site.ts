@@ -706,6 +706,50 @@ const pickPlane = () => {
   for (const [m, g] of Object.entries(planes)) g.visible = m === k;
 };
 scene.add(plane);
+// tyre smoke: grey puffs left on the runway where the main wheels touch down, growing and fading out in PUFF_S s
+const PUFF_S = 2,
+  puffGeo = new THREE.IcosahedronGeometry(1, 0),
+  puffs = Array.from({length: 48}, () => {
+    const m = new THREE.Mesh(
+      puffGeo,
+      new THREE.MeshPhongMaterial({
+        color: 0xdcdcdc,
+        shininess: 0,
+        transparent: true,
+        depthWrite: false,
+        flatShading: true
+      })
+    );
+    m.visible = false;
+    m.userData.t = -1; // when it was left, s
+    scene.add(m);
+    return m;
+  });
+let puffAt = 0; // the last puff, s
+function smoke(now: number, dt: number, on: boolean) {
+  if (on && now - puffAt > 0.07) {
+    puffAt = now;
+    const w = new THREE.Vector3();
+    for (const [pv, ax] of gear) {
+      if (ax !== 'x' || !pv.parent?.parent?.visible) continue; // the main legs of the model on show
+      const p = puffs.find(p => !p.visible);
+      if (!p) break;
+      pv.getWorldPosition(w);
+      p.position.set(w.x, yAt(w.x, w.z) + 0.1, w.z);
+      p.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+      p.userData.t = now;
+      p.visible = true;
+    }
+  }
+  for (const p of puffs) {
+    if (!p.visible) continue;
+    const k = (now - p.userData.t) / PUFF_S;
+    if (k >= 1) p.visible = false;
+    p.scale.setScalar((0.12 + 0.3 * Math.sqrt(k)) * PLANE_S); // ~2.5 m to ~8 m across
+    p.position.y += dt * 0.05;
+    (p.material as THREE.MeshPhongMaterial).opacity = 0.55 * (1 - k) ** 2;
+  }
+}
 routeMesh.frustumCulled = false; // (laid again as the camera moves)
 routeMesh.renderOrder = FLAT.route;
 sun.shadow.mapSize.set(2048, 2048);
@@ -2814,6 +2858,9 @@ export function frameSite() {
     for (const o of landL) o.visible = h < 3048 && sp > 3;
     trailMat.opacity = clamp((h - CON_M) / 1000, 0, 1);
     for (const o of trails) o.visible = trailMat.opacity > 0;
+    // tyre smoke over the first ~40 m after the main wheels touch down
+    const tdS = fl.S - fl.td;
+    smoke(performance.now() / 1000, dt, s >= tdS && s < tdS + 40);
     // the gear folds up just after lift-off and comes down again 450 m over the arrival runway
     const g = s < fl.S / 2 ? clamp((up - 15) / 100, 0, 1) : clamp((dn - 450) / 150, 0, 1);
     const t = performance.now() / 1000,
