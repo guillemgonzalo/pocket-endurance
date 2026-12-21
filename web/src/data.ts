@@ -109,7 +109,9 @@ export const AIRLINES = table({
     range: 8500,
     cost: 40000,
     risk: 0.05,
-    delay: 2
+    delay: 2,
+    // how it flies: take-off roll m/s², lift-off and touchdown m/s, climb rate m/s after lift-off and at the cruise
+    perf: {acc: 1.7, vr: 82, vref: 72, vs0: 11, vsTop: 5}
   },
   meridian: {
     n: 'Meridian Air Freight',
@@ -120,7 +122,8 @@ export const AIRLINES = table({
     range: 4800,
     cost: 30000,
     risk: 0.08,
-    delay: 3
+    delay: 3,
+    perf: {acc: 2.1, vr: 76, vref: 69, vs0: 13, vsTop: 6}
   }
 });
 const restH = (km: number, drivers: number) => (drivers > 1 ? 0 : Math.floor(km / 80 / 11) * 10); // 1 driver: 10 h rest every 11 h at the wheel
@@ -502,12 +505,7 @@ export const ICON: Record<string, string> = {
 const RAD = Math.PI / 180,
   clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 export const CRUISE_M = 10700, // cruise level, m above the sea (FL350)
-  VS0 = 12, // climb rate just after lift-off, m/s (~2,400 ft/min) …
-  VS_TOP = 5.5, // … falling to this at the cruise level (~1,100 ft/min), levelling off over ~40 s: ~20 min up
   GLIDE = Math.tan(3 * RAD), // the approach: a 3° glide path to the runway
-  ACC = 1.8, // take-off roll, m/s² (a heavy freighter: ~45 s, ~1.8 km to lift-off)
-  VR = 80, // lift-off, m/s
-  VREF = 72, // touchdown, m/s
   SPEEDUP = 0.0011, // before touchdown the speed falls this much per m …
   SPEEDUP_UP = 0.004, // … and after lift-off it grows this much (250 kt ~3 min after take-off), up to the cruise
   OUT = 5000, // straight out along the runway after take-off, m, before turning toward the destination
@@ -585,10 +583,11 @@ export type Flight = {
 };
 let flown: [string, Flight] | null = null;
 /** A flight from airport f to t lasting `sec` s: the path (take-off, climb out on the runway's heading, a turn onto
-    the great circle, the same backwards to land) and when it is where: rolling at ACC to VR, speeding up to a
-    cruise speed that makes it last `sec`, slowing down to VREF at touchdown, braking to a stop. */
+    the great circle, the same backwards to land) and when it is where: rolling to lift-off (the airline's `perf`), speeding up to a
+    cruise speed that makes it last `sec`, slowing down to its touchdown speed, braking to a stop. */
 export function flight(f: Spot, t: Spot, sec: number): Flight {
-  const key = `${f.ap},${t.ap},${f.lat},${t.lat},${sec},${G.trip?.wind?.[f.ap!]},${G.trip?.wind?.[t.ap!]}`;
+  const P = (AIRLINES[G.co[1]] || AIRLINES.skyvault).perf,
+    key = `${G.co[1]},${f.ap},${t.ap},${f.lat},${t.lat},${sec},${G.trip?.wind?.[f.ap!]},${G.trip?.wind?.[t.ap!]}`;
   if (flown?.[0] === key) return flown[1];
   const km = KM(f, t) || 1,
     near = (a: Spot, b: Spot) => slerp(a, b, Math.min(1, 60 / km)), // 60 km toward the other end
@@ -616,9 +615,9 @@ export function flight(f: Spot, t: Spot, sec: number): Flight {
   let S = 0;
   for (let i = 1; i < pts.length; i++)
     S += KM({lat: pts[i - 1][0], lon: pts[i - 1][1]}, {lat: pts[i][0], lon: pts[i][1]}) * 1000;
-  const lo = (VR * VR) / (2 * ACC),
+  const lo = (P.vr * P.vr) / (2 * P.acc),
     td = Math.max(roll - 300, 600), // touching down 300 m past the threshold
-    dec = (VREF * VREF) / (2 * td),
+    dec = (P.vref * P.vref) / (2 * td),
     grid: number[] = [0];
   for (let s = 0; s < S;) grid.push((s = Math.min(S, s + clamp(Math.min(s, S - s) * 0.01, 2, 2000))));
   // the climb: its rate (by height) over a typical speed there (250 kt low down, up to ~490 kt) is how much it gains
@@ -628,8 +627,8 @@ export function flight(f: Spot, t: Spot, sec: number): Flight {
   for (let i = 1, h = 0; i < grid.length; i++) {
     const s = (grid[i] + grid[i - 1]) / 2;
     if (s > lo) {
-      const vn = Math.min(250, V250 + VGAIN * Math.max(0, h - LOW_M), VR + SPEEDUP_UP * (s - lo)),
-        vs = Math.min(VS0 + ((VS_TOP - VS0) * h) / CRUISE_M, (CRUISE_M - h) / 40);
+      const vn = Math.min(250, V250 + VGAIN * Math.max(0, h - LOW_M), P.vr + SPEEDUP_UP * (s - lo)),
+        vs = Math.min(P.vs0 + ((P.vsTop - P.vs0) * h) / CRUISE_M, (CRUISE_M - h) / 40);
       h = Math.min(CRUISE_M, h + ((grid[i] - grid[i - 1]) * vs) / vn);
       if (CRUISE_M - h < 1) h = CRUISE_M;
     }
@@ -643,8 +642,8 @@ export function flight(f: Spot, t: Spot, sec: number): Flight {
         Math.min(
           vc,
           V250 + VGAIN * Math.max(0, hm(s) - LOW_M), // 250 kt below 10,000 ft
-          s < lo ? Math.sqrt(2 * ACC * s) : VR + SPEEDUP_UP * (s - lo),
-          S - s < td ? Math.sqrt(2 * dec * (S - s)) : VREF + SPEEDUP * (S - s - td)
+          s < lo ? Math.sqrt(2 * P.acc * s) : P.vr + SPEEDUP_UP * (s - lo),
+          S - s < td ? Math.sqrt(2 * dec * (S - s)) : P.vref + SPEEDUP * (S - s - td)
         )
       );
   const time = (vc: number, out?: Float64Array) => {
