@@ -84,7 +84,7 @@ import {
 import {GFX, PTS, TRACK, paintPlayer, trackPoint2D, setGfx} from './track';
 import {buildRoute, faceGlobe, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
-import {siteMsg, siteTurn} from './site';
+import {flyCam, nextFlyCam, siteMsg, siteTurn} from './site';
 import {intro as isIntro} from './save';
 /* ================= interface: top-left buttons ================= */
 export function renderIcons() {
@@ -1025,7 +1025,9 @@ export function renderTL() {
         ([k, s, a]) =>
           `<button class="ib ${G.tripMap === k ? 'on' : ''}" data-tm="${k}" aria-label="${a}">${k === '3d' ? `<svg viewBox="0 0 20 20">${tripLeg()?.road === false ? ICON.plane : ICON.truck}</svg>` : ICON.map}<span>${s}</span></button>`
       )
-      .join('')}</div>`;
+      .join(
+        ''
+      )}${G.tripMap === '3d' && tripLeg()?.road === false ? `<button class="ib" id="flyCam" aria-label="Change the camera">${ICON.cam}<span>${flyCam.toUpperCase()}</span></button>` : ''}</div>`;
   } else if (G.phase === 'arrived') {
     h = `<div class="pn hint"><b>READY</b>All the gear is at Sebring<span>Check the setup and press Go on track</span></div>`;
   }
@@ -1041,6 +1043,12 @@ export function renderTL() {
     const n = $('tlBody').querySelector('.ibs') as HTMLElement | null;
     if (n) n.dataset.sig = sig;
   }
+  const fc = document.getElementById('flyCam');
+  if (fc)
+    fc.onclick = () => {
+      nextFlyCam();
+      renderAll();
+    };
   document.querySelectorAll<HTMLElement>('[data-tm]').forEach(
     e =>
       (e.onclick = () => {

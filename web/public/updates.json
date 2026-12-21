@@ -1,5 +1,11 @@
 [
   {
+    "v": "2026-12-21.9",
+    "changes": [
+      "Flights have a camera button: chase, side, tower (near an airport) and cockpit views"
+    ]
+  },
+  {
     "v": "2026-12-21.8",
     "changes": [
       "Big airports have other airlines' planes parked nose-in at their gates"

@@ -818,7 +818,16 @@ const plane = new THREE.Group(),
 // and the engines' exhausts (contrails); its main-deck cargo door on the left (x, sill height, fuselage half-width)
 const LAMPS: Record<
   string,
-  {tip: number[]; tail: number[]; top: number[]; low: number[]; land: number[]; eng: number[][]; door: number[]}
+  {
+    tip: number[];
+    tail: number[];
+    top: number[];
+    low: number[];
+    land: number[];
+    eng: number[][];
+    door: number[];
+    eye: number[];
+  }
 > = {
   cargo: {
     tip: [11.8, 5.6, 29.3],
@@ -827,7 +836,8 @@ const LAMPS: Record<
     low: [-12, 1.9],
     land: [-7, 3, 3.2],
     eng: [[-1.7, 2.1, 10]],
-    door: [-21, 4.9, 2.7]
+    door: [-21, 4.9, 2.7],
+    eye: [-28.3, 6.3] // the cockpit camera: just ahead of the windscreen (from behind, its frames blocked the view)
   },
   cargo_2: {
     tip: [14.7, 6.8, 39.9],
@@ -839,9 +849,15 @@ const LAMPS: Record<
       [-4.8, 2.75, 14.2],
       [2.2, 3.75, 24.5]
     ],
-    door: [-27, 4.6, 3.4]
+    door: [-27, 4.6, 3.4],
+    eye: [-34.8, 6.8]
   }
 };
+/** The flight's camera (the trip's 3D map, a plane flying): behind it, from its left side, from the nearest
+    airport's tower (≤ 12 km, else behind) or from the pilots' seat. Not saved. */
+export const FLY_CAMS = ['chase', 'side', 'tower', 'cockpit'] as const;
+export let flyCam: (typeof FLY_CAMS)[number] = 'chase';
+export const nextFlyCam = () => (flyCam = FLY_CAMS[(FLY_CAMS.indexOf(flyCam) + 1) % FLY_CAMS.length]);
 /** The way a plane at the end of `way` ([lat, lon]) faces: over its last 30 m, as along() (unit east, north). */
 function endHead(way: number[][]) {
   const b = way[way.length - 1],
@@ -3403,15 +3419,41 @@ export function frameSite() {
     ground = yAt(O.x, O.z),
     gy = ground + lift,
     R = reach(),
-    yaw = O.yaw + (v.follow === undefined ? 0 : head + Math.PI);
+    fc = v.fly && v.follow !== undefined ? flyCam : 'chase',
+    yaw = O.yaw + (v.follow === undefined ? 0 : head + (fc === 'side' ? Math.PI / 2 : Math.PI));
   const cx = O.x + Math.cos(yaw) * Math.cos(p) * O.d,
-    cz = O.z + Math.sin(yaw) * Math.cos(p) * O.d;
-  // never below the ground under the camera: low and close, a slope behind the truck would hide the map (the
-  // terrain seen from below is not drawn, only the flat floor)
-  cam.position.set(cx, Math.max(gy + Math.sin(p) * O.d, yAt(cx, cz) + 1.5), cz);
-  cam.lookAt(O.x, gy, O.z);
+    cz = O.z + Math.sin(yaw) * Math.cos(p) * O.d,
+    twr =
+      fc === 'tower' &&
+      [v.fly!.f, v.fly!.t]
+        .map(a => {
+          const [x, z] = toXZ(a.lat, a.lon);
+          return {x, z, d: Math.hypot(x - O.x, z - O.z)};
+        })
+        .sort((a, b) => a.d - b.d)
+        .find(a => a.d < 1200);
+  cam.fov = 50;
   cam.far = FAR * 1.2 + O.d * 2; // the far land to the horizon
   cam.near = clamp(O.d * 0.05, 0.2, 5); // zoomed in on the truck the near plane must not cut the street
+  if (fc === 'cockpit') {
+    // from the pilots' seat, looking ahead and a little down (inside, the fuselage's faces are not drawn)
+    const e = LAMPS[glbNow()].eye,
+      at = (x: number, y: number) => plane.localToWorld(new THREE.Vector3(-x / 10, y / 10, 0));
+    plane.updateMatrixWorld(true);
+    cam.position.copy(at(e[0], e[1]));
+    cam.lookAt(at(e[0] - 100, e[1] - 6));
+    cam.near = 0.05;
+  } else if (twr) {
+    // from the tower (an airport's reference point, 40 m up), zoomed on the plane like a TV camera
+    cam.position.set(twr.x, yAt(twr.x, twr.z) + 4, twr.z);
+    cam.lookAt(O.x, gy, O.z);
+    cam.fov = clamp((2 * Math.atan(12 / Math.max(1, cam.position.distanceTo(plane.position))) * 180) / Math.PI, 1, 50);
+  } else {
+    // never below the ground under the camera: low and close, a slope behind the truck would hide the map (the
+    // terrain seen from below is not drawn, only the flat floor)
+    cam.position.set(cx, Math.max(gy + Math.sin(p) * O.d, yAt(cx, cz) + 1.5), cz);
+    cam.lookAt(O.x, gy, O.z);
+  }
   // a light haze over the chunks, thicker over the far land; its edge fades into the sky
   fog.near = O.d * 0.6 + R * 0.5 + lift * 0.8; // (from a plane up high the ground is that much farther)
   fog.far = Math.hypot(FAR, lift) + O.d * Math.cos(p); // nothing past FAR shows
