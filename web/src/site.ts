@@ -202,7 +202,7 @@ function view(): View {
       alt: G.rt[k.i],
       hq: home ? b.site : undefined,
       follow: k.p,
-      ...(pk && pk.len - pk.pre > pk.fl.S ? {from: pk.stand, parked: pk.way} : {})
+      ...(pk && pk.len - pk.pre > pk.fl.S ? {from: doorOf(pk.way, glbNow()).truck, parked: pk.way} : {})
     };
   }
   // the base: the city and its airport, where a tap places the team's facilities
@@ -731,10 +731,10 @@ const plane = new THREE.Group(),
   revs: THREE.Object3D[] = []; // the thrust reversers' open cascades round each engine, while braking
 // each model's lights, in its metres (x back, y up, z to the left): the left wingtip (red; green on the right, the
 // strobes just behind), the tail, the top and belly beacons, the left landing light at the wing root (both sides),
-// and the engines' exhausts (contrails)
+// and the engines' exhausts (contrails); its main-deck cargo door on the left (x, sill height, fuselage half-width)
 const LAMPS: Record<
   string,
-  {tip: number[]; tail: number[]; top: number[]; low: number[]; land: number[]; eng: number[][]}
+  {tip: number[]; tail: number[]; top: number[]; low: number[]; land: number[]; eng: number[][]; door: number[]}
 > = {
   cargo: {
     tip: [11.8, 5.6, 29.3],
@@ -742,7 +742,8 @@ const LAMPS: Record<
     top: [-2, 8.3],
     low: [-12, 1.9],
     land: [-7, 3, 3.2],
-    eng: [[-1.7, 2.1, 10]]
+    eng: [[-1.7, 2.1, 10]],
+    door: [-21, 4.9, 2.7]
   },
   cargo_2: {
     tip: [14.7, 6.8, 39.9],
@@ -753,9 +754,63 @@ const LAMPS: Record<
     eng: [
       [-4.8, 2.75, 14.2],
       [2.2, 3.75, 24.5]
-    ]
+    ],
+    door: [-27, 4.6, 3.4]
   }
 };
+/** The way a plane at the end of `way` ([lat, lon]) faces: over its last 30 m, as along() (unit east, north). */
+function endHead(way: number[][]) {
+  const b = way[way.length - 1],
+    c = Math.cos(b[0] * RAD);
+  let e = 0,
+    n = 0;
+  for (let i = way.length - 2; i >= 0 && Math.hypot(e, n) < 30; i--) {
+    e = (b[1] - way[i][1]) * 111320 * c;
+    n = (b[0] - way[i][0]) * 110574;
+  }
+  const l = Math.hypot(e, n) || 1;
+  return [e / l, n / l];
+}
+/** Where the cargo comes off a plane parked at the end of `way`: out of the main-deck door onto a loader beside it,
+    down into the truck backed up to the loader. The loader's and the truck's centres and the way out from the plane
+    (unit east, north). */
+function doorOf(way: number[][], glb: string) {
+  const b = way[way.length - 1],
+    c = Math.cos(b[0] * RAD),
+    f = endHead(way),
+    out = [-f[1], f[0]], // its left
+    [dx, , hw] = LAMPS[glb].door,
+    at = (k: number) => ({
+      lat: b[0] + (-dx * f[1] + k * out[1]) / 110574,
+      lon: b[1] + (-dx * f[0] + k * out[0]) / (111320 * c)
+    });
+  return {loader: at(hw + 4.2), truck: at(hw + 16.6), out};
+}
+const glbNow = () => (AIRLINES[G.co[1]]?.glb || 'cargo') as string;
+// the main-deck loader (metres, x out from the plane): its chassis, its platform (raised to the door, lowered to the
+// truck's bed) and a container going down on it, in customs
+const loader = new THREE.Group(),
+  platform = new THREE.Mesh(
+    new THREE.BoxGeometry(3.4, 0.3, 3.6).translate(0, -0.15, 0),
+    new THREE.MeshLambertMaterial({color: 0xe0b020})
+  ),
+  uld = new THREE.Mesh(
+    new THREE.BoxGeometry(2.4, 1.6, 3.1).translate(0, 0.8, 0),
+    new THREE.MeshLambertMaterial({color: 0xb9bec4})
+  );
+{
+  const chassis = new THREE.Mesh(
+    new THREE.BoxGeometry(8, 1, 3).translate(0, 0.5, 0),
+    new THREE.MeshLambertMaterial({color: 0x3a3d42})
+  );
+  platform.position.x = -2.2;
+  for (const o of [chassis, platform, uld]) {
+    o.castShadow = true;
+    loader.add(o);
+  }
+  loader.scale.setScalar(1 / M);
+  loader.visible = false;
+}
 // contrails: two crossed strips (flat and upright) from just behind each exhaust, TRAIL m long, widening and fading
 // out (alpha map along them); shown high up (CON_M) only
 const TRAIL = 1200,
@@ -1036,7 +1091,7 @@ sun.shadow.mapSize.set(2048, 2048);
 // shadows of low houses
 sun.shadow.bias = -0.0001;
 Object.assign(sun.shadow.camera, {near: 1400, far: 3800});
-scene.add(sun, sun.target, hemi, dome, floor, hq, ghost, truck, routeMesh);
+scene.add(sun, sun.target, hemi, dome, floor, hq, ghost, truck, loader, routeMesh);
 scene.fog = fog;
 
 let city = '', // the city the chunks belong to
@@ -3078,6 +3133,7 @@ export function frameSite() {
   truck.visible = v.follow !== undefined && (!v.fly || (v.follow * v.len! - v.pre! > v.fly.S && v.follow > 0.9999));
   plane.visible = v.follow !== undefined && (!!v.fly || !!v.parked);
   if (plane.visible) pickPlane();
+  loader.visible = false; // (customs only, below)
   if (v.follow === undefined) ahead = null;
   if (v.follow !== undefined) {
     const d = pts ? v.follow * xzOf(pts).cum.at(-1)! : 0,
@@ -3183,11 +3239,32 @@ export function frameSite() {
     }
     plane.position.set(O.x, yAt(O.x, O.z) + lift, O.z);
     plane.scale.setScalar(PLANE_S);
+    // customs: the truck backed up to the loader at the main-deck door, a container coming down every 50 s (out of
+    // the door at its sill, lowered to the truck's bed, into the truck; the platform back up)
     if (truck.visible) {
-      truck.position.set(O.x, yAt(O.x, O.z) + 0.1, O.z);
-      truck.rotation.y = -face;
-      truck.scale.setScalar(carG());
+      loader.visible = true;
+      const k = doorOf(v.way!, glbNow()),
+        yaw = Math.atan2(k.out[1], k.out[0]), // rotation.y for the way out (scene z is south)
+        [tx, tz] = toXZ(k.truck.lat, k.truck.lon),
+        [lx, lz] = toXZ(k.loader.lat, k.loader.lon),
+        ly = yAt(lx, lz) + 0.1,
+        sill = (plane.position.y - ly) * M + LAMPS[glbNow()].door[1],
+        bed = 1.3,
+        p = (performance.now() / 1000) % 50,
+        ease = (a: number, b: number) => {
+          const u = clamp((p - a) / (b - a), 0, 1);
+          return u * u * (3 - 2 * u);
+        },
+        h = sill + (bed - sill) * (ease(8, 20) - ease(28, 40));
+      truck.position.set(tx, yAt(tx, tz) + 0.1, tz);
+      truck.rotation.y = yaw;
+      truck.scale.setScalar(1);
       cabMat.color.set(LIVERIES[G.livery].c);
+      loader.position.set(lx, ly, lz);
+      loader.rotation.y = yaw;
+      platform.position.y = h;
+      uld.visible = p < 27;
+      uld.position.set(-6 + 3.8 * ease(0, 8) + 9 * ease(20, 27), (p < 8 ? sill : h) + 0.01, 0);
     }
   } else if (v.follow !== undefined && pts) {
     const t = along(pts, v.follow * xzOf(pts).cum.at(-1)!);
@@ -3211,9 +3288,10 @@ export function frameSite() {
     for (const [w, r] of wheels) w.rotation.z = (d * M) / r; // rolling (nose at the model's −x): metres / radius
     if (v.parked) {
       // the plane the cargo came on, parked at its stand (facing the way it taxied in), gear down
-      const [a, b] = v.parked.slice(-2).map(([la, lo]) => toXZ(la, lo));
+      const [, b] = v.parked.slice(-2).map(([la, lo]) => toXZ(la, lo)),
+        h = endHead(v.parked);
       plane.position.set(b[0], yAt(b[0], b[1]) + 0.3, b[1]);
-      plane.rotation.set(0, -Math.atan2(b[1] - a[1], b[0] - a[0]), 0, 'YZX');
+      plane.rotation.set(0, Math.atan2(h[1], h[0]), 0, 'YZX');
       plane.scale.setScalar(PLANE_S);
       for (const [pv, ax] of gear) {
         pv.rotation[ax] = 0;
