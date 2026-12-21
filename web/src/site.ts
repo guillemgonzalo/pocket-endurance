@@ -20,6 +20,8 @@ import {
   flightAt,
   flight,
   flightNow,
+  airSec,
+  GROUND_S,
   customs,
   km0,
   legEnds,
@@ -121,6 +123,7 @@ type View = LatLon & {
   fly?: Flight; // instead of a road route: a flight (take-off, great circle, landing), the plane following it
   way?: number[][]; // the flight's path and its taxi to the apron after it, [lat, lon]
   len?: number; // its length, m
+  pre?: number; // of which the taxi out before the take-off roll, m
   from?: LatLon; // a truck leaving from a landed plane: its stand, before the road route
   parked?: number[][]; // that plane's way (it sits at the end)
 };
@@ -146,8 +149,15 @@ function view(): View {
       {f, t} = fl,
       tx = taxiOf(fl),
       cu = customs(),
-      // after the landing roll it taxis to its stand (TAXI m/s) and waits there through customs
-      m = at < fl.S ? at : fl.S + Math.min(tx.len - fl.S, Math.max(0, sec - fl.ts[fl.ts.length - 1]) * TAXI),
+      // at the stand until it taxis out (TAXI m/s) to start the take-off roll at 0 s; after the landing roll it
+      // taxis to its stand and waits there through customs. m: along the whole way, taxi out first
+      m =
+        sec < 0
+          ? Math.max(0, tx.pre + sec * TAXI)
+          : tx.pre +
+            (at < fl.S
+              ? at
+              : fl.S + Math.min(tx.len - tx.pre - fl.S, Math.max(0, sec - fl.ts[fl.ts.length - 1]) * TAXI)),
       s = Math.floor(at / 1000 / FLY_KM),
       c = flightAt(fl, Math.min(fl.S, (s + 0.5) * FLY_KM * 1000)),
       end = at < fl.S / 2 ? f : t;
@@ -166,6 +176,7 @@ function view(): View {
       fly: fl,
       way: tx.way,
       len: tx.len,
+      pre: tx.pre,
       follow: m / tx.len
     };
   }
@@ -191,7 +202,7 @@ function view(): View {
       alt: G.rt[k.i],
       hq: home ? b.site : undefined,
       follow: k.p,
-      ...(pk && pk.len > pk.fl.S ? {from: pk.stand, parked: pk.way} : {})
+      ...(pk && pk.len - pk.pre > pk.fl.S ? {from: pk.stand, parked: pk.way} : {})
     };
   }
   // the base: the city and its airport, where a tap places the team's facilities
@@ -408,21 +419,40 @@ function taxiway(fs: Feat[], stop: number[], back: number[], stand: number[], u:
     ];
   return out;
 }
-/** A flight with its taxi after landing: along the airport's taxiways to the stand (taxiway()), or where they don't
-    join up an L: off the runway toward the stand's side, along it (a parallel taxiway, ~190 m out) and into the
-    apron. Without a stand (yet), the flight alone. */
-const taxied = new Map<Flight, {stand: LatLon; way: number[][]; len: number}>();
+/** A flight with its taxi out before and in after: from the stand nearest where the first truck stops along the
+    departure airport's taxiways to the runway (`pre` m, none if they don't lead there), and after landing along the
+    arrival's taxiways to the stand (taxiway()), or where they don't join up an L: off the runway toward the stand's
+    side, along it (a parallel taxiway, ~190 m out) and into the apron. Without the stands (yet), the flight alone. */
+const taxied = new Map<Flight, {stand: LatLon; out?: Stand | null; way: number[][]; len: number; pre: number}>();
+const lenOf = (w: number[][]) => {
+  let l = 0;
+  for (let i = 1; i < w.length; i++) l += KM({lat: w[i - 1][0], lon: w[i - 1][1]}, {lat: w[i][0], lon: w[i][1]}) * 1000;
+  return l;
+};
 function taxiOf(fl: Flight) {
   const [a, z] = fl.pts.slice(-2),
+    [p0, p1] = fl.pts,
     stop = {lat: z[0], lon: z[1]},
     b = save.base!,
+    [home, fa] = legEnds(b, 'air', 0),
     [, sb] = legEnds(b, 'air', 2),
     r = road(fl.t, sb, G.rt[2]),
+    r0 = road(home, fa, G.rt[0]),
     st =
-      r === 'wait' ? undefined : standOf(stop, r ? {lat: r.pts[0][0], lon: r.pts[0][1]} : fl.t, {lat: a[0], lon: a[1]});
-  if (!st) return {stand: stop, way: fl.pts, len: fl.S};
+      r === 'wait' ? undefined : standOf(stop, r ? {lat: r.pts[0][0], lon: r.pts[0][1]} : fl.t, {lat: a[0], lon: a[1]}),
+    out =
+      r0 === 'wait'
+        ? undefined
+        : standOf(
+            {lat: p0[0], lon: p0[1]},
+            r0 ? {lat: r0.pts.at(-1)![0], lon: r0.pts.at(-1)![1]} : fl.f,
+            {lat: 2 * p0[0] - p1[0], lon: 2 * p0[1] - p1[1]} // behind the runway's start: its heading
+          ),
+    pre = out?.taxi ? [...out.taxi].reverse() : []; // the stand, the taxiways, the runway entry …
+  if (pre.length) pre.push(p0); // … and its start
+  if (!st) return {stand: stop, way: [...pre, ...fl.pts], len: lenOf(pre) + fl.S, pre: lenOf(pre)};
   const old = taxied.get(fl);
-  if (old && old.stand === st) return old;
+  if (old && old.stand === st && old.out === out) return old;
   const c = Math.cos(stop.lat * RAD),
     loc = (p: number[]) => [(p[1] - stop.lon) * 111320 * c, (p[0] - stop.lat) * 110574],
     ll = (p: number[]) => [stop.lat + p[1] / 110574, stop.lon + p[0] / (111320 * c)],
@@ -432,14 +462,16 @@ function taxiOf(fl: Flight) {
     side = q[0] * -h[1] + q[1] * h[0], // left of the heading > 0
     off = Math.sign(side) * Math.min(Math.abs(side), 190),
     n = [-h[1] * off, h[0] * off],
-    p1 = [h[0] * 150 + n[0], h[1] * 150 + n[1]], // a rapid exit
+    p1i = [h[0] * 150 + n[0], h[1] * 150 + n[1]], // a rapid exit
     p2 = [h[0] * al + n[0], h[1] * al + n[1]],
-    taxi = st.taxi || [p1, p2, q].map(ll), // along the taxiways, or an L: a rapid exit, a parallel taxiway
-    way = [...fl.pts, ...taxi];
-  let len = fl.S;
-  for (let i = fl.pts.length; i < way.length; i++)
-    len += KM({lat: way[i - 1][0], lon: way[i - 1][1]}, {lat: way[i][0], lon: way[i][1]}) * 1000;
-  const o = {stand: st, way, len};
+    taxi = st.taxi || [p1i, p2, q].map(ll), // along the taxiways, or an L: a rapid exit, a parallel taxiway
+    o = {
+      stand: st,
+      out,
+      way: [...pre, ...fl.pts, ...taxi],
+      len: lenOf(pre) + fl.S + lenOf([z, ...taxi]),
+      pre: lenOf(pre)
+    };
   taxied.set(fl, o);
   return o;
 }
@@ -448,7 +480,7 @@ function landed() {
   const b = save.base!,
     L = G.trans!.legs[1],
     [f, t] = legEnds(b, 'air', 1),
-    fl = flight(f, t, (L.h - 4) * 3600);
+    fl = flight(f, t, airSec(L.h));
   return {fl, ...taxiOf(fl)};
 }
 export const siteView = () =>
@@ -3011,7 +3043,7 @@ export function frameSite() {
   let gap: [At, At] | undefined,
     lift = 0; // a plane's height over the ground: the camera looks at it
   // (in customs the truck waits at the parked plane's stand)
-  truck.visible = v.follow !== undefined && (!v.fly || (v.follow * v.len! > v.fly.S && v.follow > 0.9999));
+  truck.visible = v.follow !== undefined && (!v.fly || (v.follow * v.len! - v.pre! > v.fly.S && v.follow > 0.9999));
   plane.visible = v.follow !== undefined && (!!v.fly || !!v.parked);
   if (plane.visible) pickPlane();
   if (v.follow === undefined) ahead = null;
@@ -3036,7 +3068,7 @@ export function frameSite() {
     // the plane's height: over the departure runway while climbing, down a 3° glide path to the arrival one, never
     // over the cruise level (real heights, over the relief exaggerated ×RELIEF; airports at their own level)
     const fl = v.fly,
-      s = v.follow * v.len!,
+      s = Math.max(0, v.follow * v.len! - v.pre!), // m along the flight (0 at the stand and taxiing out)
       ground = yAt(O.x, O.z),
       lvl = (a: Spot) => {
         const e = elevOf(a.ap!, a),

@@ -748,15 +748,18 @@ export function flightAt(fl: Flight, s: number) {
   }
   return {lat: fl.pts[0][0], lon: fl.pts[0][1]};
 }
-/** The flight the cargo is on now, the s into its leg and how far along it (m; after landing it waits at its end,
-    customs), or null. */
+/** A flight leg's first GROUND_S s: loading at the stand, then taxiing to the runway. */
+export const GROUND_S = 1200,
+  airSec = (h: number) => (h - 4) * 3600 - GROUND_S; // from the take-off roll to the stop
+/** The flight the cargo is on now, the s since its take-off roll began (< 0 while still at the stand or taxiing out)
+    and how far along it (m; after landing it waits at its end, customs), or null. */
 export function flightNow() {
   const k = tripLeg();
   if (!k || k.road || !save.base || !G.trans) return null;
   const [f, t] = legEnds(save.base, G.trans.kind, k.i),
     L = G.trans.legs[k.i],
-    fl = flight(f, t, (L.h - 4) * 3600); // in the air, then 4 h of customs
-  const sec = k.p * L.h * 3600; // s into the leg
+    fl = flight(f, t, airSec(L.h)); // on the ground, in the air, then 4 h of customs
+  const sec = k.p * L.h * 3600 - GROUND_S; // s since the take-off roll began (< 0 before)
   return {k, fl, sec, s: flownAt(fl, sec)};
 }
 /** A landed cargo plane in customs: its airport and the s left before the truck leaves, or null. */
