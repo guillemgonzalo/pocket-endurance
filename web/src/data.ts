@@ -511,6 +511,7 @@ export const CRUISE_M = 10700, // cruise level, m above the sea (FL350)
   OUT = 5000, // straight out along the runway after take-off, m, before turning toward the destination
   FINAL = 18000, // the final approach, straight in along the runway, m (the glide path is caught 17.7 km out)
   TURN = 4000, // turn radius, m
+  INTERCEPT = 10000, // the arrival's last leg before the final, joining it at 30°, m
   V250 = 128, // 250 kt: the speed limit below 10,000 ft (3048 m) …
   LOW_M = 3048,
   VGAIN = 0.03, // … and above it a little more per m of height, up to the cruise
@@ -549,25 +550,41 @@ function runwayFor(code: string, at: LatLon, h: number[]) {
   );
 }
 /** One end of a flight in local m around its airport: the runway [start, end], straight on for `out` m, then a turn
-    toward the point q until heading for it. Read backwards it is an arrival. */
-function departure(rw: number[][], out: number, q: number[]) {
+    toward the point q until heading for it. With `cut` (an arrival read backwards): first a 30° turn to q's side and
+    `cut` m straight, so the plane joins the final at 30° as radar vectors it onto the localizer, not in a curve. */
+function departure(rw: number[][], out: number, q: number[], cut = 0) {
   const [a, b] = rw,
     l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
     h = [(b[0] - a[0]) / l, (b[1] - a[1]) / l],
     p = [b[0] + h[0] * out, b[1] + h[1] * out],
-    pts = [a, b, [...p]];
-  for (let i = 0; i < 72; i++) {
-    const want = Math.atan2(q[1] - p[1], q[0] - p[0]),
-      now = Math.atan2(h[1], h[0]),
-      d = Math.atan2(Math.sin(want - now), Math.cos(want - now));
-    if (Math.abs(d) < 0.09) break;
-    const r = now + Math.sign(d) * 0.087; // 5° a step
-    h[0] = Math.cos(r);
-    h[1] = Math.sin(r);
-    p[0] += h[0] * TURN * 0.087;
-    p[1] += h[1] * TURN * 0.087;
-    pts.push([...p]);
+    pts = [a, b, [...p]],
+    // turning 5° a step (radius TURN) until heading `want()`
+    turn = (want: () => number) => {
+      for (let i = 0; i < 72; i++) {
+        const now = Math.atan2(h[1], h[0]),
+          d = Math.atan2(Math.sin(want() - now), Math.cos(want() - now));
+        if (Math.abs(d) < 0.09) break;
+        const r = now + Math.sign(d) * 0.087;
+        h[0] = Math.cos(r);
+        h[1] = Math.sin(r);
+        p[0] += h[0] * TURN * 0.087;
+        p[1] += h[1] * TURN * 0.087;
+        pts.push([...p]);
+      }
+    },
+    toQ = () => Math.atan2(q[1] - p[1], q[0] - p[0]);
+  if (cut) {
+    const now = Math.atan2(h[1], h[0]),
+      d = Math.atan2(Math.sin(toQ() - now), Math.cos(toQ() - now));
+    if (Math.abs(d) > 0.2) {
+      const want = now + Math.sign(d) * 0.52;
+      turn(() => want);
+      p[0] += h[0] * cut;
+      p[1] += h[1] * cut;
+      pts.push([...p]);
+    }
   }
+  turn(toQ);
   return pts;
 }
 export type Flight = {
@@ -604,7 +621,7 @@ export function flight(f: Spot, t: Spot, sec: number): Flight {
     roll = clamp(tl - 300, 1200, 2200), // the landing roll stops this far past the threshold
     stop = [ta[0] + th[0] * roll, ta[1] + th[1] * roll],
     dep = departure(rf, OUT, qf).map(p => ll(f, p)),
-    arr = departure([stop, ta], FINAL, qt)
+    arr = departure([stop, ta], FINAL, qt, INTERCEPT)
       .map(p => ll(t, p))
       .reverse(),
     a = {lat: dep.at(-1)![0], lon: dep.at(-1)![1]},
