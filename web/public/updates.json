@@ -1,5 +1,11 @@
 [
   {
+    "v": "2026-12-21.10",
+    "changes": [
+      "The 3D map shows the real weather: flights pass low-poly clouds, rain or snow falls and overcast skies are greyer"
+    ]
+  },
+  {
     "v": "2026-12-21.9",
     "changes": [
       "Flights have a camera button: chase, side, tower (near an airport) and cockpit views"

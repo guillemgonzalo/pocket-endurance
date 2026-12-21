@@ -704,7 +704,8 @@ const scene = new THREE.Scene(),
   // filler houses, where the ground is built-up but the map has no buildings: a gabled house with windows
   // all the same footprint, 3 to 5 floors, a tiled or a grey roof
   houseGeos = [ROOF[0], ROOF[4]].flatMap(r => [3, 4, 5].map(f => gabled(f, r))),
-  skyC = new THREE.Color();
+  skyC = new THREE.Color(),
+  GREY = new THREE.Color();
 dome.renderOrder = -1;
 /** Draw order of what lies flat on the ground, before anything that stands on it (renderOrder 0: cars, the truck,
     buildings, trees). The layers over the ground write no depth and only beat the ground itself by a small offset, so
@@ -858,6 +859,106 @@ const LAMPS: Record<
 export const FLY_CAMS = ['chase', 'side', 'tower', 'cockpit'] as const;
 export let flyCam: (typeof FLY_CAMS)[number] = 'chase';
 export const nextFlyCam = () => (flyCam = FLY_CAMS[(FLY_CAMS.indexOf(flyCam) + 1) % FLY_CAMS.length]);
+/** The real weather where the map is (Open-Meteo, at its centre: a flight's map moves every FLY_KM): cloud cover low
+    and mid (0-1) and rain or snow (mm/h). Flights fly through low-poly clouds (two layers, as many as the cover says;
+    over a city they would hide the map); rain or snow falls around the camera (under the clouds); an overcast sky
+    is greyer. */
+type Sky = {low: number; mid: number; wet: number; snow: boolean};
+export const skies = new Map<string, Sky | 'wait'>(); // (window.PE.skies: tests set the weather)
+function skyOf(at: LatLon) {
+  const key = `${at.lat.toFixed(1)},${at.lon.toFixed(1)}`;
+  if (!skies.has(key)) {
+    skies.set(key, 'wait');
+    fetch(
+      `https://api.open-meteo.com/v1/forecast?latitude=${at.lat.toFixed(2)}&longitude=${at.lon.toFixed(2)}&current=cloud_cover_low,cloud_cover_mid,precipitation,snowfall`
+    )
+      .then(r => r.json())
+      .then(d =>
+        skies.set(key, {
+          low: d.current.cloud_cover_low / 100,
+          mid: d.current.cloud_cover_mid / 100,
+          wet: d.current.precipitation,
+          snow: d.current.snowfall > 0
+        })
+      )
+      .catch(() => skies.set(key, {low: 0, mid: 0, wet: 0, snow: false})); // (no network: clear)
+  }
+  const w = skies.get(key);
+  return w === 'wait' ? undefined : w;
+}
+const CLOUD_M = [1500, 4500], // the layers' height over the map's centre, m
+  cloudMat = new THREE.MeshLambertMaterial({color: 0xf4f6f8}),
+  clouds = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), cloudMat, 3000),
+  DROPS = 4000,
+  dropGeo = new THREE.BufferGeometry().setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(
+      Float32Array.from({length: DROPS * 6}, () => Math.random() * 1e4), // (spread: wrapped around the camera)
+      3
+    )
+  ),
+  drops = new THREE.LineSegments(dropGeo, new THREE.LineBasicMaterial({color: 0xaab4c0, transparent: true}));
+clouds.castShadow = true;
+clouds.frustumCulled = false; // (spread over the whole map)
+drops.frustumCulled = false;
+let skyFor = '',
+  wx: Sky = {low: 0, mid: 0, wet: 0, snow: false},
+  cloudY = [0, 0];
+/** The clouds of a flight's map, once its weather and first chunks are in: a puff (squashed icosahedron, 40-120 m
+    wide... ×10) in each 1.2 km cell that the layer's cover picks, at random. */
+function weather(v: View) {
+  if (skyFor === v.key || !ready) return;
+  const w = skyOf(v);
+  if (!w) return;
+  skyFor = v.key;
+  wx = w;
+  let n = 0;
+  const m = new THREE.Matrix4(),
+    q = new THREE.Quaternion(),
+    y0 = yAt(0, 0);
+  cloudY = CLOUD_M.map(h => y0 + h / M);
+  if (v.fly)
+    for (const [L, cover] of [w.low, w.mid].entries())
+      for (let i = -25; i < 25; i++)
+        for (let j = -25; j < 25; j++) {
+          const r = (k: number) => hash(i * 977 + j * 131 + L * 71, k);
+          if (r(0) > cover || n >= 3000) continue;
+          const sz = 40 + r(1) * 80;
+          m.compose(
+            new THREE.Vector3((i + r(2)) * 120, cloudY[L] + r(3) * 20, (j + r(4)) * 120),
+            q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r(5) * 6.3),
+            new THREE.Vector3(sz, sz * 0.3, sz * 0.7)
+          );
+          clouds.setMatrixAt(n++, m);
+        }
+  clouds.count = n;
+  clouds.instanceMatrix.needsUpdate = true;
+}
+/** Rain (or snow) around the camera: streaks in a box that moves with it, falling (slower and short for snow). */
+function rain(dt: number) {
+  const on = wx.wet > 0.1 && cam.position.y < cloudY[0];
+  drops.visible = on;
+  if (!on) return;
+  const a = dropGeo.attributes.position as THREE.BufferAttribute,
+    B = clamp(O.d * 0.6, 4, 40),
+    L = wx.snow ? 0.01 * B : 0.03 * B, // streak length
+    vy = (wx.snow ? 0.1 : 1) * B * dt * 1.5,
+    c = cam.position,
+    n = Math.min(DROPS, Math.round(DROPS * clamp(wx.wet / 4, 0.25, 1)));
+  dropGeo.setDrawRange(0, n * 2);
+  (drops.material as THREE.LineBasicMaterial).color.set(wx.snow ? 0xffffff : 0xaab4c0);
+  for (let i = 0; i < n; i++) {
+    let x = a.getX(i * 2) - c.x,
+      y = a.getY(i * 2) - c.y - vy,
+      z = a.getZ(i * 2) - c.z;
+    // wrapped into the box around the camera
+    const w = (u: number) => ((((u + B) % (2 * B)) + 2 * B) % (2 * B)) - B;
+    [x, y, z] = [w(x), w(y), w(z)];
+    a.setXYZ(i * 2, c.x + x, c.y + y, c.z + z);
+    a.setXYZ(i * 2 + 1, c.x + x, c.y + y + L, c.z + z);
+  }
+  a.needsUpdate = true;
+}
 /** The way a plane at the end of `way` ([lat, lon]) faces: over its last 30 m, as along() (unit east, north). */
 function endHead(way: number[][]) {
   const b = way[way.length - 1],
@@ -1124,7 +1225,7 @@ const pickPlane = () => {
   const k = AIRLINES[G.co[1]]?.glb || 'cargo';
   for (const [m, g] of Object.entries(planes)) g.visible = m === k;
 };
-scene.add(plane, parked);
+scene.add(plane, parked, clouds, drops);
 // tyre smoke: grey puffs left on the runway where the main wheels touch down, growing and fading out in PUFF_S s
 const PUFF_S = 2,
   puffGeo = new THREE.IcosahedronGeometry(1, 0),
@@ -2998,7 +3099,9 @@ async function start() {
   city = key;
   cur = v;
   parked.clear();
-  parkedFor = '';
+  parkedFor = skyFor = '';
+  clouds.count = 0;
+  wx = {low: 0, mid: 0, wet: 0, snow: false};
   ready = shown = false;
   loading = 0;
   bottom = 0;
@@ -3215,11 +3318,15 @@ export function frameSite() {
   const hr = (((Date.now() / 3.6e6 + v.lon / 15) % 24) + 24) % 24,
     night = clamp(nightF(hr), 0, 1),
     dusk = clamp(duskF(hr), 0, 1);
-  skyC.copy(skyDay).lerp(skyDusk, dusk).lerp(skyNight, night);
+  skyC
+    .copy(skyDay)
+    .lerp(skyDusk, dusk)
+    .lerp(skyNight, night)
+    .lerp(GREY.setScalar(0.55 - night * 0.45), Math.max(wx.low, wx.mid) * 0.5);
   fog.color.copy(skyC);
   floor.material.color.copy(tones ? tone : skyC);
   dome.material.color.copy(skyC).multiply(skyK);
-  sun.intensity = 0.85 - night * 0.75;
+  sun.intensity = (0.85 - night * 0.75) * (1 - Math.max(wx.low, wx.mid) * 0.5); // (overcast: dimmer)
   sun.color.set(dusk > 0.2 && night < 0.8 ? 0xffc08a : 0xffffff);
   hemi.intensity = 0.6 - night * 0.42;
   wallMat.emissiveIntensity = clamp(night * 1.1 + dusk * 0.2, 0, 1);
@@ -3239,6 +3346,8 @@ export function frameSite() {
   plane.visible = v.follow !== undefined && (!!v.fly || !!v.parked);
   if (plane.visible) pickPlane();
   park(v);
+  weather(v);
+  rain(dt);
   loader.visible = false; // (customs only, below)
   if (v.follow === undefined) ahead = null;
   if (v.follow !== undefined) {
