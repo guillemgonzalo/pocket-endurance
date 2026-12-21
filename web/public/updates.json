@@ -1,5 +1,11 @@
 [
   {
+    "v": "2026-12-21.5",
+    "changes": [
+      "Cargo planes load at their stand and taxi along the airport's real taxiways to the runway before take-off"
+    ]
+  },
+  {
     "v": "2026-12-21.4",
     "changes": [
       "Spoilers pop up and the reversers blow on the runway after touchdown"
