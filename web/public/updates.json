@@ -1,5 +1,11 @@
 [
   {
+    "v": "2026-12-21.3",
+    "changes": [
+      "Landed planes taxi along the airport's real taxiways to their stand"
+    ]
+  },
+  {
     "v": "2026-12-21.2",
     "changes": [
       "Arriving planes join the final approach at 30°, like radar vectors, and fly a downwind leg when landing away from where they came"
