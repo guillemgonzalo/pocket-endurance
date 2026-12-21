@@ -726,6 +726,8 @@ const plane = new THREE.Group(),
   beacons: THREE.Object3D[] = [],
   landL: THREE.Object3D[] = [], // landing lights
   spoilers: THREE.Object3D[] = [], // spoiler panels on the wings (hinged at their front edge), up after touchdown
+  flaps: THREE.Object3D[] = [], // trailing-edge flaps (hinged at their front edge), out for take-off and landing
+  slats: THREE.Object3D[] = [], // leading-edge slats (hinged at their back edge), drooped with the flaps
   revs: THREE.Object3D[] = []; // the thrust reversers' open cascades round each engine, while braking
 // each model's lights, in its metres (x back, y up, z to the left): the left wingtip (red; green on the right, the
 // strobes just behind), the tail, the top and belly beacons, the left landing light at the wing root (both sides),
@@ -906,6 +908,35 @@ for (const [k, L] of Object.entries(LAMPS)) {
         gl.scene.add(pv);
         spoilers.push(pv);
       }
+    // flaps on the trailing edge's inner 3/4, slats along the whole leading edge: hidden inside the wing until they
+    // move out (a fifth of the chord; the flaps slide back as they drop)
+    const panel = (x: number, y: number, z: number, w: number, c: number, dir: number, to: THREE.Object3D[]) => {
+      const pv = new THREE.Group(),
+        m = new THREE.Mesh(new THREE.BoxGeometry(0.2 * c, 0.07, w), skin);
+      m.position.x = 0.1 * c * dir;
+      pv.add(m);
+      pv.position.set(x, y, z);
+      pv.userData.c = c;
+      pv.userData.x = x;
+      pv.visible = false;
+      gl.scene.add(pv);
+      to.push(pv);
+    };
+    for (const [to, a, b, n, dir] of [
+      [flaps, z0 - 0.5, 0.74 * L.tip[2], 4, 1],
+      [slats, z0, 0.95 * L.tip[2], 5, -1]
+    ] as [THREE.Object3D[], number, number, number, number][])
+      for (const side of [1, -1])
+        for (let i = 0; i < n; i++) {
+          const z = side * (a + ((b - a) * (i + 0.5)) / n),
+            ch = span(wing, -30, 30, z);
+          if (!ch) continue;
+          const c = ch[1] - ch[0],
+            x = dir > 0 ? ch[1] - 0.2 * c : ch[0] + 0.2 * c,
+            top = hitY(wing, x, z),
+            bot = hitY(wing, x, z, false);
+          if (top !== undefined && bot !== undefined) panel(x, (top + bot) / 2, z, ((b - a) / n) * 0.94, c, dir, to);
+        }
     const eng = gl.scene.getObjectByName('engines'),
       cascade = new THREE.MeshLambertMaterial({color: 0x2b2b2e, side: THREE.DoubleSide});
     // (on the inner engines only: the A380's outer ones have none)
@@ -2973,6 +3004,7 @@ let path: {pts: number[][]; key: string; xz: number[][]; cum: number[]} | null =
   head = NaN, // the chase camera's heading, eased
   bank = 0, // a plane's, eased
   spoil = 0, // its spoilers' deflection, 0-1, eased
+  flap = 0, // its flaps' setting, 0-1 (full), eased
   face = NaN; // the truck's, eased a little (no snapping at the route's kinks)
 /** A route in scene units, with the distance along it at each point (kept for the route on screen). */
 function xzOf(pts: number[][]) {
@@ -3118,6 +3150,27 @@ export function frameSite() {
       o.visible = spoil > 0.02;
     }
     for (const o of revs) o.visible = rev;
+    // flaps: take-off setting (~15°) from the stand until 300-900 m up, then in; for landing out in steps from
+    // ~3,000 m above the runway, full (~35°) by ~600 m, and in again once off the runway. Slats droop with them
+    const fT =
+      s < fl.S / 2
+        ? up < 300
+          ? 0.45
+          : clamp((900 - up) / 600, 0, 0.45)
+        : s < fl.S
+          ? clamp((3000 - dn) / 2400, 0, 1)
+          : 0;
+    flap += (fT - flap) * Math.min(1, dt * 0.6);
+    for (const o of flaps) {
+      o.rotation.z = -flap * 0.61;
+      o.position.x = o.userData.x + flap * 0.12 * o.userData.c;
+      o.visible = flap > 0.02;
+    }
+    for (const o of slats) {
+      o.rotation.z = Math.min(flap, 0.6) * 0.5;
+      o.position.x = o.userData.x - Math.min(flap, 0.6) * 0.08 * o.userData.c;
+      o.visible = flap > 0.02;
+    }
     // the gear folds up just after lift-off and comes down again 450 m over the arrival runway
     const g = s < fl.S / 2 ? clamp((up - 15) / 100, 0, 1) : clamp((dn - 450) / 150, 0, 1);
     const t = performance.now() / 1000,
