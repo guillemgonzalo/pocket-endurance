@@ -532,6 +532,23 @@ button:focus-visible,
   font-size: 11px;
   color: var(--mute);
 }
+.stop {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 7px;
+}
+.job {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 8px;
+}
+.nums .job b {
+  font-size: 12px;
+}
+.job .prog {
+  grid-column: 1 / -1;
+  margin: 0;
+}
 .seg {
   display: flex;
   gap: 2px;
@@ -990,6 +1007,15 @@ button:focus-visible,
 #vmenu .rs svg {
   width: 18px;
   height: 18px;
+}
+#vmenu .sub {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 4px;
+  padding: 4px;
 }
 #vmenu button.on {
   background: var(--amber);

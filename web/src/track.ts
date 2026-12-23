@@ -1,3 +1,4 @@
+import {stopNow} from './race';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {$, CHASSIS, CLASSES, LIVERIES, chassisOf} from './data';
@@ -688,17 +689,27 @@ function onTrack(a: number, lat: number) {
 // what the eye keeps between frames: lateral place, pit stop length, the catch-up after a stop
 const VIS = new Map<Car, {lat: number; a: number; pit0: number; back: number}>();
 (window as any).VIS = VIS;
-/** In the pit lane: in from the start line, stop in the garage, out to the exit; then on track by the exit. */
-function inPit(c: Car, i: number, v: {lat: number; pit0: number; back: number}) {
-  if (!v.pit0) v.pit0 = c.pit;
+/** Car i in a stop of t seconds: its box along the pit lane (0..1), seconds to get there and from there to the exit. */
+function lane(i: number, t: number) {
   pitSetup();
   let len = 0;
   for (let k = 1; k < PITL.length; k++) len += Math.hypot(PITL[k].x - PITL[k - 1].x, PITL[k].z - PITL[k - 1].z);
+  const tb = PLINE + 0.06 + ((0.95 - PLINE - 0.06) * (i + 0.5)) / carObjs.length,
+    k = Math.max(1, ((1 - PLINE) * len) / LANE_V / (t * 0.7)); // a short stop drives faster
+  return {tb, tIn: ((tb - PLINE) * len) / LANE_V / k, tOut: ((1 - tb) * len) / LANE_V / k};
+}
+/** How far the stop of a car is, as it is seen in 3D. */
+export function pitNow(c: Car) {
+  const i = carObjs.findIndex(o => o.c === c);
+  if (i < 0 || !c.stop) return null;
+  const {tIn, tOut} = lane(i, c.stop.t);
+  return stopNow(c, tIn, tOut);
+}
+/** In the pit lane: in from the start line, stop in the garage, out to the exit; then on track by the exit. */
+function inPit(c: Car, i: number, v: {lat: number; pit0: number; back: number}) {
+  if (!v.pit0) v.pit0 = c.stop?.t ?? c.pit; // the whole stop, also when the page opens in the middle of it
   const box = boxPoint(i, 0),
-    tb = PLINE + 0.06 + ((0.95 - PLINE - 0.06) * (i + 0.5)) / carObjs.length,
-    k = Math.max(1, ((tb - PLINE + 1 - tb) * len) / LANE_V / (v.pit0 * 0.7)), // a short stop drives faster
-    tIn = ((tb - PLINE) * len) / LANE_V / k,
-    tOut = ((1 - tb) * len) / LANE_V / k,
+    {tb, tIn, tOut} = lane(i, v.pit0),
     e = v.pit0 - c.pit;
   v.back = ARC[PEXIT]; // back on track by the exit, then the gap to the sim closes over the next 40 % of the lap
   v.lat = POUT * ROOM;

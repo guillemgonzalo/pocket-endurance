@@ -24,8 +24,11 @@ import {
   TYRE_LIFE,
   TYRES,
   chassisOf,
+  pitJobs,
   pitTime,
-  tyresOf
+  tyresOf,
+  workTime,
+  type Jobs
 } from './rules.ts';
 
 export type Driver = {n: string; r: string};
@@ -89,7 +92,8 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         damage: false,
         dnf: false,
         stint: 0,
-        pit: 0,
+        pit: 0, // seconds left of the stop under way
+        stop: undefined as (Jobs & {t: number}) | undefined, // the last stop: its jobs and its length
         hold: 0,
         noise: 1,
         noFix: false, // told to carry on with the damage to the flag
@@ -252,8 +256,10 @@ function doPit(R: Race, c: Car, H: Host) {
     tyres = !!d.tyres || wrong,
     repair = c.damage && (!c.me || (R.kit > 0 && !c.noFix)),
     change = d.driver !== c.driver;
-  c.pit = pitTime(yellowAt(R, R.t), Math.min(1, (c.fuel - d.fuel) / tankOf(c)), tyres, change, repair);
+  const jobs = pitJobs(Math.min(1, (c.fuel - d.fuel) / tankOf(c)), tyres, change, repair);
+  c.pit = pitTime(yellowAt(R, R.t), jobs);
   if (rain && wrong && R.rain.some(([a]) => R.t >= a && R.t < a + 300)) c.pit += JAM;
+  c.stop = {...jobs, t: c.pit};
   if (tyres) {
     c.tyre = 0;
     if (wets && !rain) c.holdWets = R.t + 900; // on purpose before the rain: kept on for 15 min
@@ -280,6 +286,22 @@ function doPit(R: Race, c: Car, H: Host) {
       `Pit stop${tyres ? ', ' + (c.wets ? 'wet' : TYRES[c.comp].n.toLowerCase()) + ' tyres' : ''}${change ? ', ' + drv(c).n + ' gets in' : ''}${repair ? ', repairs' : ''}.`
     );
   }
+}
+/** How far the stop under way is, for a car that takes tIn seconds to its box and tOut from it to the track: the time
+    in the box is shared among the jobs. */
+export function stopNow(c: Car, tIn: number, tOut: number) {
+  const s = c.stop;
+  if (!s || !(c.pit > 0)) return null;
+  const at = ((s.t - c.pit - tIn) / Math.max(1, s.t - tIn - tOut)) * workTime(s), // seconds of work done
+    f = (from: number, sec: number) => Math.max(0, Math.min(1, (at - from) / sec)),
+    both = workTime(s) - s.repair;
+  return {
+    where: at < 0 ? 'in' : c.pit <= tOut ? 'out' : 'box',
+    f: Math.min(1, 1 - c.pit / s.t),
+    jobs: (['fuel', 'tyres', 'driver', 'repair'] as const)
+      .filter(k => s[k] > 0)
+      .map(k => ({k, f: f(k === 'repair' ? both : 0, s[k])}))
+  };
 }
 /** The player's stops from now to the flag, as the orders and the team's choices stand (dry and green all
     the way); pit = seconds in the pits. */
@@ -324,7 +346,7 @@ export function forecast(R: Race) {
     s.fuel += go * p.fuel;
     s.tyre += go * p.tyre;
     const d = autoStop(s, n === c.stint ? {...o, ...R.box} : o);
-    const pit = pitTime(false, (s.fuel - d.fuel) / tank, !!d.tyres, d.driver !== s.driver, false);
+    const pit = pitTime(false, pitJobs((s.fuel - d.fuel) / tank, !!d.tyres, d.driver !== s.driver, false));
     stops.push({n, lap, max: done + max, t: s.t, fuel: tank - d.fuel, tyres: d.tyres, driver: d.driver, pit, order: o});
     s.t += pit;
     s.fuel = d.fuel;
@@ -475,7 +497,7 @@ function globalEvents(R: Race, prev: number, H: Host) {
         H.log('The stop was near: the team calls the car in.');
         continue;
       }
-      const lane = pitTime(false, 0, false, false, false),
+      const lane = pitTime(false, pitJobs(0, false, false, false)),
         last = lapsTo(R, c) <= tankOf(c), // a full tank now reaches the flag: no lap of it is wasted
         waste = last ? 0 : Math.round(lane * (1 - used)); // share of a normal stop thrown away
       H.ask(

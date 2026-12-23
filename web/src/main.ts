@@ -17,7 +17,7 @@ import {
   setCatchup,
   setR
 } from './save';
-import {markBase, miniSVG, renderIcons, renderRaceUI, renderSide, renderTL, setBase} from './ui';
+import {markBase, miniSVG, ringSVG, renderIcons, renderRaceUI, renderSide, renderTL, setBase} from './ui';
 import {raining, startRace, step, tickPrompt, tickTrip} from './sim';
 import {
   CAR_S,
@@ -236,7 +236,7 @@ function frame(now: number) {
     if (G.cam === 'map') {
       if (now - planT > 120) {
         planT = now;
-        $('plan').innerHTML = miniSVG(R ? R.cars : preview, true);
+        $('plan').innerHTML = G.ring ? ringSVG(R ? R.cars : preview) : miniSVG(R ? R.cars : preview, true);
       }
     } else {
       cam.fov = G.cam === 'tv' ? VC.fov : 55;
@@ -321,7 +321,7 @@ export function renderVM() {
       .map(([k, t]) => `<button data-vm="${k}" class="${G.cam === k ? 'on' : ''}">${t}</button>`)
       .join('') +
     (G.cam === 'map'
-      ? ''
+      ? `<div class="sub pn">${['LAYOUT', 'CIRCLE'].map((t, i) => `<button data-ring="${i}" class="${+G.ring === i ? 'on' : ''}">${t}</button>`).join('')}</div>`
       : `<button class="rs" data-reset aria-label="Reset camera" title="Reset camera">${ICON.reset}</button>`);
   const rs = vm.querySelector('[data-reset]');
   if (rs)
@@ -335,6 +335,14 @@ export function renderVM() {
             ? {tvYaw: 0, tvPitch: 0, fov: 30}
             : {yaw: 0, pitch: 0.32, dist: 20}
       );
+  vm.querySelectorAll('[data-ring]').forEach(
+    (b: HTMLElement) =>
+      (b.onclick = () => {
+        G.ring = b.dataset.ring === '1';
+        planT = 0;
+        renderVM();
+      })
+  );
   vm.querySelectorAll('[data-vm]').forEach(
     (b: HTMLElement) =>
       (b.onclick = () => {
@@ -350,6 +358,7 @@ export function renderVM() {
           VC.az = VC.cz;
         }
         renderVM();
+        if (G.phase === 'race') renderRaceUI(); // MINI hides in MAP
       })
   );
   $('plan').hidden = G.view !== 'track' || G.cam !== 'map';
