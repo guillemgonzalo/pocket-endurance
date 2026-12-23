@@ -83,7 +83,7 @@ import {
   LOT_WHY,
   COVER,
   USE,
-  ROADW,
+  roadW,
   MAIN,
   HIGHWAY,
   CARS,
@@ -652,8 +652,8 @@ const scene = new THREE.Scene(),
     vertexColors: true,
     side: THREE.DoubleSide,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -8
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2
   }),
   // the trip's route on the ground: white behind the truck, amber dashes ahead (hidden by what stands in front)
   routeMat = new THREE.MeshBasicMaterial({
@@ -1640,15 +1640,17 @@ type Chunk = {
   objs: THREE.Object3D[];
   cars: Traffic | null;
   gone: boolean;
+  late?: boolean; // its bridges are still to come (see load())
   free?: Uint8Array; // per ground texture pixel, what stops the facilities there (LOT_NO index + 1), 0 = free
   props?: Prop[]; // trees and filler blocks, hidden under the facilities
   lite?: boolean; // past the reach, only seen from afar: no traffic or street ribbons
+  decks?: Way[]; // the raised ones: bridges and their ramps (see deckY())
   roads?: Lane[]; // the roads cars drive on (the truck too, see laneAt())
 };
 /** An instance of a tree or filler block: hidden (its matrix kept in o) where the facilities stand. */
 type Prop = {m: THREE.InstancedMesh; i: number; x: number; z: number; o?: THREE.Matrix4};
-const chunks = new Map<string, Chunk>(),
-  lands = new Map<string, Chunk>(), // far land: big tiles under the chunks, out to the horizon
+export const chunks = new Map<string, Chunk>(); // (window.PE.chunks: tests/bridges.mjs)
+const lands = new Map<string, Chunk>(), // far land: big tiles under the chunks, out to the horizon
   stash = new Map<string, Chunk>(); // chunks out of sight, still built (see stow())
 let loading = 0,
   floading = 0;
@@ -2207,7 +2209,50 @@ function routeNear(c: Chunk) {
     for good); after FAILS tries it is built with what came (no network: flat land) and asked again every 20 s. */
 const fails = new Map<string, number>(),
   FAILS = 3;
-async function load(c: Chunk) {
+/** A chunk's heights, m: the relief, cut to the coast, with its airports flat. Its neighbours ask for them too. */
+const grounds = new Map<string, Promise<Float32Array>>();
+function heights(tx: number, ty: number) {
+  const k = `${tx},${ty}`;
+  let h = grounds.get(k);
+  if (!h) {
+    h = (async () => {
+      const c = {z: Z, tx, ty} as Chunk,
+        [e, base] = await Promise.all([elevation(tx, ty, false), overture('base', Z - 1, tx >> 1, ty >> 1)]);
+      coast(c, e, base);
+      await level(c, e);
+      return e;
+    })();
+    h.catch(() => grounds.delete(k)); // asked again
+    grounds.set(k, h);
+  }
+  return h;
+}
+/** Metres above the sea to the scene's height. */
+const mY = (h: Float32Array) => h.map(e => ((Math.max(0, e) - low) / M) * RELIEF);
+/** A chunk's heights with its edges halfway to its neighbours' (their samples are a pixel apart), so the ground and
+    the roads go on without a step. */
+function evened(c: Chunk, own: Float32Array, near: Near['Y']) {
+  const Y = own.slice(),
+    W = SEG + 1;
+  near.set(`${c.tx},${c.ty}`, own);
+  for (let r = 0; r < W; r++)
+    for (let q = 0; q < W; q++) {
+      if (r % SEG && q % SEG) continue;
+      let sum = 0,
+        n = 0;
+      for (const y of r === 0 ? [0, -1] : r === SEG ? [0, 1] : [0])
+        for (const x of q === 0 ? [0, -1] : q === SEG ? [0, 1] : [0]) {
+          const o = near.get(`${c.tx + x},${c.ty + y}`);
+          if (o) {
+            sum += o[(r - y * SEG) * W + q - x * SEG];
+            n++;
+          }
+        }
+      Y[r * W + q] = sum / n;
+    }
+  return Y;
+}
+async function load(c: Chunk, painted: () => void) {
   let bare = false;
   const k = `${c.tx},${c.ty}`,
     soft = (fails.get(k) || 0) >= FAILS,
@@ -2220,21 +2265,29 @@ async function load(c: Chunk) {
     key = city,
     [gx, gy] = llM(ap.lat, ap.lon),
     nearAp = Math.abs(gx * NZ - c.tx - 0.5) < 1.6 && Math.abs(gy * NZ - c.ty - 0.5) < 1.6,
-    [h, base, roads, , blds] = await Promise.all([
-      elevation(c.tx, c.ty, soft),
+    besides = c.lite ? null : sides(c),
+    // the roads around take the longest (some are followed over many tiles): the ground is painted meanwhile, and in a
+    // first view only the chunks by the camera's target wait for them
+    [ox, oy] = xzM(O.x, O.z),
+    first = !ready && Math.max(Math.abs(ox * NZ - c.tx - 0.5), Math.abs(oy * NZ - c.ty - 0.5)) > 1,
+    nearing = besides && (first ? inView(c) : Promise.resolve()).then(() => around(c, besides)),
+    [h, , roads, beside, , blds] = await Promise.all([
+      heights(c.tx, c.ty).catch(e => {
+        if (!soft) throw e;
+        bare = true;
+        return elevation(c.tx, c.ty, true);
+      }),
       ov('base', Z - 1, c.tx >> 1, c.ty >> 1),
       // streets only carry their class at z14: the chunk's four z14 tiles
       Promise.all([0, 1, 2, 3].map(i => ov('transportation', Z + 1, c.tx * 2 + (i & 1), c.ty * 2 + (i >> 1)))),
+      besides,
       nearAp ? ov('base', Z, c.tx, c.ty) : [], // (for the painters)
       ov('buildings', Z, c.tx, c.ty)
     ]);
   if (c.gone || key !== city) return;
-  coast(c, h, base);
-  await level(c, h);
-  if (c.gone || key !== city) return;
   const all = roads.flat(),
     t13 = `${Z}/${c.tx}/${c.ty}`,
-    Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF),
+    Y = beside ? evened(c, mY(h), beside) : mY(h),
     // a full chunk's ground is also draped as shapes (sharp up close); the painter needs its place in the scene
     vec: Drape | undefined = c.lite
       ? undefined
@@ -2253,7 +2306,8 @@ async function load(c: Chunk) {
       [`buildings/${t13}`],
       vec,
       routeNear(c)
-    );
+    ),
+    near = await (painted(), first ? null : Promise.race([nearing, new Promise<null>(r => setTimeout(r, 4000, null))]));
   if (c.gone || key !== city) return;
   c.Y = Y;
   bottom = Math.min(bottom, ...c.Y);
@@ -2262,9 +2316,10 @@ async function load(c: Chunk) {
     ...drapeMesh(pt),
     ...trees(c, pt.px, pt.clr),
     ...houses(c, pt, all),
-    ...town(c, blds, all),
-    ...(c.lite ? [] : streets(c, roads))
+    ...town(c, blds, all)
   ];
+  const ways = beside ? streets(c, roads, near || {out: [], whole: new Map(), Y: beside}) : [];
+  c.objs.push(...ways);
   // what stands casts a shadow (buildings, trees); the ground, its shapes and the roads take it
   for (const o of c.objs) {
     const m = (o as THREE.Mesh).material;
@@ -2275,6 +2330,26 @@ async function load(c: Chunk) {
   scene.add(...c.objs);
   clearLot(c);
   if (bare) setTimeout(() => !c.gone && key === city && drop(k, c), 20000); // built without its map: ask again
+  if (nearing && !near) {
+    // laid without the roads around: again when they are in, if there is any bridge or tunnel
+    c.late = true;
+    const all = await nearing;
+    if ([...roads, ...all.out].flat().some(f => f.p.lv)) {
+      await (relays = relays.then(() => new Promise(r => setTimeout(r, 60)))); // one at a time, frames between
+      if (c.gone || key !== city) return;
+      const again = streets(c, roads, all);
+      for (const o of again) o.receiveShadow = !(o instanceof THREE.Points);
+      discard(ways);
+      c.objs = c.objs.filter(o => !ways.includes(o)).concat(again);
+      if (chunks.get(k) === c) scene.add(...again); // (not while stowed)
+    }
+    c.late = false;
+  }
+}
+let relays = Promise.resolve();
+/** When the first view is in (or the chunk gone). */
+async function inView(c: Chunk) {
+  while (!ready && !c.gone) await new Promise(r => setTimeout(r, 100));
 }
 
 /** The streets of a chunk as ribbons over the ground at their width (sharp up close, where the ground texture
@@ -2338,14 +2413,21 @@ function link(lanes: Lane[]) {
     }
 }
 
+/** Ground height at a point (in chunks) of a chunk or of the ones around it. */
+function groundOf(c: Chunk, near: Near['Y'], x: number, y: number) {
+  const inside = x >= c.tx && x <= c.tx + 1 && y >= c.ty && y <= c.ty + 1,
+    [tx, ty] = [Math.floor(x), Math.floor(y)],
+    Y = inside ? undefined : near.get(`${tx},${ty}`);
+  return Y ? tri(Y, (x - tx) * SEG, (y - ty) * SEG) : tri(c.Y!, (x - c.tx) * SEG, (y - c.ty) * SEG);
+}
 /** A line (mercator) laid on a chunk's ground: x, y (+ lift), z, with a point wherever it crosses a cell's side or
     diagonal, so it bends with the ground's triangles and does not cut through them. */
-function drapeLine(c: Chunk, l: ArrayLike<number>, lift: number) {
+function drapeLine(c: Chunk, l: ArrayLike<number>, lift: number, near: Near['Y']) {
   const N = 2 ** c.z,
     out: number[] = [],
     put = (u: number, v: number) => {
       const [x, z] = mXZ((c.tx + u / SEG) / N, (c.ty + v / SEG) / N);
-      out.push(x, tri(c.Y!, u, v) + lift, z);
+      out.push(x, groundOf(c, near, c.tx + u / SEG, c.ty + v / SEG) + lift, z);
     };
   let au = 0,
     av = 0;
@@ -2378,10 +2460,19 @@ const CAP = 10, // sides of a road's round end
 const LANE_M = 3.5, // a real lane (a car is drawn 1.5 times its size close up, where it still fits)
   lanesOf = (w: number) => clamp(Math.floor(w / LANE_M), 1, 3);
 /** A lane marking o units to the side of a road's middle line (w.p; w.n: the mitred normals of its points), solid or
-    dashed, into mk; only between lo and hi along the line (it stops short of the junctions). */
-function marks(mk: {pos: number[]; idx: number[]}, w: Way, o: number, solid: boolean, lo: number, hi: number) {
+    dashed, into mk; only between lo and hi along the line (it stops short of the junctions) and not where hid says (at a
+    point x, y, z): on another road. */
+function marks(
+  mk: {pos: number[]; idx: number[]},
+  w: Way,
+  o: number,
+  solid: boolean,
+  lo: number,
+  hi: number,
+  hid: (x: number, y: number, z: number) => boolean
+) {
   const {p, n, s} = w,
-    q = (i: number) => [p[i * 3] + n[i * 2] * o, p[i * 3 + 1], p[i * 3 + 2] + n[i * 2 + 1] * o],
+    q = (i: number) => [p[i * 3] + n[i * 2] * o, p[i * 3 + 1] + 0.01, p[i * 3 + 2] + n[i * 2 + 1] * o],
     per = DASH[0] + DASH[1];
   for (let i = 1; i < p.length / 3; i++) {
     const s0 = s[i - 1],
@@ -2396,7 +2487,9 @@ function marks(mk: {pos: number[]; idx: number[]}, w: Way, o: number, solid: boo
       uz = (b[2] - a[2]) / len,
       // from t0 to t1 along the middle line, on this piece
       piece = (t0: number, t1: number) => {
-        const v = mk.pos.length / 3;
+        const v = mk.pos.length / 3,
+          m = ((t0 + t1) / 2 - s0) / L;
+        if (hid(a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m, a[2] + (b[2] - a[2]) * m)) return;
         for (const t of [t0, t1])
           for (const e of [1, -1]) {
             const f = (t - s0) / L;
@@ -2408,7 +2501,7 @@ function marks(mk: {pos: number[]; idx: number[]}, w: Way, o: number, solid: boo
           }
         mk.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
       };
-    if (solid) piece(u0, u1);
+    if (solid) for (let t = u0, d = (u1 - u0) / Math.ceil(u1 - u0); t < u1 - 1e-6; t += d) piece(t, t + d);
     else
       for (let k = Math.floor(u0 / per) * per; k < u1; k += per) {
         const t0 = Math.max(k, u0),
@@ -2418,50 +2511,530 @@ function marks(mk: {pos: number[]; idx: number[]}, w: Way, o: number, solid: boo
   }
 }
 
-/** A road's line in a chunk, ready to draw: its class, colour, one-way rule, half width, points (x, y, z), distance to
-    each, mitred normals, and how far each point is raised over the ground (a bridge, or under it: a tunnel). */
-type Way = {cl: string; k: THREE.Color; ow: number; hw: number; p: number[]; s: number[]; n: number[]; up: number[]};
-const LV = 0.6, // a level up or down (a bridge over a road, a tunnel), units (6 m)
-  RAMP = 6, // the ramp up to a bridge or down into a tunnel, units (60 m)
-  smooth = (t: number) => t * t * (3 - 2 * t);
+/** The roads just outside a chunk (their bridges' ramps come in, its own go out: both chunks work out the same ones)
+    and the whole line of every road near it that has a bridge or a tunnel but is cut by the tiles, by id. */
+type Near = {out: Feat[][]; whole: Map<unknown, Line>; Y: Map<string, Float32Array>}; // Y: heights around, by chunk
+type Line = {p: number[]; s: number[]};
+/** The heights of some more chunks ("x,y") put into Y (none where they do not load: as at the chunk's edge). */
+async function groundsAt(at: Iterable<string>, Y: Near['Y']) {
+  await Promise.all(
+    [...at].map(k => {
+      const [x, y] = k.split(',').map(Number);
+      return Y.has(k)
+        ? null
+        : heights(x, y).then(
+            h => Y.set(k, mY(h)),
+            () => {}
+          );
+    })
+  );
+  return Y;
+}
+/** The heights of the eight chunks beside one. */
+const sides = (c: Chunk) =>
+  groundsAt(
+    [-1, 0, 1].flatMap(y => [-1, 0, 1].filter(x => x || y).map(x => `${c.tx + x},${c.ty + y}`)),
+    new Map()
+  );
+/** The z14 tiles of a chunk (its own four, then the ones around them), from its first. */
+const AROUND = [0, 1, 2, 3].map(i => [i & 1, i >> 1]);
+for (let y = -1; y < 3; y++) for (let x = -1; x < 3; x++) if (x < 0 || y < 0 || x > 1 || y > 1) AROUND.push([x, y]);
+async function around(c: Chunk, beside: Promise<Near['Y']>): Promise<Near> {
+  const all = AROUND.map(([x, y]) => [c.tx * 2 + x, c.ty * 2 + y]),
+    own = all.slice(0, 4),
+    ring = all.slice(4);
+  const get = ([x, y]: number[]) => overture('transportation', Z + 1, x, y).catch(() => [] as Feat[]),
+    m = ((RAMP * 3 + 4) * M) / chunkM(), // how far out they matter, in chunks
+    near = (f: Feat) =>
+      f.g.some(l => {
+        let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+        for (let i = 0; i < l.length; i += 2) {
+          x0 = Math.min(x0, l[i]);
+          x1 = Math.max(x1, l[i]);
+          y0 = Math.min(y0, l[i + 1]);
+          y1 = Math.max(y1, l[i + 1]);
+        }
+        return x1 * NZ > c.tx - m && x0 * NZ < c.tx + 1 + m && y1 * NZ > c.ty - m && y0 * NZ < c.ty + 1 + m;
+      }),
+    [ins, outs] = await Promise.all([Promise.all(own.map(get)), Promise.all(ring.map(get))]),
+    out = outs.map(fs => fs.filter(f => f.type === 2 && f.p.subtype === 'road' && near(f))),
+    whole: Near['whole'] = new Map(),
+    ask = new Map<unknown, number[]>();
+  [...ins, ...out].forEach((fs, i) => {
+    for (const f of fs) if (f.p.cut && !ask.has(f.p.id)) ask.set(f.p.id, all[i]);
+  });
+  await Promise.all(
+    [...ask].map(async ([id, t]) => {
+      const l = await wholeRoad(id, t);
+      if (l) whole.set(id, lineOf(l));
+    })
+  );
+  // the ground where the bridges end (it may be further than the chunks beside)
+  const at = new Set<string>(),
+    Y = await beside;
+  for (const f of [...ins, ...out].flat()) {
+    const w = f.p.cut && whole.get(f.p.id);
+    if (w)
+      for (const [a, b] of rules(f))
+        for (const e of [a, b]) {
+          atLine(w, e * w.s[w.s.length - 1]);
+          const [gx, gy] = xzM(AT[0], AT[2]);
+          at.add(`${Math.floor(gx * NZ)},${Math.floor(gy * NZ)}`);
+        }
+  }
+  at.delete(`${c.tx},${c.ty}`);
+  await groundsAt(at, Y);
+  return {out, whole, Y};
+}
+/** A road's levels: [from, to (fractions of its length), level]. */
+const rules = (f: Feat) =>
+  f.p.lv
+    ? String(f.p.lv)
+        .split(';')
+        .map(r => r.split(',').map(Number))
+    : [];
+const atLine = (l: Line, d: number) => at(l as Lane, d);
+/** A line (mercator) on the map, with the distances along it. */
+function lineOf(l: ArrayLike<number>): Line {
+  const p: number[] = [],
+    s: number[] = [];
+  for (let i = 0; i < l.length; i += 2) {
+    const [x, z] = mXZ(l[i], l[i + 1]);
+    s.push(i ? s[s.length - 1] + Math.hypot(x - p[p.length - 3], z - p[p.length - 1]) : 0);
+    p.push(x, 0, z);
+  }
+  return {p, s};
+}
+export const wholes = new Map<unknown, Promise<number[] | null>>();
+/** The whole line (mercator x, y…) of a road cut by the z14 tiles, put together from the one it was seen in on,
+    through as many as it crosses; null if a piece is missing. */
+function wholeRoad(id: unknown, from: number[]) {
+  let w = wholes.get(id);
+  if (!w) {
+    if (wholes.size > 5000) wholes.clear(); // ponytail: crude bound, an LRU if it ever matters
+    w = joinRoad(id, from).catch(() => (wholes.delete(id), null)); // no net: asked again by the next chunk
+    wholes.set(id, w);
+  }
+  return w;
+}
+async function joinRoad(id: unknown, from: number[]) {
+  const N = NZ * 2,
+    e = 1e-6,
+    pieces: number[][] = [],
+    seen = new Set([from.join()]);
+  // ponytail: a road over more than 60 tiles (≈ 100 km without a break) lies flat
+  for (let todo = [from]; todo.length;) {
+    if (seen.size > 60) return null;
+    const got = await Promise.all(todo.map(([x, y]) => overture('transportation', Z + 1, x, y))),
+      next: number[][] = [];
+    todo.forEach(([tx, ty], i) => {
+      for (const f of got[i])
+        if (f.p.id === id)
+          for (const l of f.g) {
+            // (it may only be in this tile's margin)
+            if (!clipTile(l, N, tx, ty).length) {
+              const t = [Math.floor(l[0] * N), Math.floor(l[1] * N)];
+              if (!seen.has(t.join())) next.push(t);
+              seen.add(t.join());
+            }
+            for (const p of clipTile(l, N, tx, ty)) {
+              pieces.push(p);
+              // on through the side it leaves by
+              for (const j of [0, p.length - 2]) {
+                const u = p[j] * N - tx,
+                  v = p[j + 1] * N - ty,
+                  t = [tx + (u < e ? -1 : u > 1 - e ? 1 : 0), ty + (v < e ? -1 : v > 1 - e ? 1 : 0)];
+                if (seen.has(t.join())) continue;
+                seen.add(t.join());
+                next.push(t);
+              }
+            }
+          }
+    });
+    todo = next;
+  }
+  // end to start, all along
+  const gap = (a: number[], b: number[]) => Math.hypot(a[a.length - 2] - b[0], a[a.length - 1] - b[1]) * N * 4096,
+    first = pieces.findIndex((p, i) => !pieces.some((q, j) => j !== i && gap(q, p) < 6));
+  let line = pieces.splice(Math.max(first, 0), 1)[0];
+  while (line && pieces.length) {
+    let k = 0;
+    pieces.forEach((p, i) => gap(line, p) < gap(line, pieces[k]) && (k = i));
+    if (gap(line, pieces[k]) > 6) break;
+    line = line.concat(pieces.splice(k, 1)[0]);
+  }
+  // (slivers along a tile's edge may be left over)
+  return line && !pieces.some(p => Math.hypot(p[0] - p[p.length - 2], p[1] - p[p.length - 1]) * N > 0.01) ? line : null;
+}
+/** The parts of a line (mercator) inside a tile. */
+function clipTile(l: ArrayLike<number>, N: number, tx: number, ty: number) {
+  const out: number[][] = [];
+  let on = false;
+  for (let i = 2; i < l.length; i += 2) {
+    const a = [l[i - 2] * N - tx, l[i - 1] * N - ty],
+      d = [l[i] * N - tx - a[0], l[i + 1] * N - ty - a[1]];
+    let [t0, t1] = [0, 1];
+    for (const k of [0, 1])
+      if (d[k]) {
+        const [q, r] = [-a[k] / d[k], (1 - a[k]) / d[k]];
+        t0 = Math.max(t0, Math.min(q, r));
+        t1 = Math.min(t1, Math.max(q, r));
+      } else if (a[k] < 0 || a[k] > 1) t1 = -1;
+    if (t1 <= t0) {
+      on = false;
+      continue;
+    }
+    const at = (t: number) => [(a[0] + d[0] * t + tx) / N, (a[1] + d[1] * t + ty) / N];
+    if (!on || t0 > 0) out.push(at(t0));
+    out[out.length - 1].push(...at(t1));
+    on = t1 === 1;
+  }
+  return out;
+}
+
+/** A road's line in a chunk, ready to draw: its class, colour, one-way rule, half width, shoulder, lanes (each way, or
+    in all on a one-way road), points (x, y, z), distance to each, mitred normals, how far each point is raised over
+    the ground (a bridge and its ramps, or under it: a tunnel), its bridges (from, to: distances along it) and its
+    map points [key, distance] (roads that meet share one). */
+type Way = {
+  cl: string;
+  k: THREE.Color;
+  ow: number;
+  hw: number;
+  sh: number;
+  nl: number;
+  p: number[];
+  s: number[];
+  n: number[];
+  up: number[];
+  f: number[]; // of up, what a bridge's straight deck is over the dips of the ground
+  sp: number[][]; // bridges and tunnels: from, to, level
+  jt: [string, number][];
+  out?: boolean; // of the next chunk: only there for its ramps and joints
+};
+const LV = 0.8, // a level up or down (a bridge over a road, a tunnel), units (8 m: the truck, drawn large, fits under)
+  RAMP = 14, // the ramp up to a bridge or down into a tunnel, units (140 m), over as many roads as it takes
+  SLAB = 0.14, // a bridge's thickness, its railing's height and width, and a pillar every so far, units
+  RAIL = [0.11, 0.05],
+  PILLAR = 3,
+  WALLC = [0x8f897e, 0x6f6a61].map(h => new THREE.Color(h)), // railings; slabs, ramp walls and pillars
+  wayLen = (w: Way) => w.s[w.s.length - 1],
+  inSpan = (w: Way, d: number, m = 1e-3) => w.sp.some(([a, b]) => d > a - m && d < b + m);
 /** Points put into a way at distances ds along it (its height and rise as on its line there). */
 function insert(w: Way, ds: number[]) {
   const p: number[] = [],
     s: number[] = [],
-    up: number[] = [];
+    f: number[] = [];
   let j = 0;
-  ds = ds.filter(d => d > 1e-3 && d < w.s[w.s.length - 1] - 1e-3).sort((a, b) => a - b);
+  ds = ds.filter(d => d > 1e-3 && d < wayLen(w) - 1e-3).sort((a, b) => a - b);
   for (let i = 0; i < w.s.length; i++) {
     for (; j < ds.length && ds[j] < w.s[i]; j++) {
       const d = ds[j],
-        f = (d - w.s[i - 1]) / (w.s[i] - w.s[i - 1]);
-      if (d - w.s[i - 1] < 1e-3) continue;
-      for (let c = 0; c < 3; c++) p.push(w.p[i * 3 - 3 + c] + (w.p[i * 3 + c] - w.p[i * 3 - 3 + c]) * f);
+        t = (d - w.s[i - 1]) / (w.s[i] - w.s[i - 1]);
+      if (d - Math.max(w.s[i - 1], s[s.length - 1]) < 1e-3 || w.s[i] - d < 1e-3) continue;
+      for (let c = 0; c < 3; c++) p.push(w.p[i * 3 - 3 + c] + (w.p[i * 3 + c] - w.p[i * 3 - 3 + c]) * t);
       s.push(d);
-      up.push(w.up[i - 1] + (w.up[i] - w.up[i - 1]) * f);
+      f.push(w.f[i - 1] + (w.f[i] - w.f[i - 1]) * t);
     }
     p.push(w.p[i * 3], w.p[i * 3 + 1], w.p[i * 3 + 2]);
     s.push(w.s[i]);
-    up.push(w.up[i]);
+    f.push(w.f[i]);
   }
-  Object.assign(w, {p, s, up});
+  Object.assign(w, {p, s, f});
 }
-/** Raise a way by r at distance d0 along it, easing to nothing RAMP away towards dir (1 = on, -1 = back): the ramp
-    up to a bridge (r < 0: down into a tunnel), where it is not raised more already. */
-function ramp(w: Way, d0: number, dir: number, r: number) {
-  insert(
-    w,
-    Array.from({length: 8}, (_, k) => d0 + (dir * RAMP * (k + 1)) / 8)
-  );
-  for (let i = 0; i < w.s.length; i++) {
-    const t = ((w.s[i] - d0) * dir) / RAMP;
-    if (t < 0 || t > 1) continue;
-    const v = r * smooth(1 - t);
-    if (Math.abs(v) > Math.abs(w.up[i])) w.up[i] = v;
+/** The ways' pieces on a grid (G units), each in every cell its ribbon touches: [way, index of its end point]. */
+type Grid = Map<string, [Way, number][]>;
+const G4 = 4,
+  cell = (g: Grid, x: number, z: number) => g.get(`${Math.floor(x / G4)},${Math.floor(z / G4)}`) || [];
+function gridOf(ways: Way[]) {
+  const g: Grid = new Map();
+  for (const w of ways)
+    for (let i = 1, p = w.p; i < w.s.length; i++) {
+      const [ax, az, bx, bz] = [p[i * 3 - 3], p[i * 3 - 1], p[i * 3], p[i * 3 + 2]],
+        lo = (a: number, b: number) => Math.floor((Math.min(a, b) - w.hw) / G4),
+        hi = (a: number, b: number) => Math.floor((Math.max(a, b) + w.hw) / G4);
+      for (let x = lo(ax, bx); x <= hi(ax, bx); x++)
+        for (let z = lo(az, bz); z <= hi(az, bz); z++) {
+          const k = `${x},${z}`,
+            l = g.get(k);
+          if (l) l.push([w, i]);
+          else g.set(k, [[w, i]]);
+        }
+    }
+  return g;
+}
+/** The nearest point to (x, z) on a way's piece i: how far it is, how far along the piece (0-1) and its height. */
+function nearOn(w: Way, i: number, x: number, z: number) {
+  const p = w.p,
+    ax = p[i * 3 - 3],
+    az = p[i * 3 - 1],
+    sx = p[i * 3] - ax,
+    sz = p[i * 3 + 2] - az,
+    u = clamp(((x - ax) * sx + (z - az) * sz) / (sx * sx + sz * sz || 1), 0, 1);
+  return {
+    dd: Math.hypot(ax + sx * u - x, az + sz * u - z),
+    u,
+    y: p[i * 3 - 2] + (p[i * 3 + 1] - p[i * 3 - 2]) * u
+  };
+}
+const CLEAR = 0.6, // what a bridge leaves over the road under it
+  STEEP = 0.06, // how fast that fades along the roads
+  ROUNDS = 4;
+/** The height of every road over the ground (up): LV per level on the bridges (less in the tunnels), falling evenly to
+    nothing along the roads and on over the ones they meet, so no road ends in a step whatever joins what. */
+function ramps(ways: Way[]) {
+  for (const w of ways) w.up = w.s.map(() => 0);
+  if (!ways.some(w => w.sp.length)) return;
+  const joints = new Map<string, [Way, number][]>(),
+    join = (k: string, w: Way, d: number) => (joints.get(k) || joints.set(k, []).get(k)!).push([w, d]);
+  for (const w of ways) for (const [k, d] of w.jt) join(k, w, d);
+  // a road cut at a tile's edge goes on in the next tile's copy of it, with no point in common
+  const g = gridOf(ways),
+    more = new Map<Way, number[]>();
+  for (const w of ways)
+    for (const [k, d] of [w.jt[0], w.jt[w.jt.length - 1]]) {
+      if (joints.get(k)!.length > 1) continue;
+      const j = d ? w.p.length - 3 : 0,
+        x = w.p[j],
+        z = w.p[j + 2];
+      let bd = 0.15,
+        to: [Way, number] | null = null;
+      for (const [m, i] of cell(g, x, z)) {
+        if (m === w) continue;
+        const q = nearOn(m, i, x, z);
+        if (q.dd < bd) {
+          bd = q.dd;
+          to = [m, m.s[i - 1] + q.u * (m.s[i] - m.s[i - 1])];
+        }
+      }
+      if (to) {
+        join(k, ...to);
+        more.set(to[0], [...(more.get(to[0]) || []), to[1]]);
+      }
+    }
+  for (const [w, ds] of more) insert(w, ds);
+  // the network: every point of every way, and which ones are the same place
+  const first = new Map<Way, number>(),
+    same = new Map<number, number[]>();
+  let owner: Way[] = [],
+    hi: Float64Array = new Float64Array(0), // over the ground
+    lo: Float64Array = hi; // under it
+  const index = () => {
+      same.clear();
+      owner = [];
+      for (const w of ways) {
+        first.set(w, owner.length);
+        for (let i = 0; i < w.s.length; i++) owner.push(w);
+      }
+      for (const l of joints.values()) {
+        if (l.length < 2) continue;
+        const ids = l.map(([w, d]) => first.get(w)! + pointAt(w, d));
+        for (const id of ids) same.set(id, [...(same.get(id) || []), ...ids.filter(o => o !== id)]);
+      }
+    },
+    raise: [Way, number, number][] = [], // where a bridge must be higher than its level: [way, distance, height]
+    // heights spread from the points that have one: falling evenly along the roads, the same where they meet
+    spread = (v: Float64Array, fall: number) => {
+      let todo: number[] = [];
+      v.forEach((h, a) => h && todo.push(a));
+      while (todo.length) {
+        const then: number[] = [];
+        for (const a of todo) {
+          const w = owner[a],
+            i = a - first.get(w)!,
+            go = (b: number, dl: number) => {
+              const h = v[a] - dl * fall;
+              if (h > v[b] + 1e-4) {
+                v[b] = h;
+                then.push(b);
+              }
+            };
+          if (i) go(a - 1, w.s[i] - w.s[i - 1]);
+          if (i < w.s.length - 1) go(a + 1, w.s[i + 1] - w.s[i]);
+          for (const b of same.get(a) || []) go(b, 0);
+        }
+        todo = then;
+      }
+      return v;
+    },
+    // a value for the points on bridges (sign 1) or in tunnels (-1), the highest where there are several
+    spans = (sign: number, h: (w: Way, i: number, l: number) => number) => {
+      const v = new Float64Array(owner.length);
+      for (const w of ways)
+        for (const [a, b, l] of w.sp)
+          if (l * sign > 0)
+            for (let i = 0, o = first.get(w)!; i < w.s.length; i++)
+              if (w.s[i] > a - 1e-3 && w.s[i] < b + 1e-3) v[o + i] = Math.max(v[o + i], h(w, i, Math.abs(l)));
+      return v;
+    },
+    measure = () => {
+      hi = spread(
+        spans(1, (w, i, l) => l * LV + w.f[i]),
+        LV / RAMP
+      );
+      const up = new Float64Array(owner.length);
+      for (const [w, d, h] of raise) {
+        const a = first.get(w)! + pointAt(w, d);
+        up[a] = Math.max(up[a], h);
+      }
+      spread(up, STEEP).forEach((h, a) => (hi[a] = Math.max(hi[a], h)));
+      // (a tunnel does not sink the bridge it comes to)
+      lo = spread(
+        spans(-1, (_, __, l) => l * LV),
+        LV / RAMP
+      );
+      spread(
+        spans(1, () => 3 * LV),
+        LV / RAMP
+      ).forEach((h, a) => (lo[a] = Math.min(lo[a], Math.max(0, 3 * LV - h))));
+    },
+    level = (w: Way, d: number) => Math.max(0, ...w.sp.filter(([a, b]) => d > a && d < b).map(q => q[2]));
+  // a road on its ramp may pass under another's bridge: that bridge goes up to clear it (never the ramp down: it would
+  // be too steep), and its ramps with it, which may reach another bridge: a few rounds
+  for (let round = 0; ; round++) {
+    index();
+    measure();
+    // points close enough on the slopes to end them where they should
+    let added = false;
+    for (const w of ways) {
+      const o = first.get(w)!,
+        ds: number[] = [];
+      for (let i = 1; i < w.s.length; i++) {
+        const L = w.s[i] - w.s[i - 1],
+          k = Math.ceil(L / 1.5);
+        if (hi[o + i] || hi[o + i - 1] || lo[o + i] || lo[o + i - 1])
+          for (let j = 1; j < k; j++) ds.push(w.s[i - 1] + (L * j) / k);
+      }
+      if (ds.length) {
+        insert(w, ds);
+        added = true;
+      }
+    }
+    if (added) {
+      index();
+      measure();
+    }
+    if (round === ROUNDS) break;
+    const over = gridOf(ways.filter(w => w.sp.some(q => q[2] > 0))),
+      had = raise.length;
+    for (const w of ways) {
+      const o = first.get(w)!,
+        p = w.p;
+      for (let i = 1; i < w.s.length; i++) {
+        const h = Math.max(hi[o + i] - lo[o + i], hi[o + i - 1] - lo[o + i - 1]);
+        if (h < LV - CLEAR) continue;
+        const d = (w.s[i - 1] + w.s[i]) / 2,
+          x = (p[i * 3 - 3] + p[i * 3]) / 2,
+          z = (p[i * 3 - 1] + p[i * 3 + 2]) / 2,
+          L = w.s[i] - w.s[i - 1] || 1,
+          l = level(w, d);
+        for (const [m, k] of cell(over, x, z)) {
+          if (m === w) continue;
+          const q = m.p,
+            r = nearOn(m, k, x, z),
+            at = m.s[k - 1] + r.u * (m.s[k] - m.s[k - 1]),
+            a = first.get(m)! + k;
+          if (r.dd > m.hw || level(m, at) <= l || Math.min(hi[a], hi[a - 1]) > h + CLEAR - 0.01) continue;
+          const cos =
+            ((p[i * 3] - p[i * 3 - 3]) * (q[k * 3] - q[k * 3 - 3]) +
+              (p[i * 3 + 2] - p[i * 3 - 1]) * (q[k * 3 + 2] - q[k * 3 - 1])) /
+            (L * (m.s[k] - m.s[k - 1] || 1));
+          // (nor side by side, nor roads that meet there)
+          if (Math.abs(cos) > 0.95) continue;
+          if (w.jt.some(([key, e]) => Math.abs(e - d) < 3 && m.jt.some(t => t[0] === key))) continue;
+          raise.push([m, m.s[k - 1], h + CLEAR], [m, m.s[k], h + CLEAR]);
+        }
+      }
+    }
+    if (raise.length === had) break;
+  }
+  for (const w of ways) for (let i = 0, o = first.get(w)!; i < w.s.length; i++) w.up[i] = hi[o + i] - lo[o + i];
+}
+/** Of two roads one on the other, which goes first: the one that is over (or whose lane lines show) is the later one,
+    the same in both chunks. */
+const order = (a: Way, b: Way) => a.hw - b.hw || a.p[0] - b.p[0] || a.p[2] - b.p[2];
+/** The index of a way's point at distance d. */
+function pointAt(w: Way, d: number) {
+  let [a, b] = [0, w.s.length - 1];
+  while (b - a > 1) {
+    const m = (a + b) >> 1;
+    if (w.s[m] <= d) a = m;
+    else b = m;
+  }
+  return d - w.s[a] < w.s[b] - d ? a : b;
+}
+type Strip = {pos: number[]; col: number[]; idx: number[]};
+/** Four corners as a face, one colour. */
+function quad(b: Strip, k: THREE.Color, ...q: number[][]) {
+  const v = b.pos.length / 3;
+  for (const p of q) {
+    b.pos.push(p[0], p[1], p[2]);
+    b.col.push(k.r, k.g, k.b);
+  }
+  b.idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
+}
+/** What stands along a raised road: a bridge's slab, railings and pillars, and the walls of the ramps up to it. None
+    where another road joins at its height; no wall or pillar over a road that passes under it. */
+function rails(b: Strip, w: Way, g: Grid) {
+  const {p, n, s, up, hw} = w,
+    // is (x, z) on another road at about this height; is one under it
+    on = (x: number, z: number, y: number, low: boolean) =>
+      cell(g, x, z).some(([m, i]) => {
+        if (m === w) return false;
+        const q = nearOn(m, i, x, z);
+        return low ? q.dd < m.hw + 0.1 && q.y < y - 0.35 : q.dd < m.hw - 0.05 && Math.abs(q.y - y) < 0.3;
+      }),
+    [light, dark] = WALLC;
+  let next = 0;
+  for (let i = 1; i < s.length; i++) {
+    const h = Math.max(up[i - 1], up[i]);
+    if (h < 0.03) continue;
+    const mx = (p[i * 3 - 3] + p[i * 3]) / 2,
+      mz = (p[i * 3 - 1] + p[i * 3 + 2]) / 2,
+      my = (p[i * 3 - 2] + p[i * 3 + 1]) / 2,
+      span = inSpan(w, (s[i - 1] + s[i]) / 2) || on(mx, mz, my, true);
+    for (const sd of [1, -1]) {
+      const c = (q: number, o: number, y: number) => [
+          p[q * 3] + n[q * 2] * (hw + o) * sd,
+          p[q * 3 + 1] + y,
+          p[q * 3 + 2] + n[q * 2 + 1] * (hw + o) * sd
+        ],
+        [a, e] = [c(i - 1, 0, 0), c(i, 0, 0)];
+      if (on((a[0] + e[0]) / 2, (a[2] + e[2]) / 2, my, false)) continue;
+      const rail = h > 0.2 ? RAIL[0] : 0,
+        ow = rail ? RAIL[1] : 0,
+        // down to the slab's bottom, or into the ground (which may fall away under the edge)
+        foot = (q: number) => (span ? -SLAB : -Math.max(0, up[q]) - 0.3);
+      quad(b, dark, c(i - 1, ow, 0), c(i, ow, 0), c(i, ow, foot(i)), c(i - 1, ow, foot(i - 1)));
+      if (!rail) continue;
+      quad(b, light, c(i - 1, ow, rail), c(i, ow, rail), c(i, ow, 0), c(i - 1, ow, 0));
+      quad(b, light, c(i - 1, 0, rail), c(i, 0, rail), c(i, ow, rail), c(i - 1, ow, rail));
+      quad(b, light, c(i - 1, 0, 0), c(i, 0, 0), c(i, 0, rail), c(i - 1, 0, rail));
+    }
+    if (!span || h < 0.4) continue;
+    // pillars, across the road, clear of the roads under it
+    const L = s[i] - s[i - 1],
+      ux = (p[i * 3] - p[i * 3 - 3]) / L,
+      uz = (p[i * 3 + 2] - p[i * 3 - 1]) / L;
+    for (next = Math.max(next, s[i - 1]); next < s[i]; next += PILLAR) {
+      const f = (next - s[i - 1]) / L,
+        x = p[i * 3 - 3] + ux * L * f,
+        z = p[i * 3 - 1] + uz * L * f,
+        y = p[i * 3 - 2] + (p[i * 3 + 1] - p[i * 3 - 2]) * f,
+        r = hw * 0.6;
+      if ([-r, 0, r].some(o => on(x - uz * o, z + ux * o, y, true))) continue;
+      const k = (a: number, o: number, y: number) => [x + ux * a - uz * o, y, z + uz * a + ux * o],
+        c4 = [k(-0.1, -r, 0), k(0.1, -r, 0), k(0.1, r, 0), k(-0.1, r, 0)],
+        bot = y - (up[i - 1] + (up[i] - up[i - 1]) * f) - 0.3;
+      c4.forEach((a, j) => {
+        const e = c4[(j + 1) % 4];
+        quad(b, dark, [a[0], y - 0.02, a[2]], [e[0], y - 0.02, e[2]], [e[0], bot, e[2]], [a[0], bot, a[2]]);
+      });
+    }
   }
 }
 
-function streets(c: Chunk, roads: Feat[][]) {
+function streets(c: Chunk, roads: Feat[][], near: Near) {
   const flat = {pos: [] as number[], col: [] as number[], idx: [] as number[]},
     deck = {pos: [] as number[], col: [] as number[], idx: [] as number[]}, // bridges and their ramps
     lanes: Lane[] = [],
@@ -2469,115 +3042,133 @@ function streets(c: Chunk, roads: Feat[][]) {
     mk = {pos: [] as number[], idx: [] as number[]}, // lane markings
     k = new THREE.Color(),
     side = LEFT.has(cur!.cc) ? -1 : 1,
-    ways: [Way, number, number][] = [], // and the z14 tile it came in
+    ways: [Way, number][] = [], // and the z14 tile it came in
     // the ways' ends at each point: [way, which end, its way out (x, z)]
-    nodes = new Map<string, {at: [Way, number, number, number][]; r: number}>(),
+    nodes = new Map<string, [Way, number, number, number][]>(),
     key = (x: number, z: number) => `${Math.round(x * 2)},${Math.round(z * 2)}`,
-    node = (x: number, z: number) => nodes.get(key(x, z)) || nodes.set(key(x, z), {at: [], r: 0}).get(key(x, z))!,
+    node = (x: number, z: number) => nodes.get(key(x, z)) || nodes.set(key(x, z), []).get(key(x, z))!,
     cum = (p: number[]) => {
       const s = [0];
       for (let i = 3; i < p.length; i += 3) s.push(s[s.length - 1] + Math.hypot(p[i] - p[i - 3], p[i + 2] - p[i - 1]));
       return s;
     };
-  // first every way, raised where it is a bridge (sunk in a tunnel); a bridge that ends where the way does leaves its
-  // height at that point, for the ways that go on from it
-  roads.forEach((fs, ti) => {
+  // first every way, raised where it is a bridge (sunk in a tunnel)
+  [...roads, ...near.out].forEach((fs, ti) => {
+    const [t14x, t14y] = AROUND[ti];
     for (const f of fs) {
       const cl = String(f.p.class),
-        wd = ROADW[cl];
+        wd = roadW(f.p);
       if (f.type !== 2 || f.p.subtype !== 'road' || !wd) continue;
       // one-way (Overture's access restrictions, see oneway() in paint.ts): narrower, all its lanes the same way
       const ow = Number(f.p.oneway) || 0,
-        hw = ((ow ? 0.6 : 1) * wd) / M / 2,
+        slip = f.p.subclass === 'link',
+        high = cl === 'motorway' || cl === 'trunk',
+        hw = ((ow && !slip ? 0.6 : 1) * wd) / M / 2,
+        sh = high ? 0.2 : 0,
         lift = 0.05 + wd / 1000, // wider roads over narrower ones where they cross
-        lv = f.p.lv
-          ? String(f.p.lv)
-              .split(';')
-              .map(r => r.split(',').map(Number))
-          : [];
-      for (const l of f.g) {
-        const p = drapeLine(c, l, lift),
-          w: Way = {
+        lv = rules(f);
+      // (each tile's own part: the tiles overlap)
+      for (const l of f.g.flatMap(l => clipTile(l, NZ * 2, c.tx * 2 + t14x, c.ty * 2 + t14y))) {
+        const p = drapeLine(c, l, lift, near.Y),
+          jt: [string, number][] = [];
+        for (let i = 0, d = 0, was: number[] | null = null; i < l.length; i += 2) {
+          const q = mXZ(l[i], l[i + 1]);
+          if (was) d += Math.hypot(q[0] - was[0], q[1] - was[1]);
+          was = q;
+          jt.push([`${Math.round(l[i] * 2 ** 26)},${Math.round(l[i + 1] * 2 ** 26)}`, d]); // (the z14 tiles' own grid)
+        }
+        const w: Way = {
             cl,
-            k: new THREE.Color(cl === 'motorway' || cl === 'trunk' ? HIGHWAY : ROAD),
+            k: new THREE.Color(high ? HIGHWAY : ROAD),
             ow,
             hw,
+            sh,
+            nl: slip ? 1 : lanesOf(hw * M * (ow ? 2 : 1)),
             p,
             s: cum(p),
             n: [],
-            up: new Array(p.length / 3).fill(0)
+            up: [],
+            f: new Array(p.length / 3).fill(0),
+            sp: [],
+            jt,
+            out: ti > 3
           },
-          len = w.s[w.s.length - 1];
+          len = wayLen(w);
         if (len < 1e-6) continue;
-        for (const [a, b, v] of lv) {
-          const d0 = a * len,
-            d1 = b * len;
-          insert(w, [d0, d1]);
-          const y = (d: number) => {
-              const i = Math.max(
-                  1,
-                  w.s.findIndex(x => x >= d - 1e-6)
-                ),
-                f = (d - w.s[i - 1]) / (w.s[i] - w.s[i - 1] || 1);
-              return w.p[i * 3 - 2] + (w.p[i * 3 + 1] - w.p[i * 3 - 2]) * f;
-            },
-            y0 = y(d0),
-            y1 = y(d1);
-          // the deck: straight from end to end, a level (or more) over the ground; a tunnel under it
-          for (let i = 0; i < w.s.length; i++)
-            if (w.s[i] >= d0 - 1e-6 && w.s[i] <= d1 + 1e-6) {
-              const g = w.p[i * 3 + 1],
-                base = v > 0 ? Math.max(y0 + ((y1 - y0) * (w.s[i] - d0)) / (d1 - d0 || 1), g) : g;
-              w.up[i] = base - g + v * LV;
+        if (lv.length) {
+          // the whole road (this may be a piece of it, cut at the tile's edge) and where this piece starts on it
+          const line = f.p.cut ? near.whole.get(f.p.id) : lineOf(l),
+            L = line ? line.s[line.s.length - 1] : 0;
+          let from = 0,
+            bd = Infinity;
+          if (line && f.p.cut)
+            for (let i = 1; i < line.s.length; i++) {
+              const n = nearOn(line as Way, i, p[0], p[2]);
+              if (n.dd < bd) {
+                bd = n.dd;
+                from = line.s[i - 1] + n.u * (line.s[i] - line.s[i - 1]);
+              }
             }
-          for (const [d, dir] of [
-            [d0, -1],
-            [d1, 1]
-          ]) {
-            const r = w.up[w.s.findIndex(x => x >= d - 1e-6)];
-            if (d > 1e-3 && d < len - 1e-3) ramp(w, d, dir, r);
-            else node(...((d < 1e-3 ? [p[0], p[2]] : [p[p.length - 3], p[p.length - 1]]) as [number, number])).r = r;
+          for (const [a, b, v] of line ? lv : []) {
+            const d0 = clamp(a * L - from, 0, len),
+              d1 = clamp(b * L - from, 0, len);
+            if (d1 - d0 < 0.05) continue;
+            insert(w, [d0, d1]);
+            // a bridge's deck is straight from end to end, over the ground
+            const y = (d: number) => {
+                atLine(line!, d);
+                const [gx, gy] = xzM(AT[0], AT[2]);
+                const [tx, ty] = [Math.floor(gx * NZ), Math.floor(gy * NZ)]; // (the same from either chunk)
+                return tri(near.Y.get(`${tx},${ty}`) || c.Y!, (gx * NZ - tx) * SEG, (gy * NZ - ty) * SEG) + lift;
+              },
+              [y0, y1] = [y(a * L), y(b * L)];
+            for (let i = 0; v > 0 && i < w.s.length; i++)
+              if (w.s[i] > d0 - 1e-3 && w.s[i] < d1 + 1e-3) {
+                const t = clamp((w.s[i] + from - a * L) / ((b - a) * L), 0, 1);
+                w.f[i] = Math.max(0, y0 + (y1 - y0) * t - w.p[i * 3 + 1]);
+              }
+            w.sp.push([d0, d1, v]);
           }
         }
-        ways.push([w, ti, 0]);
+        ways.push([w, ti]);
       }
     }
   });
+  const all = ways.map(w => w[0]);
+  ramps(all);
   for (const [w] of ways)
     for (const e of [0, 1]) {
       const j = e ? w.p.length - 3 : 0,
         o = e ? j - 3 : j + 3,
         dl = Math.hypot(w.p[o] - w.p[j], w.p[o + 2] - w.p[j + 2]) || 1;
-      node(w.p[j], w.p[j + 2]).at.push([w, e, (w.p[o] - w.p[j]) / dl, (w.p[o + 2] - w.p[j + 2]) / dl]);
+      node(w.p[j], w.p[j + 2]).push([w, e, (w.p[o] - w.p[j]) / dl, (w.p[o + 2] - w.p[j + 2]) / dl]);
     }
-  // the ways that go on from a bridge's (or a tunnel's) end ramp up to it (down to it)
-  for (const nd of nodes.values())
-    if (nd.r)
-      for (const [w, e] of nd.at) {
-        const len = w.s[w.s.length - 1];
-        if (!w.up[e ? w.up.length - 1 : 0]) ramp(w, e ? len : 0, e ? -1 : 1, nd.r);
-      }
   // where three roads or more meet (copies of a road from the next tile go the same way: one), its lane markings stop
   // short of the widest one's side
   const trim = (w: Way, e: number) => {
     const j = e ? w.p.length - 3 : 0,
       nd = nodes.get(key(w.p[j], w.p[j + 2]));
-    if (!nd) return 0;
+    // (a motorway's slip roads and halves just merge)
+    if (!nd || nd.every(a => a[0].sh)) return 0;
     const dirs: number[][] = [];
-    for (const [, , x, z] of nd.at) if (!dirs.some(d => d[0] * x + d[1] * z > 0.98)) dirs.push([x, z]);
-    return dirs.length > 2 ? Math.max(...nd.at.map(a => a[0].hw)) + 0.3 : 0;
+    for (const [, , x, z] of nd) if (!dirs.some(d => d[0] * x + d[1] * z > 0.98)) dirs.push([x, z]);
+    return dirs.length > 2 ? Math.max(...nd.map(a => a[0].hw)) + 0.3 : 0;
   };
+  for (const w of all) for (let i = 0; i < w.up.length; i++) w.p[i * 3 + 1] += w.up[i];
+  const raised = all.filter(w => !w.out && w.up.some(u => u > 0.02)),
+    grid = gridOf(all);
+  c.decks = raised;
   for (const [w, ti] of ways) {
-    const {p, cl, k, ow, hw} = w,
+    if (w.out) continue;
+    const {p, cl, k, ow, hw, sh, nl} = w,
       t14x = c.tx * 2 + (ti & 1),
       t14y = c.ty * 2 + (ti >> 1);
-    for (let i = 0; i < w.up.length; i++) p[i * 3 + 1] += w.up[i];
-    w.s = cum(p);
     // one strip along the whole line, its sides mitred at the bends (a rectangle per piece left saw teeth on the
     // curves), and a round cap at each end that fills the joints where roads meet; a bridge (and its ramps) apart
     const n = p.length / 3,
-      b = w.up.some(u => u > 0.02) ? deck : flat,
-      v0 = b.pos.length / 3,
+      high = (i: number) => w.up[i] > 0.02 || w.up[i - 1] > 0.02, // is the piece up to point i raised
+      into = [flat, deck].filter(b => w.s.some((_, i) => i && high(i) === (b === deck))),
+      v0 = into.map(b => b.pos.length / 3),
       dir = (i: number) => {
         const dx = p[i * 3 + 3] - p[i * 3],
           dz = p[i * 3 + 5] - p[i * 3 + 2],
@@ -2596,26 +3187,17 @@ function streets(c: Chunk, roads: Feat[][]) {
       nrm.push((-mz / ml) * sc, (mx / ml) * sc);
       const nx = nrm[i * 2] * hw,
         nz = nrm[i * 2 + 1] * hw;
-      b.pos.push(p[i * 3] + nx, p[i * 3 + 1], p[i * 3 + 2] + nz, p[i * 3] - nx, p[i * 3 + 1], p[i * 3 + 2] - nz);
-      b.col.push(k.r, k.g, k.b, k.r, k.g, k.b);
-      if (i) b.idx.push(v0 + i * 2 - 2, v0 + i * 2 - 1, v0 + i * 2, v0 + i * 2 - 1, v0 + i * 2 + 1, v0 + i * 2);
+      into.forEach((b, j) => {
+        const v = v0[j] + i * 2;
+        b.pos.push(p[i * 3] + nx, p[i * 3 + 1], p[i * 3 + 2] + nz, p[i * 3] - nx, p[i * 3 + 1], p[i * 3 + 2] - nz);
+        b.col.push(k.r, k.g, k.b, k.r, k.g, k.b);
+        if (i && high(i) === (b === deck)) b.idx.push(v - 2, v - 1, v, v - 1, v + 1, v);
+      });
     }
-    // a bridge's sides: a darker edge down from the deck
-    if (b === deck)
-      for (let i = 1; i < n; i++)
-        if (w.up[i - 1] > 0.3 || w.up[i] > 0.3)
-          for (const sd of [1, -1]) {
-            const v = deck.pos.length / 3;
-            for (const q of [i - 1, i]) {
-              const x = p[q * 3] + nrm[q * 2] * hw * sd,
-                z = p[q * 3 + 2] + nrm[q * 2 + 1] * hw * sd;
-              deck.pos.push(x, p[q * 3 + 1], z, x, p[q * 3 + 1] - 0.25, z);
-              deck.col.push(k.r * 0.6, k.g * 0.6, k.b * 0.6, k.r * 0.45, k.g * 0.45, k.b * 0.45);
-            }
-            deck.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
-          }
+    if (into.includes(deck)) rails(deck, w, grid);
     for (const e of n > 1 ? [0, n - 1] : []) {
-      const v = b.pos.length / 3;
+      const b = high(e || 1) ? deck : flat,
+        v = b.pos.length / 3;
       b.pos.push(p[e * 3], p[e * 3 + 1], p[e * 3 + 2]);
       for (let j = 0; j < CAP; j++) {
         const a = (j / CAP) * Math.PI * 2;
@@ -2625,20 +3207,31 @@ function streets(c: Chunk, roads: Feat[][]) {
       for (let j = 0; j <= CAP; j++) b.col.push(k.r, k.g, k.b);
     }
     // lane markings on the main roads: on a two-way road the middle line (solid with two lanes or more each way)
-    // and dashes between the lanes; on a one-way road only the dashes. Not in a tunnel.
-    const nl = lanesOf(hw * M * (ow ? 2 : 1)),
-      len = w.s[w.s.length - 1],
+    // and dashes between the lanes; on a one-way road only the dashes; a motorway's edge lines, a shoulder in from its
+    // sides. Not in a tunnel.
+    const in2 = hw - sh, // half the width of its lanes
+      len = wayLen(w),
       lo = trim(w, 0),
-      hi = len - trim(w, 1);
-    if (MAIN.includes(cl) && !w.up.some(u => u < -0.3))
-      if (ow) for (let j = 1; j < nl; j++) marks(mk, w, ((2 * j) / nl - 1) * hw, false, lo, hi);
-      else for (let j = 1 - nl; j < nl; j++) marks(mk, w, (j * hw) / nl, j === 0 && nl > 1, lo, hi);
+      hi = len - trim(w, 1),
+      // on another main road's lanes at this height: no edge line (they merge), and only one road's lane lines
+      hid = (edge: boolean) => (x: number, y: number, z: number) =>
+        cell(grid, x, z).some(([m, i]) => {
+          if (m === w || !MAIN.includes(m.cl)) return false;
+          if (!edge && order(m, w) <= 0) return false;
+          const q = nearOn(m, i, x, z);
+          return q.dd < m.hw - m.sh - 0.06 && Math.abs(q.y - y) < 0.3;
+        });
+    if (MAIN.includes(cl) && !w.up.some(u => u < -0.3)) {
+      if (ow) for (let j = 1; j < nl; j++) marks(mk, w, ((2 * j) / nl - 1) * in2, false, lo, hi, hid(false));
+      else for (let j = 1 - nl; j < nl; j++) marks(mk, w, (j * in2) / nl, j === 0 && nl > 1, lo, hi, hid(false));
+      if (sh) for (const e of [-in2, in2]) marks(mk, w, e, true, lo, hi, hid(true));
+    }
     const every = CARS[cl];
     if (!every || len < 3) continue;
     const s = w.s,
       lane: Lane = ow
-        ? {p, s, ow, o0: -hw, lw: (2 * hw) / nl, nl, n: [[], []]}
-        : {p, s, ow, o0: 0, lw: (side * hw) / nl, nl, n: [[], []]};
+        ? {p, s, ow, o0: -in2, lw: (2 * in2) / nl, nl, n: [[], []]}
+        : {p, s, ow, o0: 0, lw: (side * in2) / nl, nl, n: [[], []]};
     lanes.push(lane);
     // cars start only on the part of the road inside its own tile (tiles overlap at their edges)
     for (let d = hash(p[0], p[2]) * (every / M); d < len; d += (every / M) * (0.5 + hash(d, p[0]))) {
@@ -2718,9 +3311,9 @@ function streets(c: Chunk, roads: Feat[][]) {
   return out;
 }
 
-/** Where a car is on its lane at distance d from the lane's start: x, y, z and its heading (dx, dz), in AT (shared,
+/** Where a car is on its lane at distance d from the lane's start: x, y, z and its heading (dx, dz) and slope, in AT (shared,
     read it before the next call). */
-const AT = new Float64Array(5);
+const AT = new Float64Array(6);
 const at = (l: Lane, d: number) => {
   const s = l.s;
   let lo = 1,
@@ -2741,6 +3334,7 @@ const at = (l: Lane, d: number) => {
   AT[2] = p[a + 2] + (p[b + 2] - p[a + 2]) * f;
   AT[3] = (p[b] - p[a]) / sl;
   AT[4] = (p[b + 2] - p[a + 2]) / sl;
+  AT[5] = (p[b + 1] - p[a + 1]) / sl;
   return AT;
 };
 
@@ -2748,7 +3342,7 @@ const mtx = new THREE.Matrix4(),
   rot = new THREE.Quaternion(),
   where = new THREE.Vector3(),
   size = new THREE.Vector3(),
-  UP = new THREE.Vector3(0, 1, 0);
+  tilt = new THREE.Euler(0, 0, 0, 'YZX');
 /** Car i past an end of its lane: on to the next lane, or turned round. */
 function move(t: Traffic, i: number) {
   for (let hop = 0; hop < 4; hop++) {
@@ -2817,6 +3411,7 @@ function drive(dt: number) {
         z = AT[2],
         fx = v > 0 ? AT[3] : -AT[3],
         fz = v > 0 ? AT[4] : -AT[4],
+        up = v > 0 ? AT[5] : -AT[5],
         // keep to the right of the way it goes (-fz, fx), or the left
         l = t.lane[i],
         off = l.o0 + (Math.min(t.k[i], l.nl - 1) + 0.5) * l.lw, // its lane's middle
@@ -2828,12 +3423,12 @@ function drive(dt: number) {
         dp.setXYZ(i, px, y + 0.3, pz);
         continue;
       }
-      rot.setFromAxisAngle(UP, Math.atan2(-fz, fx));
+      rot.setFromEuler(tilt.set(0, Math.atan2(-fz, fx), Math.atan(up)));
       t.mesh.setMatrixAt(i, mtx.compose(where.set(px, y, pz), rot, size));
       for (let j = 0; j < 4; j++) {
         const a = j < 2 ? r : -r,
           b = j & 1 ? w : -w;
-        lp.setXYZ(i * 4 + j, px + fx * a - fz * b, y + 0.07 * g, pz + fz * a + fx * b);
+        lp.setXYZ(i * 4 + j, px + fx * a - fz * b, y + up * a + 0.07 * g, pz + fz * a + fx * b);
       }
     }
     t.mesh.instanceMatrix.needsUpdate = lp.needsUpdate = near;
@@ -2902,7 +3497,11 @@ function drop(k: string, c: Chunk) {
   const m = c.z === Z ? chunks : lands;
   if (m.get(k) === c) m.delete(k);
   if (stash.get(k) === c) stash.delete(k);
-  for (const o of c.objs) {
+  discard(c.objs);
+}
+/** Objects of a chunk off the scene and freed. */
+function discard(objs: THREE.Object3D[]) {
+  for (const o of objs) {
     scene.remove(o);
     const m = o as THREE.Mesh;
     lods.delete(m as THREE.InstancedMesh);
@@ -2981,16 +3580,20 @@ function stream() {
       key = city;
     chunks.set(`${tx},${ty}`, c);
     loading++;
-    load(c)
+    // its turn ends once painted: waiting for its long roads does not hold the next one
+    let turn = true;
+    const done = () => {
+      if (turn && key === city) loading--;
+      turn = false;
+    };
+    load(c, done)
       .catch(e => {
         console.warn('chunk', tx, ty, e);
         const k = `${tx},${ty}`;
         fails.set(k, (fails.get(k) || 0) + 1);
         setTimeout(() => !c.gone && key === city && drop(k, c), 3000); // stream() asks for it again
       })
-      .finally(() => {
-        if (key === city) loading--;
-      });
+      .finally(done);
   }
   // the loading screen stays until every chunk in the frame is in (queued ones too); at least one is in, so the camera
   // has moved to this city's view
@@ -3092,6 +3695,7 @@ async function start() {
   floading = 0;
   ahead = null;
   tiles.clear();
+  grounds.clear();
   bytes.clear();
   levels.clear();
   fails.clear();
@@ -3194,7 +3798,8 @@ function layRoute(xz: number[][], gap?: [At, At]) {
           const x0 = ax + ((bx - ax) * k) / n,
             z0 = az + ((bz - az) * k) / n,
             x1 = ax + ((bx - ax) * (k + 1)) / n,
-            z1 = az + ((bz - az) * (k + 1)) / n;
+            z1 = az + ((bz - az) * (k + 1)) / n,
+            up1 = deckY(x1, z1, ux, uz);
           if (Math.hypot(x0 - O.x, z0 - O.z) > R) continue;
           // as wide on screen near and far: half a width ∝ the distance from the camera; each corner on the ground
           // under it (on a slope across the route a corner at the middle's height sank), lifted more far away
@@ -3203,12 +3808,13 @@ function layRoute(xz: number[][], gap?: [At, At]) {
             lift = 0.1 + far * 0.001,
             dx = ux * hw,
             dz = uz * hw,
-            v = (x: number, z: number) => pos.push(x, yAt(x, z) + lift, z);
+            up = deckY(x0, z0, ux, uz),
+            v = (x: number, z: number, u = up) => pos.push(x, Math.max(yAt(x, z), u) + lift, z);
           v(x0 - dz, z0 + dx);
-          v(x1 - dz, z1 + dx);
-          v(x1 + dz, z1 - dx);
+          v(x1 - dz, z1 + dx, up1);
+          v(x1 + dz, z1 - dx, up1);
           v(x0 - dz, z0 + dx);
-          v(x1 + dz, z1 - dx);
+          v(x1 + dz, z1 - dx, up1);
           v(x0 + dz, z0 - dx);
           for (let q = 0; q < 6; q++) col.push(...(white ? [1, 1, 1] : [0.965, 0.72, 0.235]));
         }
@@ -3226,12 +3832,34 @@ function layRoute(xz: number[][], gap?: [At, At]) {
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
 }
 
+/** The height of the bridge (or ramp) at (x, z) that runs along (hx, hz), or -Infinity with none there. */
+function deckY(x: number, z: number, hx: number, hz: number) {
+  const [gx, gy] = xzM(x, z);
+  let y = -Infinity,
+    bd = 1.5;
+  for (const w of chunks.get(`${Math.floor(gx * NZ)},${Math.floor(gy * NZ)}`)?.decks ?? []) {
+    if (Math.hypot(w.p[0] - x, w.p[2] - z) > wayLen(w) + bd) continue; // too far to reach
+    for (let i = 1; i < w.s.length; i++) {
+      const q = nearOn(w, i, x, z);
+      if (q.dd >= bd) continue;
+      const dx = w.p[i * 3] - w.p[i * 3 - 3],
+        dz = w.p[i * 3 + 2] - w.p[i * 3 - 1];
+      if (Math.abs(dx * hx + dz * hz) < 0.9 * Math.hypot(dx, dz)) continue;
+      bd = q.dd;
+      y = q.y;
+    }
+  }
+  return y;
+}
+
 /** The middle of the outer lane of the nearest road going the truck's way (hx, hz) within 3 units (30 m) of (x, z),
-    on the driving side (left: LEFT), and the road's height there (on a bridge, the deck's), or null. */
-function laneAt(x: number, z: number, hx: number, hz: number, left: boolean): [number, number, number] | null {
+    on the driving side (left: LEFT), and the road's height there (on a bridge, the deck's), or null. The road
+    it was on (its lane's place was: x, y, z) wins over one a little nearer: no hopping between a road and the one
+    beside, or over, it. */
+function laneAt(x: number, z: number, hx: number, hz: number, left: boolean, was?: number[]): number[] | null {
   const [gx, gy] = xzM(x, z),
     c = chunks.get(`${Math.floor(gx * NZ)},${Math.floor(gy * NZ)}`);
-  let best: [number, number, number] | null = null,
+  let best: number[] | null = null,
     bd = 3;
   for (const l of c?.roads ?? []) {
     const p = l.p;
@@ -3250,19 +3878,24 @@ function laneAt(x: number, z: number, hx: number, hz: number, left: boolean): [n
         pz = az + sz * u,
         dd = Math.hypot(px - x, pz - z);
       if (dd >= bd) continue;
-      bd = dd;
       const fx = (sx / sl) * dir,
         fz = (sz / sl) * dir,
         // the outer lane: on a one-way road its lanes count from the left
         k = l.ow && left ? 0 : l.nl - 1,
         off = l.o0 + (k + 0.5) * l.lw;
-      best = [px - fz * off, pz + fx * off, p[i - 2] + (p[i + 1] - p[i - 2]) * u];
+      const to = [px - fz * off, p[i - 2] + (p[i + 1] - p[i - 2]) * u, pz + fx * off],
+        cost = was ? dd + Math.min(1, Math.hypot(to[0] - was[0], 2 * (to[1] - was[1]), to[2] - was[2])) : dd;
+      if (cost >= bd) continue;
+      bd = cost;
+      best = to;
     }
   }
   return best;
 }
 
-const snap = [NaN, NaN]; // the truck's place from the route's line, eased
+/** The truck's front and rear axles: how far along it (nose ahead, m at size 1, units), where each is due (x, y, z)
+    and what is left of its last jump (a lane, a road or a kink), easing out. */
+const axles = [0.7, -0.635].map(at => ({at, to: [NaN, NaN, NaN], off: [0, 0, 0]}));
 let path: {pts: number[][]; key: string; xz: number[][]; cum: number[]} | null = null, // the route in scene units
   head = NaN, // the chase camera's heading, eased
   bank = 0, // a plane's, eased
@@ -3472,7 +4105,7 @@ export function frameSite() {
         },
         h = sill + (bed - sill) * (ease(8, 20) - ease(28, 40));
       truck.position.set(tx, yAt(tx, tz) + 0.1, tz);
-      truck.rotation.y = yaw;
+      truck.rotation.set(0, yaw, 0);
       truck.scale.setScalar(1);
       cabMat.color.set(LIVERIES[G.livery].c);
       loader.position.set(lx, ly, lz);
@@ -3482,22 +4115,32 @@ export function frameSite() {
       uld.position.set(-6 + 3.8 * ease(0, 8) + 9 * ease(20, 27), (p < 8 ? sill : h) + 0.01, 0);
     }
   } else if (v.follow !== undefined && pts) {
-    const t = along(pts, v.follow * xzOf(pts).cum.at(-1)!);
-    // facing the way the road goes, in the outer lane of the map's road under it (the route's line is not the
-    // map's), or else a little to the country's driving side (right, or left in LEFT); eased, no jumps where roads
-    // meet
+    // each axle in the outer lane of the map's road under it (the route's line is not the map's), on that road (a
+    // bridge's deck, a ramp), or else a little to the country's driving side (right, or left in LEFT); the truck lies
+    // on the two, so it turns and tilts with the road
     const g = carG(),
-      off = (LEFT.has(v.cc) ? -1 : 1) * 0.15 * g,
-      on = laneAt(t.x, t.z, Math.cos(t.yaw), Math.sin(t.yaw), LEFT.has(v.cc)),
-      to = on ?? [t.x - Math.sin(t.yaw) * off, t.z + Math.cos(t.yaw) * off],
-      e = isNaN(snap[0]) ? 1 : Math.min(1, dt * 4),
-      d = v.follow * xzOf(pts).cum.at(-1)!;
-    snap[0] = (isNaN(snap[0]) ? 0 : snap[0] * (1 - e)) + (to[0] - t.x) * e;
-    snap[1] = (isNaN(snap[1]) ? 0 : snap[1] * (1 - e)) + (to[1] - t.z) * e;
-    const x = t.x + snap[0],
-      z = t.z + snap[1];
-    truck.position.set(x, on ? on[2] : yAt(x, z) + 0.1, z); // on the road ribbon (a bridge's deck)
-    truck.rotation.y = -face;
+      left = LEFT.has(v.cc),
+      d = v.follow * xzOf(pts).cum.at(-1)!,
+      [F, B] = axles.map(a => {
+        const t = along(pts, d + a.at * g),
+          hx = Math.cos(t.yaw),
+          hz = Math.sin(t.yaw),
+          o = (left ? -1 : 1) * 0.15 * g,
+          x = t.x - hz * o,
+          z = t.z + hx * o,
+          was = isNaN(a.to[0]) ? undefined : a.to,
+          to = laneAt(t.x, t.z, hx, hz, left, was) ?? [x, yAt(x, z) + 0.1, z],
+          jump = was ? Math.hypot(...to.map((q, i) => q - was[i])) : 0,
+          e = Math.exp(-dt * 4);
+        // a jump (more than it drives in a frame) eases out; a leap (a new trip, a tab left in the background) does not
+        a.off = a.off.map((q, i) => (jump > 5 ? 0 : (jump > 0.03 + 4 * dt ? q + was![i] - to[i] : q) * e));
+        a.to = to;
+        return to.map((q, i) => q + a.off[i]);
+      }),
+      k = axles[1].at / (axles[1].at - axles[0].at), // where its middle is, from the rear axle to the front one
+      flatL = Math.hypot(F[0] - B[0], F[2] - B[2]) || 1;
+    truck.position.set(B[0] + (F[0] - B[0]) * k, B[1] + (F[1] - B[1]) * k, B[2] + (F[2] - B[2]) * k);
+    truck.rotation.set(0, Math.atan2(B[2] - F[2], F[0] - B[0]), Math.atan2(F[1] - B[1], flatL), 'YZX');
     truck.scale.setScalar(g);
     cabMat.color.set(LIVERIES[G.livery].c);
     for (const [w, r] of wheels) w.rotation.z = (d * M) / r; // rolling (nose at the model's −x): metres / radius

@@ -45,7 +45,7 @@ import {
 } from './track';
 import {AMAX, buildMap, clampN, drag, drawRoute, earthReady, frameGlobe, paintEarth, renderMapUI} from './globe';
 import {frameGarage, garageReady} from './garage'; // after track and globe: it uses their renderer
-import {O, frameSite, siteReady, siteSpot, siteView, skies} from './site';
+import {O, chunks, frameSite, siteReady, siteSpot, siteView, skies, wholes} from './site';
 import {frameRouteMap, routeMapOn, routeMapReady} from './routemap';
 /* ================= loop ================= */
 export const skyK = new THREE.Color(255 / 0x8f, 255 / 0xc3, 255 / 0xe8),
@@ -457,6 +457,8 @@ window.PE = {
   renderAll,
   setBase,
   siteO: O,
+  chunks,
+  wholes,
   skies,
   siteReady,
   renderer,
