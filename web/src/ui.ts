@@ -81,11 +81,11 @@ import {
   tankOf,
   toPaddock
 } from './sim';
-import {GFX, PTS, TRACK, paintPlayer, trackPoint2D, setGfx} from './track';
+import {GFX, PTS, TRACK, paintPlayer, pitNow, trackPoint2D, setGfx} from './track';
 import {buildRoute, faceGlobe, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
 import {BRONZE_MIN, forecast, fuelLaps, setOrder, stintLaps, type Order} from './race';
-import {PACES, TYRES, tyresOf} from './rules';
+import {PACES, SC_LAP, SC_SAVE, TYRES, tyresOf} from './rules';
 import {flyCam, nextFlyCam, siteMsg, siteTurn} from './site';
 import {intro as isIntro} from './save';
 /* ================= interface: top-left buttons ================= */
@@ -352,20 +352,31 @@ export function setSide(html: string) {
     if (l && key() === k0) l.scrollTop = y;
   });
 }
+let lastBoard: 'wall' | 'board' = 'wall'; // the race screen the tab brings back
+/** Race: opens the pit wall or the standings in the side panel; '' folds it away. */
+function openBoard(k: typeof G.showBoard) {
+  G.showBoard = k;
+  if (k) lastBoard = k;
+  G.wallStop = -1;
+  renderSide();
+  renderRaceUI();
+  renderVM();
+}
 export function renderSide() {
-  const side = $('side');
-  if (G.phase === 'race') {
-    side.hidden = !G.showBoard;
-    $('sideT').hidden = true;
+  const side = $('side'),
+    t = $('sideT'),
+    race = G.phase === 'race',
+    off = race ? !G.showBoard : G.sideOff,
+    intro = !race && isIntro(); // new game: a card over the turning car, then the side panel over the globe
+  side.hidden = off && !intro;
+  t.hidden = intro || (race && off && innerWidth <= 760); // phones in a race: the HUD sits there, its buttons open the panel
+  t.textContent = innerWidth > 760 ? (off ? '‹' : '›') : off ? '˄' : '˅'; // phones: the panel is at the bottom
+  t.ariaLabel = off ? 'Show the panel' : 'Hide the panel';
+  if (race) {
+    t.onclick = () => openBoard(G.showBoard ? '' : lastBoard);
     if (G.showBoard) renderRaceSide();
     return;
   }
-  const intro = isIntro(), // new game: a card over the turning car, then the side panel over the globe
-    t = $('sideT');
-  side.hidden = G.sideOff && !intro;
-  t.hidden = intro;
-  t.textContent = innerWidth > 760 ? (G.sideOff ? '‹' : '›') : G.sideOff ? '˄' : '˅'; // phones: the panel is at the bottom
-  t.ariaLabel = G.sideOff ? 'Show the panel' : 'Hide the panel';
   t.onclick = () => {
     G.sideOff = !G.sideOff;
     renderAll();
@@ -1088,9 +1099,11 @@ export function renderRaceUI() {
     <div class="rl"><span class="am">${fmt(prize)} · ${esc(drv(c).n)}</span><span class="mu">${drv(c).r}</span></div>`;
   $('wx').innerHTML =
     `${sebClock(raceMs(R.t))} <span class="${y || R.t < 0 ? 'ye' : 'gr'}">${R.t < 0 ? 'Safety car' : y ? 'Yellow' : 'Green'}</span> <span class="${rain ? 'bl' : 'mu'}">${rain ? 'Rain' : 'Dry'}</span>${isNight(R.t) ? ' <span class="mu">Night</span>' : ''}`;
-  $('bMini').classList.toggle('on', !!G.showMini);
-  $('mini').hidden = !G.showMini;
-  if (G.showMini) $('mini').innerHTML = miniSVG();
+  const mini = G.showMini && G.cam !== 'map'; // the MAP view already is the map
+  $('bMini').style.display = G.cam === 'map' ? 'none' : '';
+  $('bMini').classList.toggle('on', mini);
+  $('mini').hidden = !mini;
+  if (mini) $('mini').innerHTML = miniSVG();
   $('radio').innerHTML = R.log
     .slice(0, 3)
     .map((l: string) => `<span>${esc(l)}</span>`)
@@ -1122,11 +1135,7 @@ export function renderRaceUI() {
       b =>
         (b.onclick = () => {
           const k = b.dataset.rs as 'wall' | 'board';
-          G.showBoard = G.showBoard === k ? '' : k;
-          G.wallStop = -1;
-          renderSide();
-          renderRaceUI();
-          renderVM();
+          openBoard(G.showBoard === k ? '' : k);
         })
     );
   }
@@ -1136,13 +1145,79 @@ export function renderRaceUI() {
   $('hudN').innerHTML =
     `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · ${PACES[c.pace].n} · kit ${R.kit}${c.damage ? ' · <span style="color:var(--red)">damage</span>' : ''}</span></div>
     <div class="nums"><div><b>${c.dnf ? '—' : 'P' + pos}</b><span>POS ${esc(k.short)}</span></div><div><b>${c.laps}</b><span>LAPS</span></div>
-    <div><b>${Math.round(fuelF * 100)}%</b><span>FUEL</span>${segs(fuelF, '')}</div><div><b>${Math.round(tyreF * 100)}%</b><span>${c.wets ? 'WETS' : TYRES[c.comp].n.toUpperCase() + 'S'}</span>${segs(tyreF, tyreF < 0.12 ? 'w' : 't')}</div></div>`;
+    ${stopHTML() || `<div><b>${Math.round(fuelF * 100)}%</b><span>FUEL</span>${segs(fuelF, '')}</div><div><b>${Math.round(tyreF * 100)}%</b><span>${c.wets ? 'WETS' : TYRES[c.comp].n.toUpperCase() + 'S'}</span>${segs(tyreF, tyreF < 0.12 ? 'w' : 't')}</div>`}</div>`;
   // FPS counter under the HUD (above it on phones, where the HUD sits at the bottom)
   document.body.style.setProperty(
     '--hudB',
     (innerWidth > 760 ? hud.offsetTop + hud.offsetHeight + 8 : hud.offsetTop - $('fps').offsetHeight - 8) + 'px'
   );
   if (G.showBoard) renderRaceSide();
+}
+/** The stop under way, job by job; '' when there is none. */
+function stopHTML() {
+  const c = R.me,
+    s = !c.dnf && pitNow(c);
+  if (!s) return '';
+  const bar = (n: string, f: number) =>
+      `<div class="job"><span>${n}</span><b>${f >= 1 ? 'done' : Math.floor(f * 100) + '%'}</b><div class="prog"><i style="width:${f * 100}%"></i></div></div>`,
+    names = {
+      fuel: 'Fuel',
+      tyres: c.wets ? 'Wet tyres' : TYRES[c.comp].n + ' tyres',
+      driver: `Driver: ${esc(drv(c).n)}`,
+      repair: 'Repairs'
+    };
+  return `<div class="stop">${bar({in: 'Into the pit lane', box: 'In the box', out: 'Leaving the pits'}[s.where]!, s.f)}${s.jobs
+    .map(j => bar(names[j.k], j.f))
+    .join('')}<span>back on track in ${Math.ceil(c.pit)} s</span></div>`;
+}
+/** The lap as a circle, like the teams' screens: a car's place is its share of the lap in time, clockwise from the line
+    at the top, so equal arcs are equal seconds. The hollow mark is where a stop now would put you back. */
+export function ringSVG(cars: any[]) {
+  const me = cars.find(c => c.me),
+    live = cars.filter(c => !c.dnf),
+    at = (d: number, r: number) => {
+      const a = d * 2 * Math.PI;
+      return [450 + Math.sin(a) * r, 360 - Math.cos(a) * r].map(x => x.toFixed(1));
+    },
+    lap = (c: any) => {
+      const d = R && R.t < 0 ? c.dist - 1 + Math.max(0, 1 + R.t / FORM) : c.dist; // formation lap as on the layout
+      return ((d % 1) + 1) % 1;
+    },
+    dot = (c: any) => {
+      const [x, y] = at(lap(c), c.pit > 0 ? 222 : 270); // in the pits: inside the circle
+      return `<circle cx="${x}" cy="${y}" r="${c.me ? 15 : 8}" fill="${c.me ? LIVERIES[G.livery].c : CLASSES[c.cls].col}"${c.me ? ' stroke="#000" stroke-width="4"' : ''}/>`;
+    },
+    text = (x: number | string, y: number | string, s: string, size = 17, col = '#8d98a5') =>
+      `<text x="${x}" y="${y}" font-size="${size}" fill="${col}" text-anchor="middle" dominant-baseline="middle">${s}</text>`;
+  let info = '';
+  if (R && R.t >= 0 && !me.dnf) {
+    const st = standings(me.cls).filter((c: any) => !c.dnf),
+      i = st.indexOf(me),
+      base = cautionAt(R.t) ? SC_LAP : CLASSES[me.cls].base,
+      gap = (a: any, b: any) => {
+        const g = a.laps + a.dist - b.laps - b.dist;
+        return g >= 1 ? Math.floor(g) + ' L' : Math.round(g * base) + ' s';
+      };
+    info =
+      text(450, 300, `P${i + 1}`, 54, '#e6e8eb') +
+      text(450, 342, esc(me.cls)) +
+      (i > 0 ? text(450, 382, `ahead #${st[i - 1].num} · ${gap(st[i - 1], me)}`) : '') +
+      (st[i + 1] ? text(450, 408, `behind #${st[i + 1].num} · ${gap(me, st[i + 1])}`) : '');
+    for (const c of [st[i - 1], st[i + 1]])
+      if (c) info += text(...(at(lap(c), 304) as [string, string]), '#' + c.num, 15, '#e6e8eb');
+    const pit = me.pit > 0 ? 0 : forecast({...R, box: R.box || {}}).stops[0]?.pit;
+    if (pit) {
+      const [x, y] = at(lap(me) - (pit - (cautionAt(R.t) ? SC_SAVE : 0)) / base, 270);
+      info +=
+        `<circle cx="${x}" cy="${y}" r="15" fill="none" stroke="${LIVERIES[G.livery].c}" stroke-width="4" stroke-dasharray="6 4"/>` +
+        text(450, 446, 'dashed ring: you, after a stop now', 14);
+    }
+  }
+  const [lx, ly] = at(0, 304);
+  return `<svg viewBox="0 0 900 720" role="img" aria-label="Track circle"><circle cx="450" cy="360" r="270" fill="none" stroke="#3e4651" stroke-width="22"/><rect x="447" y="76" width="6" height="28" fill="#e6e8eb"/>${text(lx, +ly - 12, 'START')}${live
+    .filter(c => !c.me)
+    .map(dot)
+    .join('')}${info}${me.dnf ? '' : dot(me)}</svg>`;
 }
 export function miniSVG(cars: any[] = R.cars, big?: boolean) {
   const me = cars.find(c => c.me),
@@ -1229,7 +1304,7 @@ function renderWall() {
           (rows || '<div class="grp">No more stops: fuel to the flag.</div>')
     }</div><div class="ft"><button class="cta" id="bBox" ${c.dnf || c.pit > 0 || R.t < 0 ? 'disabled' : ''}>${
       c.pit > 0 ? 'In the pits' : R.box ? 'Cancel the stop' : 'Box this lap'
-    }<small>${c.pit > 0 ? 'back on track shortly' : R.box ? 'the car comes in at the end of the lap' : 'stop now, with the first stop’s orders'}</small></button></div>`;
+    }<small>${c.pit > 0 ? `back on track in ${Math.ceil(c.pit)} s` : R.box ? 'the car comes in at the end of the lap' : 'stop now, with the first stop’s orders'}</small></button></div>`;
   if (html === wallHTML && $('bBox')) return; // nothing new: rebuilding it would eat the clicks
   setSide((wallHTML = html));
   const on = (sel: string, f: (d: DOMStringMap) => void) =>

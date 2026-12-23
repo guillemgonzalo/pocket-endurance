@@ -60,6 +60,7 @@ export const G = {
   unlock: false,
   view: 'track',
   cam: 'chase',
+  ring: false, // MAP view: the lap as a circle (ui.ts ringSVG) instead of the layout
   trip: null as Trip | null,
   arrival: 0,
   late: false,

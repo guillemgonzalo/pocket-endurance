@@ -154,10 +154,18 @@ export const REPAIR = 90, // seconds in the pits to repair damage
   JAM = 40, // more seconds in a stop in the first 5 minutes of rain: the whole field is in the pit lane
   RAIN_WIN = 35, // wets fitted before the rain: seconds won if it comes and lost if not (measured: sim --rain)
   RAIN_LOSS = 80;
-/** Seconds lost in a stop: pit lane (cheaper under yellow) + fuel (share of a full tank), and tyres, driver change and
-    repairs if done. */
-export const pitTime = (yellow: boolean, fuel: number, tyres: boolean, change: boolean, repair: boolean) =>
-  65 * (yellow ? 0.35 : 1) + 30 * fuel + (tyres ? 15 : 0) + (change ? 5 : 0) + (repair ? REPAIR : 0);
+/** Seconds of each job of a stop; fuel = share of a full tank. */
+export const pitJobs = (fuel: number, tyres: boolean, change: boolean, repair: boolean) => ({
+  fuel: 40 * fuel,
+  tyres: tyres ? 20 : 0,
+  driver: change ? 25 : 0,
+  repair: repair ? REPAIR : 0
+});
+export type Jobs = ReturnType<typeof pitJobs>;
+/** Fuel, tyres and driver go on at the same time (IMSA allows it), repairs after them. */
+export const workTime = (j: Jobs) => Math.max(j.fuel, j.tyres, j.driver) + j.repair;
+/** Seconds lost in a stop: the pit lane (cheaper under yellow) and the work. */
+export const pitTime = (yellow: boolean, j: Jobs) => 65 * (yellow ? 0.35 : 1) + workTime(j);
 /** [credits, licence points] for a class position. */
 export function prizeFor(pos: number, dnf: boolean, cls: string) {
   if (dnf) return [0, 0];

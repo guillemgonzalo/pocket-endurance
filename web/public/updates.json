@@ -1,5 +1,14 @@
 [
   {
+    "v": "2026-12-24.2",
+    "changes": [
+      "Pit stops show what the crew is doing, job by job: fuel, tyres and driver at the same time, repairs after",
+      "The pit wall and the standings fold away with a tab, like the panel on the globe",
+      "MAP has two views: LAYOUT, and CIRCLE as real teams use, with your gaps and where a stop would drop you",
+      "The minimap hides while you are in MAP"
+    ]
+  },
+  {
     "v": "2026-12-24.1",
     "changes": [
       "Safety cars now have a cause: a car in the wall or stopped on track, and the radio says which one",
