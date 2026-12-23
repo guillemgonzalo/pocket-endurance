@@ -1,5 +1,12 @@
 [
   {
+    "v": "2026-12-23.4",
+    "changes": [
+      "Planes on the ground stand on their wheels instead of floating above the apron, and so do the truck and the loader at customs",
+      "Wheels and other low things keep their shadow up close"
+    ]
+  },
+  {
     "v": "2026-12-23.3",
     "changes": [
       "Flights no longer stop for loading screens: the ground, the clouds and the camera carry on from take-off to landing",
