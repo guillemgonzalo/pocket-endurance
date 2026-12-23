@@ -1,5 +1,12 @@
 [
   {
+    "v": "2026-12-23.3",
+    "changes": [
+      "Flights no longer stop for loading screens: the ground, the clouds and the camera carry on from take-off to landing",
+      "Clouds go with the plane all the way and the weather changes gradually along the route"
+    ]
+  },
+  {
     "v": "2026-12-23.2",
     "changes": [
       "The truck's trip is smooth: it follows an even curve along the road, without jerks or freezes while the map loads",
