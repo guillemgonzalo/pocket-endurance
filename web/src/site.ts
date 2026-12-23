@@ -22,7 +22,6 @@ import {
   flightNow,
   airSec,
   GROUND_S,
-  customs,
   km0,
   legEnds,
   road,
@@ -36,7 +35,7 @@ import {
   type LatLon,
   type Spot
 } from './data';
-import {G, duskF, nightF, hm, persist, save} from './save';
+import {G, duskF, nightF, persist, save} from './save';
 import {GFX, renderer, sky} from './track';
 import {
   M,
@@ -105,7 +104,7 @@ import {
 import {renderAll, skyDay, skyDusk, skyK, skyNight, viewOffset} from './main';
 
 /** A label on the map. */
-type Pin = LatLon & {cls: string; text: string; up?: number}; // (up: units over the ground)
+type Pin = LatLon & {cls: string; text: string};
 /** What the map shows: its centre and name, the country (driving side), the airport (runway lights), what the first
     view frames (units), labels, a road route, the team's facilities (hq) and whether a tap places them. */
 type View = LatLon & {
@@ -149,7 +148,6 @@ function view(): View {
     const {fl, s: at, sec} = flightNow()!,
       {f, t} = fl,
       tx = taxiOf(fl),
-      cu = customs(),
       // at the stand until it taxis out (TAXI m/s) to start the take-off roll at 0 s; after the landing roll it
       // taxis to its stand and waits there through customs. m: along the whole way, taxi out first
       m =
@@ -174,11 +172,7 @@ function view(): View {
       cc: end.cc,
       ap: end.ap!,
       span: 300,
-      pins: [
-        ...[f, t].map(a => ({...a, cls: '', text: esc(a.ap!)})),
-        // landed: a sign over the plane while customs keep the cargo (the truck leaves after)
-        ...(cu ? [{...flightAt({...fl, pts: tx.way}, m), cls: 'a', text: `CUSTOMS · ${hm(cu.left)}`, up: 5}] : [])
-      ],
+      pins: [f, t].map(a => ({...a, cls: '', text: esc(a.ap!)})),
       fly: fl,
       way: tx.way,
       len: tx.len,
@@ -4277,7 +4271,7 @@ function tags(v: View) {
   return v.pins
     .map(p => {
       const [x, z] = toXZ(p.lat, p.lon);
-      tmp.set(x, yAt(x, z) + (p.up || 0), z).project(cam);
+      tmp.set(x, yAt(x, z), z).project(cam);
       if (tmp.z > 1) return '';
       return `<div class="gtag ${p.cls}" style="left:${((tmp.x + 1) / 2) * innerWidth}px;top:${((1 - tmp.y) / 2) * innerHeight}px">${p.text}</div>`;
     })
