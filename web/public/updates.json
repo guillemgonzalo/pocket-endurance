@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-23.5",
+    "changes": ["The customs sign no longer floats over the plane: the wait is on the trip card at the top left"]
+  },
+  {
     "v": "2026-12-23.4",
     "changes": [
       "Planes on the ground stand on their wheels instead of floating above the apron, and so do the truck and the loader at customs",
