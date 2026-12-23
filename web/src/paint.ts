@@ -96,6 +96,8 @@ export const M = 10, // metres per scene unit
     service: 6,
     track: 5 // (no cars: dirt roads a truck's route may take)
   },
+  LINKW = 9, // a slip road (Overture's subclass link), whatever its class: one lane
+  roadW = (p: Feat['p']) => (p.subclass === 'link' ? LINKW : ROADW[String(p.class)]),
   MAIN = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'], // streetlights
   HIGHWAY = '#6e6a62',
   // traffic: one car per this many metres of road, each way
@@ -460,7 +462,7 @@ export function parse(r: ArrayBuffer, z: number, tx: number, ty: number) {
     names in every language and the rest stay here, decoding them cost the main thread most of its time). */
 export type Read = {id: number; read: string; bytes: ArrayBuffer};
 export type ReadOut = {id: number; feats?: Feat[]; err?: string};
-const KEEP = ['class', 'subtype', 'height', 'num_floors', 'is_underground'];
+const KEEP = ['class', 'subclass', 'subtype', 'height', 'num_floors', 'is_underground'];
 /** A road's one-way rule from its Overture access restrictions: 1 = only along its line, -1 = only against it, 0 = both
     ways (a heading denied to everyone, at all times, whatever the vehicle). */
 function oneway(ar: unknown) {
@@ -478,8 +480,8 @@ function oneway(ar: unknown) {
   return 0;
 }
 /** A road's bridges and tunnels: its Overture level rules (or else its bridge and tunnel flags) as "from,to,level;…",
-    fractions of its length, level 1 = a bridge, -1 = a tunnel. A road cut at the tile's edge keeps only the rules for
-    all of it (the fractions are of the whole road). */
+    fractions of its length, level 1 = a bridge, -1 = a tunnel. cut: the tile holds only a piece of the road (the fractions
+    are of all of it: see wholeRoad() in site.ts). */
 function levels(f: Feat, z: number, x: number, y: number) {
   const N = 2 ** z,
     e = 1e-9,
@@ -501,11 +503,11 @@ function levels(f: Feat, z: number, x: number, y: number) {
         : fl.map(
             r => [r.values?.includes('is_bridge') ? 1 : r.values?.includes('is_tunnel') ? -1 : 0, r.between] as const
           );
-    for (const [v, b] of rules) if (v && (!b || !cut)) out.push(`${b ? b[0] : 0},${b ? b[1] : 1},${v}`);
+    for (const [v, b] of rules) if (v) out.push(`${b ? b[0] : 0},${b ? b[1] : 1},${v}`);
   } catch {
     // not JSON: none
   }
-  return out.join(';');
+  return {lv: out.join(';'), cut};
 }
 function read(j: Read): ReadOut {
   const [, z, x, y] = j.read.split('/').map(Number),
@@ -516,8 +518,12 @@ function read(j: Read): ReadOut {
     const w = oneway(f.p.access_restrictions);
     if (w) p.oneway = w;
     if (f.layer === 'segment') {
-      const lv = levels(f, z, x, y);
-      if (lv) p.lv = lv;
+      const {lv, cut} = levels(f, z, x, y);
+      if (lv) {
+        p.lv = lv;
+        p.id = f.p.id;
+        if (cut) p.cut = 1;
+      }
     }
     f.p = p;
   }
@@ -597,7 +603,7 @@ export function paint(j: Job): Painted {
   line(base, f => (f.layer === 'water' ? [SEA[2], f.p.subtype === 'river' ? 40 : 12] : undefined));
   // (a draped chunk shows its roads as ribbons: its texture without them, under the draped shapes)
   const show = j.vec ? t.getImageData(0, 0, TEXC, TEXC).data : undefined;
-  line(roads, f => (f.p.subtype === 'road' && ROADW[cls(f)] ? [ROAD, ROADW[cls(f)]] : undefined));
+  line(roads, f => (f.p.subtype === 'road' && roadW(f.p) ? [ROAD, roadW(f.p)] : undefined));
   if (j.z === FZ) speckle(j, t);
   // the airport: aprons, taxiways, runways (Overture, from OpenStreetMap)
   fill(infra, f => (f.p.subtype === 'airport' && /apron|helipad/.test(cls(f)) ? APRON : undefined));
@@ -657,7 +663,7 @@ export function paint(j: Job): Painted {
   o.lineCap = o.lineJoin = 'round';
   for (const f of roads)
     if (f.type === 2) {
-      o.lineWidth = ((ROADW[cls(f)] || 8) + 24) * j.pxM;
+      o.lineWidth = ((roadW(f.p) || 8) + 24) * j.pxM;
       path(o, f.g);
       o.stroke();
     }

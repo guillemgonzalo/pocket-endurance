@@ -1,5 +1,13 @@
 [
   {
+    "v": "2026-12-23.1",
+    "changes": [
+      "Bridges on the 3D map are solid: decks with railings and pillars, smooth ramps and one road clear over another",
+      "The truck sits on the road by its front and rear axles: it turns and tilts with it and keeps to its lane",
+      "Roads have shoulders and edge lines"
+    ]
+  },
+  {
     "v": "2026-12-21.10",
     "changes": [
       "The 3D map shows the real weather: flights pass low-poly clouds, rain or snow falls and overcast skies are greyer"
