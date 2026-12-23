@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import './update';
+import {revive} from './race';
 import {$, ICON, PRESETS, RACE, STEPS, plan} from './data';
 import {
   G,
@@ -410,6 +411,7 @@ function restore() {
   if (g.phase === 'race' && st.R) {
     setR(st.R);
     R.me = R.cars.find(c => c.me)!;
+    revive(R);
     G.phase = 'race';
     G.view = 'track';
     setCatchup(true);
@@ -423,6 +425,7 @@ function restore() {
   } else if (g.phase === 'results' && st.R) {
     setR(st.R);
     R.me = R.cars.find(c => c.me)!;
+    revive(R);
     G.phase = 'results';
     G.cam = 'aerial';
   } else if ((g.phase === 'trip' || g.phase === 'arrived') && g.trip && G.trans) {

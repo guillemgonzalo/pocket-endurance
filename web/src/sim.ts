@@ -250,7 +250,7 @@ export function startRace() {
   G.phase = 'race';
   G.view = 'track';
   G.cam = 'chase';
-  G.showBoard = false;
+  G.showBoard = '';
   G.menu = '';
   buildCars();
   addLog('Cars on the grid. Formation lap next, then a rolling start.');
@@ -331,7 +331,7 @@ export function toPaddock() {
   G.trip = null;
   G.view = 'globe';
   G.cam = 'chase';
-  G.showBoard = false;
+  G.showBoard = '';
   $('hud').hidden = true;
   buildCars();
   persistState();

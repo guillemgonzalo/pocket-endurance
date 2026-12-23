@@ -131,9 +131,25 @@ export const TYRE_LIFE = 45, // laps of a set of slicks with the Balanced preset
   CAUTION_PACE = 1.7; // lap time behind the safety car, × class base
 /** How dark it is at an hour of the day at the circuit, 0-1; over 0.5 counts as night driving. */
 export const nightF = (h: number) => (h >= 18.6 || h < 6.3 ? 1 : h > 17.4 ? (h - 17.4) / 1.2 : h < 7.3 ? 7.3 - h : 0);
-/** Seconds lost in a stop: pit lane (cheaper under yellow) + fuel, and tyres, driver change and repairs if done. */
-export const pitTime = (yellow: boolean, tyres: boolean, change: boolean, repair: boolean) =>
-  65 * (yellow ? 0.35 : 1) + 30 + (tyres ? 15 : 0) + (change ? 5 : 0) + (repair ? 90 : 0);
+/** The pace the pit wall asks for: lap time ×, fuel and tyre use ×, driver errors × and failures ×. */
+export const PACES = table({
+  save: {n: 'Save', pace: 1.005, fuel: 0.92, tyre: 0.8, err: 0.7, fail: 0.8},
+  normal: {n: 'Normal', pace: 1, fuel: 1, tyre: 1, err: 1, fail: 1},
+  push: {n: 'Push', pace: 0.996, fuel: 1.05, tyre: 1.2, err: 2, fail: 1.3}
+});
+/** Dry tyres: lap time × and wear ×. GTP and LMP2 choose; the GT classes run a single slick. */
+export const TYRES = table({
+  soft: {n: 'Soft', pace: 0.996, wear: 1.5},
+  medium: {n: 'Medium', pace: 1, wear: 1},
+  hard: {n: 'Hard', pace: 1.001, wear: 0.6},
+  slick: {n: 'Slick', pace: 1, wear: 1}
+});
+export const tyresOf = (cls: string) => (cls.startsWith('GTD') ? ['slick'] : ['soft', 'medium', 'hard']);
+export const MAX_DRIVE = 4 * 3600; // longest a driver may stay at the wheel without a break
+/** Seconds lost in a stop: pit lane (cheaper under yellow) + fuel (share of a full tank), and tyres, driver change and
+    repairs if done. */
+export const pitTime = (yellow: boolean, fuel: number, tyres: boolean, change: boolean, repair: boolean) =>
+  65 * (yellow ? 0.35 : 1) + 30 * fuel + (tyres ? 15 : 0) + (change ? 5 : 0) + (repair ? 90 : 0);
 /** [credits, licence points] for a class position. */
 export function prizeFor(pos: number, dnf: boolean, cls: string) {
   if (dnf) return [0, 0];
