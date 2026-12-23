@@ -349,20 +349,22 @@ function gatesOf(at: LatLon) {
 const TAILS = [0x2a5caa, 0x1f8a5a, 0xc8a020, 0x7a3fa0, 0x30a0c0, 0xd06020, 0x222831].map(
   c => new THREE.MeshLambertMaterial({color: c})
 );
-/** The parked planes of the map's big airports (≤ 15 km from its centre), made once their gates and level are known;
+/** The parked planes of the map's big airports (≤ 15 km from its centre), made once their gates are known;
     none where the team's own plane stands (the way's ends). */
 // ponytail: one clone per plane (~15 draw calls each, ≤ ~40 per airport); instance them if the frame rate suffers
-const parked = new THREE.Group();
+const parked = new THREE.Group(),
+  SEAT = 0.02; // what stands on an airport's ground, over it (20 cm: just clear of the painted aprons)
 let parkedFor = '';
 function park(v: View) {
+  for (const m of parked.children) m.position.y = yAt(m.position.x, m.position.z) + SEAT; // (its ground loads late)
   if (parkedFor === v.key || !shells.cargo || starting) return;
   const aps = AIRPORTS.ap.filter(a => a[3] === 0 && KM({lat: a[0], lon: a[1]}, v) < 15);
-  const lists = aps.map(a => [a, gatesOf({lat: a[0], lon: a[1]}), elevOf(a[2], {lat: a[0], lon: a[1]})] as const);
-  if (lists.some(([, g, e]) => !g || isNaN(e))) return;
+  const lists = aps.map(a => gatesOf({lat: a[0], lon: a[1]}));
+  if (lists.some(g => !g)) return;
   parkedFor = v.key;
   parked.clear();
   const ends = v.way ? [v.way[0], v.way.at(-1)!] : v.parked ? [v.parked.at(-1)!] : [];
-  for (const [, g, e] of lists)
+  for (const g of lists)
     for (const [lat, lon, he, hn] of g!) {
       if (ends.some(p => KM({lat: p[0], lon: p[1]}, {lat, lon}) < 0.12)) continue;
       const m = shells.cargo.clone(),
@@ -371,7 +373,7 @@ function park(v: View) {
       m.traverse(o => {
         if (o instanceof THREE.Mesh && (o.material as THREE.Material).name === 'livery') o.material = tail;
       });
-      m.position.set(x, ((Math.max(0, e) - low) / M) * RELIEF + 0.02, z);
+      m.position.set(x, yAt(x, z) + SEAT, z);
       m.rotation.y = Math.atan2(hn, he);
       parked.add(m);
     }
@@ -1361,9 +1363,7 @@ function smoke(now: number, dt: number, on: boolean, rev: boolean) {
 routeMesh.frustumCulled = false; // (laid again as the camera moves)
 routeMesh.renderOrder = FLAT.route;
 sun.shadow.mapSize.set(2048, 2048);
-// the sun 2570 units from its target (see frameSite): a tight depth range, so the bias (≈ 0.2 units) leaves the
-// shadows of low houses
-sun.shadow.bias = -0.0001;
+// the sun 2570 units from its target (see frameSite, which sets the bias too)
 Object.assign(sun.shadow.camera, {near: 1400, far: 3800});
 scene.add(sun, sun.target, hemi, dome, floor, hq, ghost, truck, loader, routeMesh);
 scene.fog = fog;
@@ -4605,10 +4605,12 @@ export function frameSite() {
       up = climbM(fl, s),
       dn = glideM(fl, s),
       ym = (s: number) => Math.min(eA + climbM(fl, s), eB + glideM(fl, s), CRUISE_M);
+    // (on its wheels it stands on the ground drawn: a stand far from the runways is not at the airport's level)
     lift =
-      Math.max(Math.min(yA + up / M, yB + dn / M, Math.max(yA, yB) + (CRUISE_M - Math.max(eA, eB)) / M), ground) -
-      ground +
-      0.3;
+      (Math.min(up, dn) > 0
+        ? Math.max(Math.min(yA + up / M, yB + dn / M, Math.max(yA, yB) + (CRUISE_M - Math.max(eA, eB)) / M), ground) -
+          ground
+        : 0) + SEAT;
     // pitch = the flight path's angle + the wing's angle of attack (more the slower it flies: ~6° at take-off and
     // landing, ~2.5° in the cruise): rotating ~4°/s just before lift-off, ~11° up the climb, ~2.5° down the glide
     // path, ~6° in the flare (glideM), the nose coming down over 250 m after touchdown; banked in turns (tan bank =
@@ -4684,7 +4686,7 @@ export function frameSite() {
         yaw = Math.atan2(k.out[1], k.out[0]), // rotation.y for the way out (scene z is south)
         [tx, tz] = toXZ(k.truck.lat, k.truck.lon),
         [lx, lz] = toXZ(k.loader.lat, k.loader.lon),
-        ly = yAt(lx, lz) + 0.1,
+        ly = yAt(lx, lz) + SEAT,
         sill = (plane.position.y - ly) * M + LAMPS[glbNow()].door[1],
         bed = 1.3,
         p = (performance.now() / 1000) % 50,
@@ -4693,7 +4695,7 @@ export function frameSite() {
           return u * u * (3 - 2 * u);
         },
         h = sill + (bed - sill) * (ease(8, 20) - ease(28, 40));
-      truck.position.set(tx, yAt(tx, tz) + 0.1, tz);
+      truck.position.set(tx, yAt(tx, tz) + SEAT, tz);
       truck.rotation.set(0, yaw, 0);
       truck.scale.setScalar(1);
       cabMat.color.set(LIVERIES[G.livery].c);
@@ -4764,7 +4766,7 @@ export function frameSite() {
       // the plane the cargo came on, parked at its stand (facing the way it taxied in), gear down
       const [, b] = v.parked.slice(-2).map(([la, lo]) => toXZ(la, lo)),
         h = endHead(v.parked);
-      plane.position.set(b[0], yAt(b[0], b[1]) + 0.3, b[1]);
+      plane.position.set(b[0], yAt(b[0], b[1]) + SEAT, b[1]);
       plane.rotation.set(0, Math.atan2(h[1], h[0]), 0, 'YZX');
       plane.scale.setScalar(PLANE_S);
       for (const [pv, ax] of gear) {
@@ -4850,6 +4852,9 @@ export function frameSite() {
     sc.left = sc.bottom = -S;
     sc.right = sc.top = S;
     sc.updateProjectionMatrix();
+    // one shadow pixel's worth: enough against stripes on the ground, and low things (a plane's wheels, 0.1 units)
+    // keep their shadow up close
+    sun.shadow.bias = (-2 * S) / sun.shadow.mapSize.x / (sc.far - sc.near);
   }
   if (lift > 100) sun.castShadow = false;
   renderer.setClearColor(skyC);
