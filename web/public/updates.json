@@ -1,5 +1,9 @@
 [
   {
+    "v": "2026-12-23.6",
+    "changes": ["Pit stops and spins no longer cost a few extra seconds while the game is closed"]
+  },
+  {
     "v": "2026-12-23.5",
     "changes": ["The customs sign no longer floats over the plane: the wait is on the trip card at the top left"]
   },

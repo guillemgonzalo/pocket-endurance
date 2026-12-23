@@ -1,4 +1,6 @@
-import {CLASSES, DRIVERS, KITS, RAT, type Base, type Trans} from './data';
+import {CLASSES, DRIVERS, KITS, RAT, nightF, type Base, type Trans} from './data';
+import type {GameRace} from './sim';
+export {nightF};
 /* ================= save and state ================= */
 export type Save = {money: number; points: number; base: Base | null; team: string; boss: string}; // team name, team principal
 export let save: Save = {money: 150000, points: 0, base: null, team: '', boss: ''};
@@ -69,7 +71,7 @@ export const G = {
   showMini: innerWidth > 760,
   sideOff: false // side panel folded away (the tab on its edge); always open on load
 };
-export let R: any = null; // ponytail: the race state is untyped (built in sim.ts startRace); type it if it keeps growing
+export let R: GameRace = null!; // the race in progress (sim.ts startRace), null outside one
 export const MULT = () => (G.dev ? 60 : 1);
 const TZ = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York',
@@ -91,7 +93,6 @@ export const sebHour = (ms: number) => {
   const o = sebParts(ms);
   return (+o.hour % 24) + +o.minute / 60;
 };
-export const nightF = (h: number) => (h >= 18.6 || h < 6.3 ? 1 : h > 17.4 ? (h - 17.4) / 1.2 : h < 7.3 ? 7.3 - h : 0);
 export const duskF = (h: number) =>
   h > 16.8 && h < 18.8 ? 1 - Math.abs(h - 17.8) : h > 6 && h < 7.8 ? 0.6 - Math.abs(h - 6.9) * 0.6 : 0;
 export const raceMs = (t: number) => R.startMs + t * 1000;
