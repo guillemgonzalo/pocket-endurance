@@ -1,22 +1,24 @@
 /* Pocket Endurance - 12 Hours of Sebring balance simulator.
 
    Runs whole races of 55 cars (11 GTP, 12 LMP2, 13 GTD PRO, 19 GTD) on the game's own engine
-   (web/src/race.ts, numbers in rules.ts), answering the alerts with a policy: option A (risky)
-   or B (safe, the default).
+   (web/src/race.ts, numbers in rules.ts), answering the alerts with a policy: option A (risky),
+   B (safe, the default) or smart (the one that costs less by the seconds the alert shows).
 
    npm run sim                     one race with a summary
    npm run sim -- --runs 300       balance Monte Carlo
    npm run sim -- --seed 7         reproducible race
-   npm run sim -- --options 150    effect of each risky option
+   npm run sim -- --options 150    effect of each option and of deciding well
+   npm run sim -- --rain 150       seconds won and lost by fitting wets before the rain
    npm run sim -- --plans 150      effect of each pace and tyre, in GTP and GTD */
 import {CHASSIS, CLASSES, PACES, PRESETS, RAT, nightF, prizeFor, tyresOf} from '../web/src/rules.ts';
 import {fuelLaps, newRace, order, revive, setOrder, stepRace, type Car, type Host, type Race} from '../web/src/race.ts';
 
-const POLICIES = ['safe', 'aggressive', 'tired', 'fuel', 'tyres', 'traffic', 'damage', 'rain', 'yellow', 'lasthour'];
+const POLICIES = ['safe', 'aggressive', 'smart', 'tyres', 'damage', 'rain', 'yellow', 'lasthour'];
 const START_H = 10 + 10 / 60, // Sebring hour at the green flag
   STEP = 10; // seconds, as the game when it catches up
 
-/** One whole race with the player in GTD; policy: all options safe (B), all risky (A), or only the named alert risky. */
+/** One whole race with the player in GTD; policy: all options safe (B), all risky (A), the cheaper one
+    by the numbers shown (smart), or only the named alert risky (or decided well: 'smart yellow'). */
 function race(
   seed: number,
   preset = 'Balanced',
@@ -29,7 +31,8 @@ function race(
     host: Host = {
       ask: (id, q, cb) => {
         alerts.set(id, (alerts.get(id) || 0) + 1);
-        cb(!q.b || policy === 'aggressive' || policy === id ? 'a' : 'b');
+        const smart = policy === 'smart' || policy === 'smart ' + id;
+        cb(!q.b || policy === 'aggressive' || policy === id || (smart && q.a.s! < q.b.s!) ? 'a' : 'b');
       },
       log: () => {},
       night: t => nightF((START_H + t / 3600) % 24) > 0.5
@@ -115,9 +118,21 @@ function checkOrders() {
   if (!(old.me.dist > 0)) throw new Error('An old save does not race');
 }
 
+/** The alerts are worth answering: few of them, and choosing by the numbers they show beats never answering. */
+function checkAnswers() {
+  const run = (policy: string) => Array.from({length: 30}, (_, s) => race(s, 'Balanced', policy)),
+    safe = run('safe'),
+    smart = run('smart'),
+    pos = [safe, smart].map(v => mean(v.map(r => r.pos))),
+    calls = mean(smart.map(r => sum(r.alerts)));
+  if (pos[1] > pos[0] - 0.5) throw new Error(`Deciding well does not pay: P${pos[1]} against P${pos[0]}`);
+  if (calls > 10) throw new Error(`Too many alerts: ${calls} a race`);
+}
+
 function monteCarlo(runs: number) {
   checkSeed();
   checkOrders();
+  checkAnswers();
   console.log(`Monte Carlo: ${runs} races per configuration\n`);
   const cautions: number[] = [],
     dnfs: number[] = [],
@@ -155,7 +170,7 @@ function monteCarlo(runs: number) {
   console.log('preset       policy      mean pos podium  top10    DNF alerts      mean profit');
   const cost = entryCost(['Gold', 'Silver', 'Bronze']);
   for (const preset of Object.keys(PRESETS))
-    for (const policy of ['safe', 'aggressive']) {
+    for (const policy of ['safe', 'aggressive', 'smart']) {
       const pos: number[] = [],
         calls: number[] = [],
         profit: number[] = [];
@@ -206,13 +221,29 @@ function plans(runs: number) {
 
 function options(runs: number) {
   console.log(`Effect of each option A on its own (${runs} races, Balanced preset)\n`);
-  for (const pol of POLICIES) {
+  for (const pol of [...POLICIES, ...POLICIES.slice(3).map(p => 'smart ' + p)]) {
     const pos = Array.from({length: runs}, (_, s) => race(s, 'Balanced', pol).pos),
-      name = ({safe: 'all safe (B)', aggressive: 'all risky (A)'} as Record<string, string>)[pol] || pol;
+      name =
+        ({safe: 'all safe (B)', aggressive: 'all risky (A)', smart: 'all decided well'} as Record<string, string>)[
+          pol
+        ] || pol;
     console.log(
       `  ${name.padEnd(20)} mean pos ${mean(pos).toFixed(2).padStart(5)}   podium ${pct(pos.filter(p => p <= 3).length, runs)}`
     );
   }
+}
+
+/** Fitting wets at the alert against waiting, in the same race: seconds won when the rain comes, lost when not. */
+function rainStops(runs: number) {
+  const win: number[] = [],
+    lose: number[] = [];
+  for (let s = 0; win.length + lose.length < runs; s++) {
+    const [wait, wets] = ['safe', 'rain'].map(p => race(s, 'Balanced', p));
+    if (!wait.R.warns.length || wait.me.dnf || wets.me.dnf) continue;
+    const d = (wets.me.laps + wets.me.dist - wait.me.laps - wait.me.dist) * CLASSES.GTD.base;
+    (wait.R.rain.length ? win : lose).push(d);
+  }
+  console.log(`Wets at the alert: ${mean(win).toFixed(0)} s if it rains, ${mean(lose).toFixed(0)} s if not`);
 }
 
 const arg = (k: string, d: number) => {
@@ -221,5 +252,6 @@ const arg = (k: string, d: number) => {
 };
 if (arg('options', 0)) options(arg('options', 0));
 else if (arg('plans', 0)) plans(arg('plans', 0));
+else if (arg('rain', 0)) rainStops(arg('rain', 0));
 else if (arg('runs', 0)) monteCarlo(arg('runs', 0));
 else single(arg('seed', 1));

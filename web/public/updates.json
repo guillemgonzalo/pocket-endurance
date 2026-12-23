@@ -1,5 +1,15 @@
 [
   {
+    "v": "2026-12-23.8",
+    "changes": [
+      "Fewer radio calls, and all of them matter: about 5 a race instead of 24",
+      "Every call shows what each answer costs or gains in seconds, so you can work out the best one",
+      "The rain alert really comes 10 minutes ahead and tells you the chance of rain; when it starts the pit lane jams",
+      "Damage: repair at the next stop, or carry on to the flag if it costs less",
+      "Safety car: a cheap stop now against the fuel you still have. No more free seconds for staying out"
+    ]
+  },
+  {
     "v": "2026-12-23.7",
     "changes": [
       "New Pit wall in the race: choose the pace (save, normal or push) and call the car in at the end of the lap",
