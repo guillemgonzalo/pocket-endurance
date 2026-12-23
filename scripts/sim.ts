@@ -7,16 +7,24 @@
    npm run sim                     one race with a summary
    npm run sim -- --runs 300       balance Monte Carlo
    npm run sim -- --seed 7         reproducible race
-   npm run sim -- --options 150    effect of each risky option */
-import {CHASSIS, CLASSES, PRESETS, RAT, nightF, prizeFor} from '../web/src/rules.ts';
-import {newRace, order, stepRace, type Car, type Host} from '../web/src/race.ts';
+   npm run sim -- --options 150    effect of each risky option
+   npm run sim -- --plans 150      effect of each pace and tyre, in GTP and GTD */
+import {CHASSIS, CLASSES, PACES, PRESETS, RAT, nightF, prizeFor, tyresOf} from '../web/src/rules.ts';
+import {fuelLaps, newRace, order, revive, setOrder, stepRace, type Car, type Host, type Race} from '../web/src/race.ts';
 
 const POLICIES = ['safe', 'aggressive', 'tired', 'fuel', 'tyres', 'traffic', 'damage', 'rain', 'yellow', 'lasthour'];
 const START_H = 10 + 10 / 60, // Sebring hour at the green flag
   STEP = 10; // seconds, as the game when it catches up
 
 /** One whole race with the player in GTD; policy: all options safe (B), all risky (A), or only the named alert risky. */
-function race(seed: number, preset = 'Balanced', policy = 'safe', lineup = ['Gold', 'Silver', 'Bronze']) {
+function race(
+  seed: number,
+  preset = 'Balanced',
+  policy = 'safe',
+  lineup = ['Gold', 'Silver', 'Bronze'],
+  cls = 'GTD',
+  orders?: (R: Race) => void
+) {
   const alerts = new Map<string, number>(),
     host: Host = {
       ask: (id, q, cb) => {
@@ -26,12 +34,13 @@ function race(seed: number, preset = 'Balanced', policy = 'safe', lineup = ['Gol
       log: () => {},
       night: t => nightF((START_H + t / 3600) % 24) > 0.5
     },
-    entry = {cls: 'GTD', car: 0, name: 'Player', lineup: lineup.map(r => ({n: r, r})), preset},
+    entry = {cls, car: 0, name: 'Player', lineup: lineup.map(r => ({n: r, r})), preset},
     R = newRace(entry, ['AI'], 2, seed); // medium kit: 2 repairs
+  orders?.(R);
   while (!R.done) stepRace(R, STEP, host);
   const results: Record<string, Car[]> = {};
   for (const cls of Object.keys(CLASSES)) results[cls] = order(R, cls);
-  return {R, results, me: R.me, alerts, pos: results.GTD.indexOf(R.me) + 1};
+  return {R, results, me: R.me, alerts, pos: results[cls].indexOf(R.me) + 1};
 }
 
 const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length,
@@ -77,8 +86,38 @@ function checkSeed() {
   if (run(false) !== run(true)) throw new Error('Same seed, different race');
 }
 
+/** Orders are followed (tyres, fuel, driver, lap), and a race saved before compounds and paces still finishes. */
+function checkOrders() {
+  const host: Host = {ask: (_, q, cb) => cb(q.b ? 'b' : 'a'), log: () => {}, night: t => t > 28000},
+    lineup = ['Platinum', 'Gold', 'Silver'].map(r => ({n: r, r})),
+    start = () => newRace({cls: 'GTP', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 2, 7);
+  const R = start(),
+    c = R.me;
+  setOrder(R, 0, {lap: 20, tyres: 'hard', fuel: 12, driver: 2});
+  while (c.stint < 1 && !R.done) stepRace(R, STEP, host);
+  if (c.laps !== 20 || c.comp !== 'hard' || c.driver !== 2 || fuelLaps(c) > 13)
+    throw new Error(`Orders not followed: ${JSON.stringify([c.laps, c.comp, c.driver, fuelLaps(c)])}`);
+  // a stop asked for in the middle of a lap waits for the finish line
+  while (c.dist < 0.4 || c.dist > 0.6) stepRace(R, STEP, host);
+  const lap = c.laps;
+  R.box = {};
+  while (!c.pit && !R.done) stepRace(R, STEP, host);
+  if (c.laps !== lap + 1 || c.dist > 0.2) throw new Error(`Pitted in the middle of a lap: ${c.laps - lap}, ${c.dist}`);
+  const old = start();
+  for (const x of old.cars as Partial<(typeof old.cars)[number]>[]) {
+    delete x.comp;
+    delete x.pace;
+    delete x.out;
+    delete x.run;
+  }
+  revive(old);
+  while (!old.done) stepRace(old, STEP, host);
+  if (!(old.me.dist > 0)) throw new Error('An old save does not race');
+}
+
 function monteCarlo(runs: number) {
   checkSeed();
+  checkOrders();
   console.log(`Monte Carlo: ${runs} races per configuration\n`);
   const cautions: number[] = [],
     dnfs: number[] = [],
@@ -141,6 +180,30 @@ function monteCarlo(runs: number) {
   console.log(`\nPlayer entry cost: ${cost.toLocaleString('en-US')} cr (starting money 150,000 cr)`);
 }
 
+/** The same strategy the whole race, all alerts on the safe option. */
+function plans(runs: number) {
+  for (const cls of ['GTP', 'GTD']) {
+    console.log(`\n${cls}: one pace and one tyre all race (${runs} races, Balanced preset, safe options)\n`);
+    for (const tyre of tyresOf(cls))
+      for (const pace of Object.keys(PACES)) {
+        const cars = Array.from({length: runs}, (_, s) => {
+          const lineup = cls === 'GTP' ? ['Platinum', 'Platinum', 'Gold'] : undefined;
+          return race(s, 'Balanced', 'safe', lineup, cls, R => {
+            R.me.pace = pace;
+            R.me.comp = tyre;
+          });
+        });
+        console.log(
+          `  ${tyre.padEnd(7)} ${pace.padEnd(7)} mean pos ${mean(cars.map(c => c.pos))
+            .toFixed(2)
+            .padStart(5)}   ` +
+            `laps ${mean(cars.map(c => c.me.laps)).toFixed(1)}   stops ${mean(cars.map(c => c.me.stint)).toFixed(1)}   ` +
+            `out ${pct(cars.filter(c => c.me.dnf).length, runs)}`
+        );
+      }
+  }
+}
+
 function options(runs: number) {
   console.log(`Effect of each option A on its own (${runs} races, Balanced preset)\n`);
   for (const pol of POLICIES) {
@@ -157,5 +220,6 @@ const arg = (k: string, d: number) => {
   return i > 0 ? Number(process.argv[i + 1]) : d;
 };
 if (arg('options', 0)) options(arg('options', 0));
+else if (arg('plans', 0)) plans(arg('plans', 0));
 else if (arg('runs', 0)) monteCarlo(arg('runs', 0));
 else single(arg('seed', 1));

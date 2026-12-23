@@ -1,5 +1,15 @@
 [
   {
+    "v": "2026-12-23.7",
+    "changes": [
+      "New Pit wall in the race: choose the pace (save, normal or push) and call the car in at the end of the lap",
+      "Plan every stop: lap, tyres, fuel and driver. The team follows it with the game closed too",
+      "GTP and LMP2 choose between soft, medium and hard tyres; GTD PRO and GTD race on a single slick",
+      "Saying yes to a stop no longer teleports the car to the pits: it finishes the lap and drives in",
+      "The team looks after the Bronze driver's 3 hours when it picks who drives"
+    ]
+  },
+  {
     "v": "2026-12-23.6",
     "changes": ["Pit stops and spins no longer cost a few extra seconds while the game is closed"]
   },

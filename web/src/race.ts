@@ -7,13 +7,17 @@ import {
   CLASSES,
   FAIL_PER_LAP,
   LAST,
+  MAX_DRIVE,
+  PACES,
   PRESETS,
   RACE,
   RAT,
   TYRE_DEG,
   TYRE_LIFE,
+  TYRES,
   chassisOf,
-  pitTime
+  pitTime,
+  tyresOf
 } from './rules.ts';
 
 export type Driver = {n: string; r: string};
@@ -70,6 +74,7 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         dist: -slot++ * 0.0045 - 0.002,
         fuel: 0,
         tyre: 0,
+        comp: me ? tyresOf(cls)[tyresOf(cls).length >> 1] : tyresOf(cls)[Math.floor(r() * tyresOf(cls).length)], // slicks
         wets: false,
         holdWets: -1,
         damage: false,
@@ -80,9 +85,10 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         noise: 1,
         limit: 0,
         forceStop: false,
-        skipChange: false,
         tired: 1,
-        attack: false,
+        pace: 'normal',
+        out: 0, // laps done when it last left the pits
+        run: 0, // stints in a row of the driver before this one
         driveT: [0, 0, 0],
         cont: 0,
         driver: 0
@@ -91,6 +97,13 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
   return cars;
 }
 export type Car = ReturnType<typeof makeCars>[number];
+/** What the pit wall orders for one stop; whatever is missing is up to the team (autoStop). */
+export type Order = {
+  lap?: number; // laps into the stint
+  tyres?: string; // a slick of the class, 'wet' or 'keep'
+  fuel?: number; // laps of fuel on board when it leaves
+  driver?: number;
+};
 /** A race in progress. Plain data (it is saved as JSON; `me` is found again on load). */
 export type Race = {
   seed?: number; // state of the random numbers
@@ -100,8 +113,10 @@ export type Race = {
   rain: number[][]; // [from, to]
   warns: number[]; // rain alerts, false ones too
   caut: number[][]; // safety cars, [from, to]
-  asked: {fuel?: boolean};
+  asked: {fuel?: boolean; tired?: boolean; tyres?: boolean}; // alerts already given this stint
   kit: number; // repairs left
+  plan?: Record<number, Order>; // the player's orders by stop number (0 = the first)
+  box?: Order; // pit at the end of this lap, with these orders over the plan's
   done: boolean;
   penalty?: boolean; // the Bronze did not reach its 3 h
 };
@@ -144,7 +159,29 @@ export function newRace(entry: Entry, teams: string[], kit: number, seed: number
 export const rainAt = (R: Race, t: number) => R.rain.some(([a, b]) => t >= a && t < b);
 export const yellowAt = (R: Race, t: number) => R.caut.some(([a, b]) => t >= a && t < b);
 export const tankOf = (c: Car) => Math.floor(CLASSES[c.cls].tank / PRESETS[c.preset].fuel / chassisOf(c).fuel);
-export const lifeOf = (c: Car) => TYRE_LIFE / PRESETS[c.preset].tyre / chassisOf(c).tyre;
+const paceOf = (c: Car) => PACES[c.pace];
+/** Fills in what a race saved by an older version of the game lacks. */
+export function revive(R: Race) {
+  for (const c of R.cars) {
+    c.comp ??= tyresOf(c.cls)[tyresOf(c.cls).length >> 1];
+    c.pace ??= 'normal';
+    c.out ??= c.laps - c.fuel;
+    c.run ??= c.stint % 2;
+  }
+}
+/** Hours the class rules ask of the Bronze drivers, and how long they have driven (null: no such rule here). */
+export const BRONZE_MIN = 3 * 3600;
+export const bronzeTime = (c: Car) =>
+  ['GTD', 'LMP2'].includes(c.cls) && c.lineup.some(d => d.r === 'Bronze')
+    ? c.lineup.reduce((t, d, i) => t + (d.r === 'Bronze' ? c.driveT[i] : 0), 0)
+    : null;
+/** Laps a set lasts at normal pace (c.tyre counts laps at that pace). */
+export const lifeOf = (c: Car, tyres = c.wets ? 'medium' : c.comp) =>
+  TYRE_LIFE / PRESETS[c.preset].tyre / chassisOf(c).tyre / TYRES[tyres].wear;
+/** Laps left in the tank at the current pace, and laps done since the last stop. */
+export const fuelLaps = (c: Car, limit = tankOf(c)) =>
+  Math.max(0, Math.floor((limit - c.fuel) / paceOf(c).fuel + 1e-6));
+export const stintLaps = (c: Car) => c.laps - c.out;
 export const drv = (c: Car) => c.lineup[c.driver];
 export const order = (R: Race, cls: string) =>
   R.cars.filter(c => c.cls === cls).sort((a, b) => +a.dnf - +b.dnf || b.laps + b.dist - (a.laps + a.dist));
@@ -155,55 +192,151 @@ function lapTime(R: Race, c: Car, H: Host) {
     h = chassisOf(c),
     rain = rainAt(R, R.t);
   if (yellowAt(R, R.t)) return k.base * CAUTION_PACE;
-  let l = k.base * RAT[drv(c).r].pace * p.pace * h.pace * (1 + c.q) * (1 + TYRE_DEG * c.tyre * p.tyre * h.tyre);
+  let l =
+    k.base *
+    RAT[drv(c).r].pace *
+    p.pace *
+    h.pace *
+    (1 + c.q) *
+    (1 + TYRE_DEG * c.tyre * p.tyre * h.tyre * (c.wets ? 1 : TYRES[c.comp].wear));
+  l *= paceOf(c).pace * (c.wets ? 1 : TYRES[c.comp].pace) * (1 + 0.003 * Math.max(0, c.run - 1)); // tired from the third stint
   if (c.tyre > lifeOf(c)) l *= 1.03;
   if (rain && !c.wets) l *= 1.25;
   if (c.wets && !rain) l *= 1.03;
   if (H.night(R.t)) l *= 1.005;
   if (c.damage) l *= 1.01;
-  if (c.attack) l *= 0.997;
   return l * c.noise;
 }
-function doPit(R: Race, c: Car, H: Host, opts: {tyres?: boolean; change?: boolean; wets?: boolean} = {}) {
+/** Adds to the player's orders for stop n; an undefined field goes back to the team's choice. */
+export function setOrder(R: Race, n: number, o: Order) {
+  R.plan ||= {};
+  R.plan[n] = JSON.parse(JSON.stringify({...R.plan[n], ...o}));
+}
+/** After `sec` more without them, the Bronze would run out of time for their hours (half an hour kept for safety cars). */
+const bronzeDue = (s: Car & {t: number}, sec: number) => {
+  const done = bronzeTime(s);
+  return done !== null && done < BRONZE_MIN && RACE - s.t - sec < BRONZE_MIN - done + 1800;
+};
+/** What is done at a stop: the orders, and the team's choice for the rest. s = the car as it comes in at race time t. */
+function autoStop(s: Car & {t: number}, o: Order) {
+  const tank = tankOf(s),
+    base = CLASSES[s.cls].base,
+    toGo = Math.ceil(((RACE - s.t) / base) * paceOf(s).fuel) + 2, // laps of fuel to the flag, with a little to spare
+    want = Math.max(1, Math.min(tank, o.fuel ?? toGo)),
+    fuel = Math.min(s.fuel, tank - want), // fuel used so far: nothing is taken out of the tank
+    stint = Math.min(tank - fuel, toGo),
+    worn = s.tyre + stint > lifeOf(s),
+    tyres = o.tyres === 'keep' ? '' : o.tyres || (worn ? s.comp : ''); // '' = same set
+  let driver = o.driver ?? (s.run >= 1 ? (s.driver + 1) % 3 : s.driver);
+  if (o.driver === undefined && bronzeDue(s, stint * base) && s.lineup[driver].r !== 'Bronze')
+    driver = s.lineup.findIndex(d => d.r === 'Bronze');
+  if (driver === s.driver && s.cont + stint * base > MAX_DRIVE) driver = (driver + 1) % 3; // the rules: a break is due
+  return {fuel, tyres, driver};
+}
+/** A stop, always at the end of a lap (from onLap): in the middle of one the car would jump to the pits. */
+function doPit(R: Race, c: Car, H: Host) {
   const rain = rainAt(R, R.t),
-    tyres = opts.tyres || (c.wets !== rain && R.t > c.holdWets) || c.tyre + tankOf(c) > lifeOf(c) || c.forceStop,
+    o: Order = c.me ? {...R.plan?.[c.stint], ...R.box} : {},
+    d = autoStop({...c, t: R.t}, o),
+    wrong = c.wets !== rain && R.t > c.holdWets, // the weather decides over the plan
+    wets = o.tyres === 'wet' || rain,
+    tyres = !!d.tyres || wrong || c.forceStop,
     repair = c.damage && (!c.me || R.kit > 0),
-    change = opts.change !== undefined ? opts.change : c.stint % 2 === 1;
-  c.pit = pitTime(yellowAt(R, R.t), tyres, change, repair);
+    change = d.driver !== c.driver;
+  c.pit = pitTime(yellowAt(R, R.t), Math.min(1, (c.fuel - d.fuel) / tankOf(c)), tyres, change, repair);
   if (tyres) {
     c.tyre = 0;
-    c.wets = opts.wets !== undefined ? opts.wets : rain;
+    if (wets && !rain) c.holdWets = R.t + 900; // on purpose before the rain: kept on for 15 min
+    c.wets = wets;
+    if (!wets && TYRES[d.tyres]) c.comp = d.tyres;
   }
   if (repair) {
     c.damage = false;
     if (c.me) R.kit--;
   }
   if (change) {
-    c.driver = (c.driver + 1) % 3;
+    c.driver = d.driver;
     c.cont = 0;
-    c.tired = 1;
   }
-  c.fuel = 0;
+  c.run = change ? 0 : c.run + 1;
+  c.tired = 1 + 0.5 * Math.max(0, c.run - 1);
+  c.fuel = d.fuel;
+  c.out = c.laps;
   c.stint++;
   c.forceStop = false;
   c.limit = 0;
   if (c.me) {
-    R.asked.fuel = false;
+    R.asked = {};
+    delete R.box;
     H.log(
-      `Pit stop${tyres ? ', ' + (c.wets ? 'wet tyres' : 'tyres') : ''}${change ? ', ' + drv(c).n + ' gets in' : ''}${repair ? ', repairs' : ''}.`
+      `Pit stop${tyres ? ', ' + (c.wets ? 'wet' : TYRES[c.comp].n.toLowerCase()) + ' tyres' : ''}${change ? ', ' + drv(c).n + ' gets in' : ''}${repair ? ', repairs' : ''}.`
     );
   }
+}
+/** The player's stops from now to the flag, as the orders and the team's choices stand (dry and green all the way). */
+export function forecast(R: Race) {
+  const c = R.me,
+    p = paceOf(c),
+    k = CLASSES[c.cls],
+    tank = tankOf(c),
+    s = {...c, driveT: [...c.driveT], t: Math.max(0, R.t)},
+    stops: {
+      n: number;
+      lap: number;
+      max: number;
+      t: number;
+      fuel: number;
+      tyres: string;
+      driver: number;
+      order: Order;
+    }[] = [];
+  let done = stintLaps(c),
+    lap = c.laps;
+  for (let n = c.stint; n < c.stint + 60; n++) {
+    const o = R.plan?.[n] || {},
+      max = Math.max(1, Math.floor((tank - s.fuel) / p.fuel + 1e-6)), // laps the fuel allows from here
+      go = n === c.stint && R.box ? 1 : Math.max(1, Math.min(max, o.lap ? o.lap - done : max)),
+      sec =
+        (go - (n === c.stint ? Math.max(0, c.dist) : 0)) * // the lap under way is partly done
+        k.base *
+        p.pace *
+        RAT[c.lineup[s.driver].r].pace *
+        PRESETS[c.preset].pace *
+        chassisOf(c).pace;
+    if (s.t + sec >= RACE) {
+      s.driveT[s.driver] += RACE - s.t;
+      break;
+    }
+    s.t += sec;
+    s.cont += sec;
+    s.driveT[s.driver] += sec;
+    lap += go;
+    s.fuel += go * p.fuel;
+    s.tyre += go * p.tyre;
+    const d = autoStop(s, n === c.stint ? {...o, ...R.box} : o);
+    stops.push({n, lap, max: done + max, t: s.t, fuel: tank - d.fuel, tyres: d.tyres, driver: d.driver, order: o});
+    s.t += pitTime(false, (s.fuel - d.fuel) / tank, !!d.tyres, d.driver !== s.driver, false);
+    s.fuel = d.fuel;
+    if (d.tyres) s.tyre = 0;
+    if (d.tyres) s.wets = d.tyres === 'wet';
+    if (TYRES[d.tyres]) s.comp = d.tyres;
+    if (d.driver !== s.driver) s.cont = 0;
+    s.run = d.driver !== s.driver ? 0 : s.run + 1;
+    s.driver = d.driver;
+    done = 0;
+  }
+  return {stops, bronze: bronzeTime(s)}; // and the Bronze time at the flag
 }
 function onLap(R: Race, c: Car, H: Host) {
   const r = () => rnd(R);
   c.laps++;
-  c.fuel++;
-  c.tyre++;
+  c.fuel += paceOf(c).fuel;
+  c.tyre += paceOf(c).tyre;
   c.noise = 1 + gauss(r) * 0.003;
   const p = PRESETS[c.preset],
     y = yellowAt(R, R.t),
     rain = rainAt(R, R.t);
-  const err = RAT[drv(c).r].err * (rain && !c.wets ? 4 : 1) * (H.night(R.t) ? 1.3 : 1) * c.tired * (c.attack ? 4 : 1);
+  const err = RAT[drv(c).r].err * (rain && !c.wets ? 4 : 1) * (H.night(R.t) ? 1.3 : 1) * c.tired * paceOf(c).err;
   if (!y && r() < err) {
     c.hold += 8 + r() * 12;
     if (r() < 0.1) damageEvt(R, c, H, 'Driver error: hit a wall');
@@ -215,27 +348,39 @@ function onLap(R: Race, c: Car, H: Host) {
     c.tyre = 0;
     if (c.me) H.log('Puncture: slow lap back to the pits.');
   }
-  if (r() < FAIL_PER_LAP * p.fail * chassisOf(c).fail) {
+  if (r() < FAIL_PER_LAP * p.fail * chassisOf(c).fail * paceOf(c).fail) {
     c.dnf = true;
     if (c.me) H.log('Major failure: retired.');
     else if (r() < 0.5) H.log(`#${c.num} (${c.cls}) retires.`);
     return;
   }
   const tank = tankOf(c),
-    limit = c.limit || tank;
-  if (c.me && c.limit && c.fuel === tank + 1 && r() < 0.05) {
+    limit = c.limit || tank,
+    left = fuelLaps(c, limit),
+    order = (c.me && R.plan?.[c.stint]) || {};
+  if (c.me && c.fuel > tank && r() < 0.05) {
     c.hold += 120;
     H.log('Out of fuel: crawling back to the pits.');
   }
   const mismatch = (rain && !c.wets) || (c.wets && !rain && R.t > c.holdWets);
-  let stop = c.fuel >= limit || mismatch || c.forceStop;
+  let stop = left < 1 || mismatch || c.forceStop;
   if (!c.me && y && c.fuel >= tank * 0.5) stop = true;
   if (!c.me) {
     if (stop) doPit(R, c, H);
     return;
   }
+  if (R.box || (order.lap && stintLaps(c) >= order.lap)) stop = true;
   const stint = c.stint;
-  if (c.fuel === tank - 3 && c.stint % 2 === 1 && c.cont < 2.6 * 3600 && !stop) {
+  if (
+    left === 3 &&
+    !R.asked.tired &&
+    order.driver === undefined &&
+    c.run === 1 &&
+    c.cont < 2.6 * 3600 &&
+    !bronzeDue({...c, t: R.t}, tank * CLASSES[c.cls].base) &&
+    !stop
+  ) {
+    R.asked.tired = true;
     H.ask(
       'tired',
       {
@@ -245,12 +390,12 @@ function onLap(R: Race, c: Car, H: Host) {
         b: {t: 'Change driver', d: 'Normal rotation'}
       },
       ch => {
-        if (ch === 'a' && c.stint === stint) c.skipChange = true;
+        if (ch === 'a' && c.stint === stint) setOrder(R, stint, {driver: c.driver});
       }
     );
     return;
   }
-  if (c.fuel === tank - 1 && !R.asked.fuel && !stop) {
+  if (left === 1 && !R.asked.fuel && !order.lap && !stop) {
     R.asked.fuel = true;
     H.ask(
       'fuel',
@@ -266,13 +411,14 @@ function onLap(R: Race, c: Car, H: Host) {
     );
     return;
   }
-  if (c.tyre >= lifeOf(c) * 0.9 && c.tyre < lifeOf(c) * 0.9 + 1 && c.fuel < limit - 3) {
+  if (c.tyre >= lifeOf(c) * 0.9 && !R.asked.tyres && left > 3 && !stop) {
+    R.asked.tyres = true;
     H.ask(
       'tyres',
       {
         title: 'Tyres at the limit',
         text: 'The wear is already costing pace.',
-        a: {t: 'Push to the stop', d: 'More pace · puncture risk'},
+        a: {t: 'Push to the stop', d: 'No extra stop · slower, puncture risk'},
         b: {t: 'Pit this lap', d: 'Fresh tyres now'}
       },
       ch => {
@@ -302,13 +448,7 @@ function onLap(R: Race, c: Car, H: Host) {
     );
     return;
   }
-  if (stop) {
-    if (c.skipChange) {
-      c.skipChange = false;
-      doPit(R, c, H, {change: false});
-      c.tired = 1.5;
-    } else doPit(R, c, H);
-  }
+  if (stop) doPit(R, c, H);
 }
 function damageEvt(R: Race, c: Car, H: Host, why: string) {
   c.damage = true;
@@ -320,10 +460,10 @@ function damageEvt(R: Race, c: Car, H: Host, why: string) {
       title: 'Car damage',
       text: why + '. ' + (can ? `${R.kit} repairs left.` : 'No spares left.'),
       a: {t: 'Carry on to the stop', d: 'Lose pace until repaired'},
-      b: can ? {t: 'Repair now', d: 'Pit and lose a few minutes'} : null
+      b: can ? {t: 'Repair now', d: 'Pit this lap, lose a few minutes'} : null
     },
     ch => {
-      if (ch === 'b' && can && c.damage && !c.pit && !c.dnf) doPit(R, c, H, {change: false});
+      if (ch === 'b' && can && c.damage && !c.pit && !c.dnf) R.box = {driver: c.driver};
     }
   );
 }
@@ -336,20 +476,18 @@ function globalEvents(R: Race, prev: number, H: Host) {
         {
           title: 'Rain in 10 minutes',
           text: 'Radar shows a shower heading for Sebring. It may not arrive.',
-          a: {t: 'Pit now for wets', d: 'Win if it rains, lose if not'},
+          a: {t: 'Pit this lap for wets', d: 'Win if it rains, lose if not'},
           b: {t: 'Wait and see', d: 'Pit when it starts'}
         },
         ch => {
-          if (ch === 'a' && !c.dnf) {
-            doPit(R, c, H, {tyres: true, wets: true, change: false});
-            c.holdWets = R.t + 900;
-          }
+          if (ch === 'a' && !c.pit && !c.dnf) R.box = {tyres: 'wet', driver: c.driver};
         }
       );
   for (const [a] of R.rain) if (a > prev && a <= R.t) H.log('It starts to rain.');
   for (const [a] of R.caut)
     if (a > prev && a <= R.t) {
       H.log('Safety car on track.');
+      const stint = c.stint;
       if (!c.dnf && !c.pit && c.fuel >= tankOf(c) * 0.5)
         H.ask(
           'yellow',
@@ -357,12 +495,14 @@ function globalEvents(R: Race, prev: number, H: Host) {
             title: 'Safety car',
             text: 'Pitting now costs much less. Staying out gains places at the restart.',
             a: {t: 'Stay out', d: '50% chance of gaining ~70 s'},
-            b: {t: 'Pit now', d: 'Cheap stop'}
+            b: {t: 'Pit this lap', d: 'Cheap stop'}
           },
           ch => {
             if (ch === 'a') {
               if (rnd(R) < 0.5) c.dist += 70 / CLASSES[c.cls].base;
-            } else if (yellowAt(R, R.t) && !c.pit && !c.dnf) doPit(R, c, H);
+            } else if (c.stint !== stint || c.dnf)
+              return; // it has stopped meanwhile
+            else if (yellowAt(R, R.t)) R.box = {};
             else H.log('The yellow is over: you stay out.');
           }
         );
@@ -377,7 +517,7 @@ function globalEvents(R: Race, prev: number, H: Host) {
         b: {t: 'Secure', d: 'Normal pace'}
       },
       ch => {
-        c.attack = ch === 'a';
+        if (ch === 'a') c.pace = 'push';
       }
     );
 }
@@ -419,11 +559,7 @@ export function stepRace(R: Race, dt: number, H: Host) {
 function finish(R: Race) {
   R.done = true;
   const c = R.me,
-    bronze = c.lineup.map((d, i) => (d.r === 'Bronze' ? i : -1)).filter(i => i >= 0);
-  R.penalty =
-    bronze.length > 0 &&
-    bronze.reduce((s, i) => s + c.driveT[i], 0) < 3 * 3600 &&
-    ['GTD', 'LMP2'].includes(c.cls) &&
-    !c.dnf;
+    bronze = bronzeTime(c);
+  R.penalty = bronze !== null && bronze < BRONZE_MIN && !c.dnf;
   if (R.penalty) c.laps = Math.max(0, c.laps - 2);
 }

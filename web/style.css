@@ -567,6 +567,39 @@ button:focus-visible,
   cursor: pointer;
   font-size: 12px;
 }
+#hud .icons button {
+  flex: 1;
+  width: auto;
+  align-content: center;
+  gap: 2px;
+  font-size: 10px;
+}
+#hud .icons [aria-pressed='true'] {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+/* pit wall: the orders of the open stop */
+.ord {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--amber);
+}
+.ord > span {
+  color: var(--mute);
+  font-size: 12px;
+}
+.ord .tabs {
+  align-items: center;
+}
+.ord .tabs button {
+  min-width: 34px;
+  min-height: 32px;
+  border-color: var(--line);
+  font-size: 13px;
+}
 .icons svg {
   width: 20px;
   height: 20px;

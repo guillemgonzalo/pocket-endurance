@@ -84,6 +84,8 @@ import {
 import {GFX, PTS, TRACK, paintPlayer, trackPoint2D, setGfx} from './track';
 import {buildRoute, faceGlobe, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
+import {BRONZE_MIN, forecast, fuelLaps, setOrder, stintLaps, type Order} from './race';
+import {PACES, TYRES, tyresOf} from './rules';
 import {flyCam, nextFlyCam, siteMsg, siteTurn} from './site';
 import {intro as isIntro} from './save';
 /* ================= interface: top-left buttons ================= */
@@ -355,7 +357,7 @@ export function renderSide() {
   if (G.phase === 'race') {
     side.hidden = !G.showBoard;
     $('sideT').hidden = true;
-    if (G.showBoard) renderBoard();
+    if (G.showBoard) renderRaceSide();
     return;
   }
   const intro = isIntro(), // new game: a card over the turning car, then the side panel over the globe
@@ -1108,27 +1110,39 @@ export function renderRaceUI() {
           : rain
             ? ['t-blue', 'RAIN']
             : ['t-green', 'GREEN'];
-  const hud = $('hud');
+  const hud: HTMLElement = $('hud');
   hud.hidden = false;
   hud.style.right = G.showBoard && innerWidth > 760 ? 'calc(min(440px,46vw) + 10px)' : '10px';
   // standings open: the clock centres in the space left of the panel, clear of the HUD
   if ($('wx')) $('wx').style.left = G.showBoard && innerWidth > 760 ? 'calc((100vw - min(440px,46vw)) / 2)' : '';
-  hud.innerHTML = `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · kit ${R.kit}${c.damage ? ' · <span style="color:var(--red)">damage</span>' : ''}</span></div>
+  // the buttons are built once: rebuilding them every 300 ms ate the clicks
+  if (!$('bWall')) {
+    hud.innerHTML = `<div id="hudN"></div><div class="icons"><button id="bWall" data-rs="wall">${ICON.wrench}<span>PIT WALL</span></button><button data-rs="board">${ICON.list}<span>STANDINGS</span></button></div>`;
+    hud.querySelectorAll<HTMLElement>('[data-rs]').forEach(
+      b =>
+        (b.onclick = () => {
+          const k = b.dataset.rs as 'wall' | 'board';
+          G.showBoard = G.showBoard === k ? '' : k;
+          G.wallStop = -1;
+          renderSide();
+          renderRaceUI();
+          renderVM();
+        })
+    );
+  }
+  hud
+    .querySelectorAll<HTMLElement>('[data-rs]')
+    .forEach(b => b.setAttribute('aria-pressed', String(b.dataset.rs === G.showBoard)));
+  $('hudN').innerHTML =
+    `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · ${PACES[c.pace].n} · kit ${R.kit}${c.damage ? ' · <span style="color:var(--red)">damage</span>' : ''}</span></div>
     <div class="nums"><div><b>${c.dnf ? '—' : 'P' + pos}</b><span>POS ${esc(k.short)}</span></div><div><b>${c.laps}</b><span>LAPS</span></div>
-    <div><b>${Math.round(fuelF * 100)}%</b><span>FUEL</span>${segs(fuelF, '')}</div><div><b>${Math.round(tyreF * 100)}%</b><span>TYRES${c.wets ? ' WET' : ''}</span>${segs(tyreF, tyreF < 0.12 ? 'w' : 't')}</div></div>
-    <div class="icons"><button id="bBoard" aria-label="Standings" style="${G.showBoard ? 'border-color:var(--amber);color:var(--amber)' : ''}">${ICON.list}</button></div>`;
-  $('bBoard').onclick = () => {
-    G.showBoard = !G.showBoard;
-    renderSide();
-    renderRaceUI();
-    renderVM();
-  };
+    <div><b>${Math.round(fuelF * 100)}%</b><span>FUEL</span>${segs(fuelF, '')}</div><div><b>${Math.round(tyreF * 100)}%</b><span>${c.wets ? 'WETS' : TYRES[c.comp].n.toUpperCase() + 'S'}</span>${segs(tyreF, tyreF < 0.12 ? 'w' : 't')}</div></div>`;
   // FPS counter under the HUD (above it on phones, where the HUD sits at the bottom)
   document.body.style.setProperty(
     '--hudB',
     (innerWidth > 760 ? hud.offsetTop + hud.offsetHeight + 8 : hud.offsetTop - $('fps').offsetHeight - 8) + 'px'
   );
-  if (G.showBoard) renderBoard();
+  if (G.showBoard) renderRaceSide();
 }
 export function miniSVG(cars: any[] = R.cars, big?: boolean) {
   const me = cars.find(c => c.me),
@@ -1142,6 +1156,105 @@ export function miniSVG(cars: any[] = R.cars, big?: boolean) {
   const m = trackPoint2D(me),
     sf = PTS[0];
   return `<svg viewBox="0 0 850 690" role="img" aria-label="Circuit ${big ? 'map' : 'minimap'}"><path d="${TRACK}" fill="none" stroke="#5d6774" stroke-width="22"/>${big ? `<path d="${TRACK}" fill="none" stroke="#3e4651" stroke-width="14"/><path d="M362 525H532" stroke="#2c333d" stroke-width="8"/><rect x="${sf.sx - 3}" y="${sf.sy - 13}" width="6" height="26" fill="#e6e8eb"/>` : ''}${dots}<circle cx="${m[0]}" cy="${m[1]}" r="17" fill="${LIVERIES[G.livery].c}" stroke="#000" stroke-width="5"/></svg>`;
+}
+const renderRaceSide = () => (G.showBoard === 'wall' ? renderWall() : renderBoard());
+let wallHTML = '';
+/** Pit wall: the pace, the stop at the end of this lap and the plan of stops to the flag. The orders are kept in the race
+    (R.plan) and followed with the page closed; anything not ordered is the team's choice. */
+function renderWall() {
+  const c = R.me,
+    side: HTMLElement = $('side'),
+    slicks = tyresOf(c.cls),
+    {stops, bronze} = forecast(R),
+    tName = (t: string) => (t === 'wet' ? 'Wet' : TYRES[t].n),
+    pc = (x: number) => (x > 1 ? '+' : '−') + Math.abs(Math.round((x - 1) * 1000) / 10) + '%',
+    pick = (n: number, key: keyof Order, v: string | number | undefined, on: boolean, label: string) =>
+      `<button data-o="${n}:${key}:${v ?? ''}" class="${on ? 'on' : ''}">${label}</button>`,
+    open = c.dnf ? undefined : stops.find(x => x.n === G.wallStop);
+  const p = PACES[c.pace];
+  const paces = `<div class="tabs">${Object.entries(PACES)
+    .map(([k, x]) => `<button data-pace="${k}" class="${c.pace === k ? 'on' : ''}">${x.n}</button>`)
+    .join('')}</div><div class="grp">${
+    c.pace === 'normal'
+      ? 'Normal lap times, fuel, tyres and risk'
+      : `Lap time ${pc(p.pace)} · fuel ${pc(p.fuel)} · tyres ${pc(p.tyre)} · errors ×${p.err} · failures ×${p.fail}`
+  }</div>`;
+  const edit = (x: (typeof stops)[number]) => {
+    const o = x.order,
+      from = stops[stops.indexOf(x) - 1]?.lap ?? c.laps - stintLaps(c),
+      first = x === stops[0] ? stintLaps(c) + 1 : 1,
+      lap = Math.min(x.max, x.lap - from),
+      tank = tankOf(c),
+      step = (key: 'lap' | 'fuel', v: number, lo: number, hi: number, text: string) =>
+        `<button data-o="${x.n}:${key}:${Math.max(lo, v - 1)}" ${v <= lo ? 'disabled' : ''} aria-label="${key}: one less">−</button><b>${text}</b><button data-o="${x.n}:${key}:${Math.min(hi, v + 1)}" ${v >= hi ? 'disabled' : ''} aria-label="${key}: one more">+</button>`;
+    return `<div class="ord">
+      <span>Lap</span><div class="tabs">${step('lap', lap, first, x.max, String(x.lap))}</div>
+      <span>Fuel</span><div class="tabs">${step('fuel', Math.floor(x.fuel), 1, tank, x.fuel >= tank ? 'full tank' : `${Math.floor(x.fuel)} laps`)}</div>
+      <span>Tyres</span><div class="tabs">${pick(x.n, 'tyres', undefined, !o.tyres, 'Auto')}${pick(x.n, 'tyres', 'keep', o.tyres === 'keep', 'Keep')}${[...slicks, 'wet'].map(t => pick(x.n, 'tyres', t, o.tyres === t, tName(t))).join('')}</div>
+      <span>Driver</span><div class="tabs">${pick(x.n, 'driver', undefined, o.driver === undefined, 'Auto')}${c.lineup.map((d, i) => pick(x.n, 'driver', i, o.driver === i, `${esc(d.n)} <small>${d.r}</small>`)).join('')}</div>
+      ${Object.keys(o).length ? `<span></span><div class="tabs"><button data-auto="${x.n}">Leave it to the team</button></div>` : ''}</div>`;
+  };
+  const rows = stops
+    .map(
+      x =>
+        rowHTML({
+          tag: Object.keys(x.order).length ? 't-amber' : 't-grey',
+          tg: 'L' + x.lap,
+          t: `${x.tyres ? tName(x.tyres) + ' tyres' : 'Same tyres'} · ${esc(c.lineup[x.driver].n)}`,
+          s: `${x.fuel >= tankOf(c) ? 'full tank' : `fuel for ${Math.floor(x.fuel)} laps`} · ${Object.keys(x.order).length ? 'your orders' : 'team’s choice'}`,
+          ps: '~' + sebClock(raceMs(x.t)).slice(0, 5),
+          sel: x.n === G.wallStop,
+          data: `data-stop="${x.n}" aria-expanded="${x.n === G.wallStop}"`
+        }) + (x === open ? edit(x) : '')
+    )
+    .join('');
+  const html =
+    header(
+      'BOX',
+      'Pit wall',
+      c.laps + ' L',
+      `${esc(drv(c).n)} · ${stintLaps(c)} laps into the stint · fuel for ${fuelLaps(c)} more`
+    ) +
+    `<div class="list">${
+      c.dnf
+        ? '<div class="grp">The car is out of the race.</div>'
+        : `<div class="grp">Pace</div>${paces}` +
+          (R.t < -FORM && slicks.length > 1
+            ? `<div class="grp">Tyres for the start</div><div class="tabs">${slicks.map(t => `<button data-start="${t}" class="${c.comp === t ? 'on' : ''}">${tName(t)}</button>`).join('')}</div>`
+            : '') +
+          `<div class="grp">Stops to the flag · tap one to change it · followed with the game closed too</div>` +
+          (bronze !== null && bronze < BRONZE_MIN
+            ? `<div class="hint"><b>BRONZE</b>${hm(bronze)} at the wheel by the flag: under 3 h costs 2 laps</div>`
+            : '') +
+          (rows || '<div class="grp">No more stops: fuel to the flag.</div>')
+    }</div><div class="ft"><button class="cta" id="bBox" ${c.dnf || c.pit > 0 || R.t < 0 ? 'disabled' : ''}>${
+      c.pit > 0 ? 'In the pits' : R.box ? 'Cancel the stop' : 'Box this lap'
+    }<small>${c.pit > 0 ? 'back on track shortly' : R.box ? 'the car comes in at the end of the lap' : 'stop now, with the first stop’s orders'}</small></button></div>`;
+  if (html === wallHTML && $('bBox')) return; // nothing new: rebuilding it would eat the clicks
+  setSide((wallHTML = html));
+  const on = (sel: string, f: (d: DOMStringMap) => void) =>
+    side.querySelectorAll<HTMLElement>(sel).forEach(
+      e =>
+        (e.onclick = () => {
+          f(e.dataset);
+          persistState();
+          renderRaceUI();
+        })
+    );
+  on('[data-pace]', d => (c.pace = d.pace!));
+  on('[data-start]', d => (c.comp = d.start!));
+  on('[data-stop]', d => (G.wallStop = G.wallStop === +d.stop! ? -1 : +d.stop!));
+  on('[data-auto]', d => delete R.plan![+d.auto!]);
+  on('[data-o]', d => {
+    const [n, key, v] = d.o!.split(':');
+    setOrder(R, +n, {[key]: v === '' ? undefined : key === 'tyres' ? v : +v});
+  });
+  $('bBox').onclick = () => {
+    if (R.box) delete R.box;
+    else R.box = {};
+    persistState();
+    renderRaceUI();
+  };
 }
 function renderBoard() {
   const side = $('side'),
@@ -1169,7 +1282,7 @@ function renderBoard() {
           tag: k.tag,
           tg: 'P' + (vs.indexOf(x) + 1),
           t: '#' + x.num + ' ' + esc(x.name),
-          s: `${x.preset}${x.dnf ? ' · retired' : x.pit > 0 ? ' · in the pits' : x.hold > 0 ? ' · incident' : ''}`,
+          s: `${x.preset} · ${x.wets ? 'wets' : TYRES[x.comp].n.toLowerCase()}${x.dnf ? ' · retired' : x.pit > 0 ? ' · in the pits' : x.hold > 0 ? ' · incident' : ''}`,
           p: x.laps + ' L',
           ps:
             x === lead ? 'leader' : gapL >= 1 ? '+' + Math.floor(gapL) + ' L' : '+' + Math.round(gapL * k.base) + ' s',
