@@ -128,7 +128,11 @@ export const chassisOf = (c: {cls: string; car: number}) => CHASSIS[c.cls][c.car
 export const TYRE_LIFE = 45, // laps of a set of slicks with the Balanced preset
   TYRE_DEG = 0.0006, // pace loss per lap of tyre use
   FAIL_PER_LAP = 0.0002, // terminal failure per lap (Balanced)
-  CAUTION_PACE = 1.7; // lap time behind the safety car, × class base
+  SC_LAP = 220, // lap time of the safety car, seconds (about 100 km/h)
+  SC_CATCH = 1.15, // lap time of a car catching its queue, × class base
+  SC_GAP = 0.0025, // laps between two cars in the queue
+  SC_WAVE = 240, // seconds from the start until the lapped cars ahead of their class leader are waved round
+  SC_SAVE = 42; // seconds a stop behind the safety car saves: 65 % of the pit lane (measured: sim --yellow, 43 ± 10)
 /** How dark it is at an hour of the day at the circuit, 0-1; over 0.5 counts as night driving. */
 export const nightF = (h: number) => (h >= 18.6 || h < 6.3 ? 1 : h > 17.4 ? (h - 17.4) / 1.2 : h < 7.3 ? 7.3 - h : 0);
 /** The pace the pit wall asks for: lap time ×, fuel and tyre use ×, driver errors × and failures ×. */
