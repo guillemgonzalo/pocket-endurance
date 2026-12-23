@@ -1,5 +1,14 @@
 [
   {
+    "v": "2026-12-23.2",
+    "changes": [
+      "The truck's trip is smooth: it follows an even curve along the road, without jerks or freezes while the map loads",
+      "Traffic keeps its distance, changes lanes, gives way at junctions and drives on from road to road, spread evenly",
+      "Roads that go under the ground have an open cut with walls and a tunnel mouth",
+      "Each road is one continuous line, without joints"
+    ]
+  },
+  {
     "v": "2026-12-23.1",
     "changes": [
       "Bridges on the 3D map are solid: decks with railings and pillars, smooth ramps and one road clear over another",
