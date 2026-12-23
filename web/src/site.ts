@@ -110,6 +110,7 @@ type Pin = LatLon & {cls: string; text: string; up?: number}; // (up: units over
     view frames (units), labels, a road route, the team's facilities (hq) and whether a tap places them. */
 type View = LatLon & {
   key: string;
+  leg?: string; // a flight's, the same through all its stretches
   n: string;
   cc: string;
   ap: string;
@@ -158,12 +159,17 @@ function view(): View {
             (at < fl.S
               ? at
               : fl.S + Math.min(tx.len - tx.pre - fl.S, Math.max(0, sec - fl.ts[fl.ts.length - 1]) * TAXI)),
-      s = Math.floor(at / 1000 / FLY_KM),
-      c = flightAt(fl, Math.min(fl.S, (s + 0.5) * FLY_KM * 1000)),
+      // its stretches: the first and last ones centred on their airports, the others on their middle
+      n = Math.max(1, Math.round(fl.S / 1000 / FLY_KM)),
+      s = Math.min(n - 1, Math.floor((at / fl.S) * n)),
+      c = n > 1 && s === 0 ? f : n > 1 && s === n - 1 ? t : flightAt(fl, ((s + 0.5) / n) * fl.S),
+      leg = `fly:${k.i}:${f.ap}:${t.ap}`,
       end = at < fl.S / 2 ? f : t;
     return {
-      key: `fly:${k.i}:${f.ap}:${t.ap}:${s}`,
-      ...c,
+      key: `${leg}:${s}`,
+      leg,
+      lat: c.lat,
+      lon: c.lon,
       n: `${f.ap} → ${t.ap}`,
       cc: end.cc,
       ap: end.ap!,
@@ -570,8 +576,9 @@ export const siteView = () =>
   !!save.base &&
   ((G.phase === 'paddock' && G.step === 'base' && G.site) ||
     (G.phase === 'trip' && (G.stop || (G.tripMap === '3d' && !!tripLeg()))));
-const FLY_KM = 300,
-  HIGH_M = 2500; // a plane above this (m over its airports) loads no chunks // a flight's map: a new centre every FLY_KM km (the flat map's stretch stays small)
+/** A flight's map gets a new centre about every FLY_KM km; a plane above HIGH_M (m over its airports) loads no chunks. */
+const FLY_KM = 100,
+  HIGH_M = 2500;
 /** The airports' heights, m (apLevel: the median of the relief along their runways), once known. */
 const apElev = new Map<string, number>();
 function elevOf(code: string, at: LatLon) {
@@ -585,7 +592,7 @@ function elevOf(code: string, at: LatLon) {
 /** The map's key and name (the loading screen). */
 export const siteSpot = () => {
   const v = view();
-  return {key: v.key, n: v.n};
+  return {key: `${v.leg || v.key}#${starts}`, n: v.n};
 };
 
 /** Lit per face (flat shading; Lambert lights per vertex here), no shine: the ground, its draped shapes and the
@@ -894,7 +901,7 @@ const LAMPS: Record<
 export const FLY_CAMS = ['chase', 'side', 'tower', 'cockpit'] as const;
 export let flyCam: (typeof FLY_CAMS)[number] = 'chase';
 export const nextFlyCam = () => (flyCam = FLY_CAMS[(FLY_CAMS.indexOf(flyCam) + 1) % FLY_CAMS.length]);
-/** The real weather where the map is (Open-Meteo, at its centre: a flight's map moves every FLY_KM): cloud cover low
+/** The real weather where the map is (Open-Meteo, at its centre; on a flight every SKY_KM along it): cloud cover low
     and mid (0-1) and rain or snow (mm/h). Flights fly through low-poly clouds (two layers, as many as the cover says;
     over a city they would hide the map); rain or snow falls around the camera (under the clouds); an overcast sky
     is greyer. */
@@ -916,14 +923,17 @@ function skyOf(at: LatLon) {
           snow: d.current.snowfall > 0
         })
       )
-      .catch(() => skies.set(key, {low: 0, mid: 0, wet: 0, snow: false})); // (no network: clear)
+      .catch(() => setTimeout(() => skies.delete(key), 60000)); // (no network: as it was; asked again in a minute)
   }
   const w = skies.get(key);
   return w === 'wait' ? undefined : w;
 }
-const CLOUD_M = [1500, 4500], // the layers' height over the map's centre, m
+const SKY_KM = 50,
+  CLOUD_M = [1500, 4500], // the layers' height over the ground (on a flight, over its airports' level), m
+  CELL = 120, // a cloud cell's side, units
+  CELLS = 27, // cells with clouds around the plane: out to where the fog hides them
   cloudMat = new THREE.MeshLambertMaterial({color: 0xf4f6f8}),
-  clouds = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), cloudMat, 3000),
+  clouds = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), cloudMat, 5000),
   DROPS = 4000,
   dropGeo = new THREE.BufferGeometry().setAttribute(
     'position',
@@ -936,42 +946,67 @@ const CLOUD_M = [1500, 4500], // the layers' height over the map's centre, m
 clouds.castShadow = true;
 clouds.frustumCulled = false; // (spread over the whole map)
 drops.frustumCulled = false;
-let skyFor = '',
+let wxOn = false, // the first weather is in
   wx: Sky = {low: 0, mid: 0, wet: 0, snow: false},
-  cloudY = [0, 0];
-/** The clouds of a flight's map, once its weather and first chunks are in: a puff (squashed icosahedron, 40-120 m
-    wide... ×10) in each 1.2 km cell that the layer's cover picks, at random. */
-function weather(v: View) {
-  if (skyFor === v.key || !ready) return;
-  const w = skyOf(v);
-  if (!w) return;
-  skyFor = v.key;
-  wx = w;
+  cloudY = 0, // the low layer's height, units
+  cloudsAt = ''; // the plane's cell and the cover the clouds were laid for
+/** The weather on the map, easing over ~20 s to what it is where the plane is now, and the clouds of a flight around
+    the plane: a puff (squashed icosahedron) in each 1.2 km cell that the layer's cover picks, at random. The cells are
+    the clouds mesh's own, which recentre() moves with the land: a cloud stays where it is while the plane passes. */
+function weather(v: View, dt: number) {
+  if (!ready) return;
+  const s = v.fly ? Math.max(0, v.follow! * v.len! - v.pre!) : 0,
+    q = SKY_KM * 1000,
+    w = skyOf(v.fly ? flightAt(v.fly, Math.min(v.fly.S, (Math.floor(s / q) + 0.5) * q)) : v);
+  if (w) {
+    const e = wxOn ? 1 - Math.exp(-dt / 7) : 1,
+      to = (a: number, b: number) => a + (b - a) * e;
+    wx = {low: to(wx.low, w.low), mid: to(wx.mid, w.mid), wet: to(wx.wet, w.wet), snow: w.snow};
+    wxOn = true;
+  }
+  let y0 = yAt(0, 0);
+  if (v.fly) {
+    // over the level of the airports, from one's to the other's along the way
+    const [a, b] = [v.fly.f, v.fly.t].map(a => ((Math.max(0, elevOf(a.ap!, a)) - low) / M) * RELIEF);
+    if (isNaN(a + b)) return;
+    y0 = a + (b - a) * clamp(s / v.fly.S, 0, 1);
+  }
+  cloudY = y0 + CLOUD_M[0] / M;
+  clouds.visible = !!v.fly;
+  if (!v.fly) return;
+  clouds.position.y = y0;
+  const ci = Math.round((O.x - clouds.position.x) / clouds.scale.x / CELL),
+    cj = Math.round((O.z - clouds.position.z) / CELL),
+    at = [ci >> 1, cj >> 1, Math.round(wx.low * 50), Math.round(wx.mid * 50)].join();
+  if (at === cloudsAt) return;
+  cloudsAt = at;
   let n = 0;
   const m = new THREE.Matrix4(),
-    q = new THREE.Quaternion(),
-    y0 = yAt(0, 0);
-  cloudY = CLOUD_M.map(h => y0 + h / M);
-  if (v.fly)
-    for (const [L, cover] of [w.low, w.mid].entries())
-      for (let i = -25; i < 25; i++)
-        for (let j = -25; j < 25; j++) {
-          const r = (k: number) => hash(i * 977 + j * 131 + L * 71, k);
-          if (r(0) > cover || n >= 3000) continue;
-          const sz = 40 + r(1) * 80;
-          m.compose(
-            new THREE.Vector3((i + r(2)) * 120, cloudY[L] + r(3) * 20, (j + r(4)) * 120),
-            q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r(5) * 6.3),
-            new THREE.Vector3(sz, sz * 0.3, sz * 0.7)
-          );
-          clouds.setMatrixAt(n++, m);
-        }
+    p = new THREE.Vector3(),
+    sc = new THREE.Vector3(),
+    up = new THREE.Vector3(0, 1, 0),
+    qt = new THREE.Quaternion();
+  for (const [L, cover] of [wx.low, wx.mid].entries())
+    for (let i = ci - CELLS; i <= ci + CELLS; i++)
+      for (let j = cj - CELLS; j <= cj + CELLS; j++) {
+        if (Math.hypot(i - ci, j - cj) > CELLS) continue;
+        const r = (k: number) => hash(i * 977 + j * 131 + L * 71, k),
+          full = clamp((cover - r(0)) * 10, 0, 1); // (as the cover changes they grow and shrink)
+        if (!full || n >= 5000) continue;
+        const sz = (40 + r(1) * 80) * full;
+        m.compose(
+          p.set((i + r(2)) * CELL, CLOUD_M[L] / M + r(3) * 20, (j + r(4)) * CELL),
+          qt.setFromAxisAngle(up, r(5) * 6.3),
+          sc.set(sz, sz * 0.3, sz * 0.7)
+        );
+        clouds.setMatrixAt(n++, m);
+      }
   clouds.count = n;
   clouds.instanceMatrix.needsUpdate = true;
 }
 /** Rain (or snow) around the camera: streaks in a box that moves with it, falling (slower and short for snow). */
 function rain(dt: number) {
-  const on = wx.wet > 0.1 && cam.position.y < cloudY[0];
+  const on = wx.wet > 0.1 && cam.position.y < cloudY;
   drops.visible = on;
   if (!on) return;
   const a = dropGeo.attributes.position as THREE.BufferAttribute,
@@ -1334,6 +1369,8 @@ scene.add(sun, sun.target, hemi, dome, floor, hq, ghost, truck, loader, routeMes
 scene.fog = fog;
 
 let city = '', // the city the chunks belong to
+  starts = 0, // maps opened (each one has its loading screen)
+  moving = false, // recentring
   starting = false,
   ready = false, // the chunks in the first view are in: the far land starts
   shown = false, // and the far land in it too: the loading screen goes
@@ -1538,7 +1575,10 @@ function clearLot(only?: Chunk) {
   }
 }
 
-export const siteReady = () => shown && city === view().key;
+export const siteReady = () => {
+  const v = view();
+  return shown && (city === v.key || (!!v.leg && cur?.leg === v.leg)); // (a flight goes on while its map recentres)
+};
 
 /** In the camera's frame (last frame's matrices): a chunk or far tile at zoom z, from the ground to 60 units up. */
 const frust = new THREE.Frustum(),
@@ -1549,7 +1589,7 @@ const frust = new THREE.Frustum(),
     const N = 2 ** z,
       [x0, z0] = mXZ(tx / N, ty / N),
       [x1, z1] = mXZ((tx + 1) / N, (ty + 1) / N);
-    box.min.set(Math.min(x0, x1), -1, Math.min(z0, z1));
+    box.min.set(Math.min(x0, x1), Math.min(0, bottom) - 1, Math.min(z0, z1));
     box.max.set(Math.max(x0, x1), 60, Math.max(z0, z1));
     return frust.intersectsBox(box);
   };
@@ -4112,7 +4152,49 @@ async function loadFar(c: Chunk) {
   c.Y = h.map(e => ((Math.max(0, e) - low) / M) * RELIEF);
   c.objs = [ground(c, texOf(pt))];
   scene.add(...c.objs);
-  if (bare) setTimeout(() => !c.gone && key === city && drop(`${c.tx},${c.ty}`, c), 20000);
+  for (const y of c.Y) bottom = Math.min(bottom, y);
+  if (bare) setTimeout(() => !c.gone && drop(`${c.tx},${c.ty}`, c), 20000);
+}
+
+/** A flight's next stretch: the map's centre moves on, the land in sight, the clouds and the camera stay (moved to the
+    new centre's coordinates: x' = k·x + dx, as the map is flat; heights from its own lowest land). Always up high
+    (stretches end far from the airports), so there are no chunks to keep. */
+async function recentre(v: View) {
+  const key = city;
+  moving = true;
+  const [gx, gy] = llM(v.lat, v.lon),
+    h = await elevation(Math.floor(gx * NZ), Math.floor(gy * NZ), true);
+  moving = false;
+  if (city !== key) return; // (another map meanwhile)
+  for (const m of [chunks, stash]) for (const [k, c] of m) drop(k, c);
+  for (const [k, c] of lands) if (!c.Y) drop(k, c); // on their way: asked again
+  for (const m of [tiles, grounds, bytes, levels, fails, ffails]) m.clear();
+  loading = floading = 0;
+  const was = {...ctr, c: cosC(), low};
+  city = v.key;
+  cur = v;
+  ctr = {lat: v.lat, lon: v.lon};
+  ap = {code: v.ap, ...(apLL(v.ap) || ctr)};
+  low = Math.min(...h.map(e => Math.max(0, e)));
+  parked.clear();
+  parkedFor = '';
+  const k = cosC() / was.c,
+    [dx, dz] = toXZ(was.lat, was.lon),
+    dy = ((was.low - low) / M) * RELIEF,
+    move = (o: {x: number; z: number}) => ((o.x = o.x * k + dx), (o.z += dz));
+  bottom = 0;
+  for (const c of lands.values()) {
+    c.Y = c.Y!.map(y => y + dy);
+    for (const y of c.Y) bottom = Math.min(bottom, y);
+    for (const o of c.objs) {
+      move(o.position);
+      o.position.y += dy;
+      o.scale.x *= k;
+    }
+  }
+  move(clouds.position);
+  clouds.scale.x *= k;
+  move(O);
 }
 
 /** A new city: drop everything and start again around it. */
@@ -4120,6 +4202,7 @@ async function start() {
   const v = view(),
     key = v.key;
   starting = true;
+  starts++;
   turn = v.hq?.rot || 0;
   siteMsg = '';
   for (const [k, c] of chunks) drop(k, c);
@@ -4136,8 +4219,11 @@ async function start() {
   city = key;
   cur = v;
   parked.clear();
-  parkedFor = skyFor = '';
+  parkedFor = cloudsAt = '';
   clouds.count = 0;
+  clouds.position.set(0, 0, 0);
+  clouds.scale.x = 1;
+  wxOn = false;
   wx = {low: 0, mid: 0, wet: 0, snow: false};
   ready = shown = false;
   loading = 0;
@@ -4440,7 +4526,14 @@ function fromStand(pts: number[][], at?: LatLon) {
 
 export function frameSite() {
   const v = view();
-  if (v.key !== city) start();
+  if (v.key !== city) {
+    // a flight's next stretch, unless the plane has leapt past the land loaded (a tab left in the background)
+    const p = v.fly ? flightAt(v.fly, flightNow()!.s) : v,
+      [x, z] = toXZ(p.lat, p.lon);
+    if (v.leg && v.leg === cur?.leg && shown && Math.hypot(x - O.x, z - O.z) < FAR) {
+      if (!moving) recentre(v);
+    } else start();
+  }
   // the city's own time of day (solar time from its longitude)
   const hr = (((Date.now() / 3.6e6 + v.lon / 15) % 24) + 24) % 24,
     night = clamp(nightF(hr), 0, 1),
@@ -4473,7 +4566,7 @@ export function frameSite() {
   plane.visible = v.follow !== undefined && (!!v.fly || !!v.parked);
   if (plane.visible) pickPlane();
   park(v);
-  weather(v);
+  weather(v, dt);
   rain(dt);
   loader.visible = false; // (customs only, below)
   if (v.follow === undefined) ahead = null;
