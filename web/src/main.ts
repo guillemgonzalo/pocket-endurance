@@ -409,7 +409,7 @@ function restore() {
   if (st.R) for (const c of st.R.cars) c.preset = PRESETS[c.preset] ? c.preset : OLD[c.preset] || 'Balanced';
   if (g.phase === 'race' && st.R) {
     setR(st.R);
-    R.me = R.cars.find((c: any) => c.me);
+    R.me = R.cars.find(c => c.me)!;
     G.phase = 'race';
     G.view = 'track';
     setCatchup(true);
@@ -422,7 +422,7 @@ function restore() {
     }
   } else if (g.phase === 'results' && st.R) {
     setR(st.R);
-    R.me = R.cars.find((c: any) => c.me);
+    R.me = R.cars.find(c => c.me)!;
     G.phase = 'results';
     G.cam = 'aerial';
   } else if ((g.phase === 'trip' || g.phase === 'arrived') && g.trip && G.trans) {

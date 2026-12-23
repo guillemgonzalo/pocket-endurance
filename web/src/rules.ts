@@ -129,6 +129,8 @@ export const TYRE_LIFE = 45, // laps of a set of slicks with the Balanced preset
   TYRE_DEG = 0.0006, // pace loss per lap of tyre use
   FAIL_PER_LAP = 0.0002, // terminal failure per lap (Balanced)
   CAUTION_PACE = 1.7; // lap time behind the safety car, × class base
+/** How dark it is at an hour of the day at the circuit, 0-1; over 0.5 counts as night driving. */
+export const nightF = (h: number) => (h >= 18.6 || h < 6.3 ? 1 : h > 17.4 ? (h - 17.4) / 1.2 : h < 7.3 ? 7.3 - h : 0);
 /** Seconds lost in a stop: pit lane (cheaper under yellow) + fuel, and tyres, driver change and repairs if done. */
 export const pitTime = (yellow: boolean, tyres: boolean, change: boolean, repair: boolean) =>
   65 * (yellow ? 0.35 : 1) + 30 + (tyres ? 15 : 0) + (change ? 5 : 0) + (repair ? 90 : 0);

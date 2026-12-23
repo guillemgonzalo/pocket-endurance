@@ -1065,7 +1065,7 @@ export function renderRaceUI() {
     st = standings(c.cls),
     pos = st.indexOf(c) + 1,
     tank = tankOf(c);
-  const y = cautionAt(R.t) >= 0,
+  const y = cautionAt(R.t),
     rain = raining(R.t),
     left = RACE - R.t;
   const prize = prizeFor(pos, c.dnf, c.cls)[0];
