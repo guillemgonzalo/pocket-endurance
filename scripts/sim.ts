@@ -9,9 +9,22 @@
    npm run sim -- --seed 7         reproducible race
    npm run sim -- --options 150    effect of each option and of deciding well
    npm run sim -- --rain 150       seconds won and lost by fitting wets before the rain
+   npm run sim -- --yellow 300     seconds won by stopping behind the safety car, by fuel used
    npm run sim -- --plans 150      effect of each pace and tyre, in GTP and GTD */
 import {CHASSIS, CLASSES, PACES, PRESETS, RAT, nightF, prizeFor, tyresOf} from '../web/src/rules.ts';
-import {fuelLaps, newRace, order, revive, setOrder, stepRace, type Car, type Host, type Race} from '../web/src/race.ts';
+import {
+  fuelLaps,
+  newRace,
+  order,
+  revive,
+  setOrder,
+  stepRace,
+  tankOf,
+  yellowAt,
+  type Car,
+  type Host,
+  type Race
+} from '../web/src/race.ts';
 
 const POLICIES = ['safe', 'aggressive', 'smart', 'tyres', 'damage', 'rain', 'yellow', 'lasthour'];
 const START_H = 10 + 10 / 60, // Sebring hour at the green flag
@@ -118,6 +131,28 @@ function checkOrders() {
   if (!(old.me.dist > 0)) throw new Error('An old save does not race');
 }
 
+/** Safety cars come from incidents, and the field is in one queue behind them when they go in. */
+function checkQueue() {
+  const causes: string[] = [],
+    host: Host = {
+      ask: (_, q, cb) => cb(q.b ? 'b' : 'a'),
+      log: s => s.startsWith('Safety car: ') && causes.push(s),
+      night: t => t > 28000
+    },
+    lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r})),
+    R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 2, 7);
+  if (R.caut.length) throw new Error('Safety cars drawn before the start');
+  const spread: number[] = [];
+  while (!R.done) {
+    stepRace(R, STEP, host);
+    if (!yellowAt(R, R.t) || yellowAt(R, R.t + STEP)) continue;
+    const gaps = R.cars.filter(c => !c.dnf && !c.pit).map(c => (((R.sc! - c.dist) % 1) + 1) % 1);
+    spread.push(gaps.sort((a, b) => a - b)[Math.floor(gaps.length * 0.8)]);
+  }
+  if (!spread.length || causes.length !== R.caut.length) throw new Error('A safety car without a cause');
+  if (mean(spread) > 0.35) throw new Error(`The field does not bunch up: 80% of it in ${mean(spread)} laps`);
+}
+
 /** The alerts are worth answering: few of them, and choosing by the numbers they show beats never answering. */
 function checkAnswers() {
   const run = (policy: string) => Array.from({length: 30}, (_, s) => race(s, 'Balanced', policy)),
@@ -132,6 +167,7 @@ function checkAnswers() {
 function monteCarlo(runs: number) {
   checkSeed();
   checkOrders();
+  checkQueue();
   checkAnswers();
   console.log(`Monte Carlo: ${runs} races per configuration\n`);
   const cautions: number[] = [],
@@ -246,6 +282,49 @@ function rainStops(runs: number) {
   console.log(`Wets at the alert: ${mean(win).toFixed(0)} s if it rains, ${mean(lose).toFixed(0)} s if not`);
 }
 
+/** Stopping at the safety car alert against staying out, from the same moment of the same race. */
+function yellowStops(runs: number) {
+  const night = (t: number) => nightF((START_H + t / 3600) % 24) > 0.5,
+    won: Record<string, number[]> = {},
+    lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r}));
+  for (let s = arg('seed', 0), end = s + runs; s < end; s++) {
+    let R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 2, s),
+      seen = 0,
+      fork = '',
+      used = 0;
+    const run = (race: Race) => {
+      R = race;
+      R.me = R.cars.find(c => c.me)!;
+      const host: Host = {
+        ask: (id, q, cb) => {
+          if (id === 'yellow' && !fork && ++seen > s % 3) {
+            fork = JSON.stringify({...R, me: undefined});
+            used = R.me.fuel / tankOf(R.me);
+          }
+          cb(q.b ? 'b' : 'a');
+        },
+        log: () => {},
+        night
+      };
+      while (!R.done) stepRace(R, STEP, host);
+      return R.me.dnf ? NaN : (R.me.laps + R.me.dist) * CLASSES.GTD.base;
+    };
+    const stay = run(R);
+    if (!fork) continue;
+    const d = run({...JSON.parse(fork), box: {}}) - stay;
+    if (d) (won[(Math.floor(used * 10) / 10).toFixed(1)] ||= []).push(d);
+  }
+  let save: number[] = [];
+  for (const [k, v] of Object.entries(won).sort()) {
+    console.log(`  ${k} of the tank used: ${mean(v).toFixed(0).padStart(4)} s won by stopping (${v.length} stops)`);
+    save = save.concat(v.map(x => x + 65 * (0.95 - Number(k))));
+  }
+  const m = mean(save);
+  console.log(
+    `Saved by a stop then: ${m.toFixed(0)} s ± ${Math.sqrt(mean(save.map(x => (x - m) ** 2)) / save.length).toFixed(0)}`
+  );
+}
+
 const arg = (k: string, d: number) => {
   const i = process.argv.indexOf('--' + k);
   return i > 0 ? Number(process.argv[i + 1]) : d;
@@ -253,5 +332,6 @@ const arg = (k: string, d: number) => {
 if (arg('options', 0)) options(arg('options', 0));
 else if (arg('plans', 0)) plans(arg('plans', 0));
 else if (arg('rain', 0)) rainStops(arg('rain', 0));
+else if (arg('yellow', 0)) yellowStops(arg('yellow', 0));
 else if (arg('runs', 0)) monteCarlo(arg('runs', 0));
 else single(arg('seed', 1));

@@ -1,5 +1,13 @@
 [
   {
+    "v": "2026-12-24.1",
+    "changes": [
+      "Safety cars now have a cause: a car in the wall or stopped on track, and the radio says which one",
+      "The field queues up behind the safety car, so gaps close, and lapped cars are waved round",
+      "With half the tank used or more, the team stops by itself under yellow; below that it asks you"
+    ]
+  },
+  {
     "v": "2026-12-23.8",
     "changes": [
       "Fewer radio calls, and all of them matter: about 5 a race instead of 24",

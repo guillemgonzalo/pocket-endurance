@@ -2,7 +2,6 @@
    No DOM and no imports but the rules: Node runs this file as is. Everything random comes from `rnd(R)`, whose state is
    saved with the race, so the same seed, steps and answers always give the same race. */
 import {
-  CAUTION_PACE,
   CHASSIS,
   CLASSES,
   FAIL_PER_LAP,
@@ -16,6 +15,11 @@ import {
   RAIN_WIN,
   RAT,
   REPAIR,
+  SC_CATCH,
+  SC_GAP,
+  SC_LAP,
+  SC_SAVE,
+  SC_WAVE,
   TYRE_DEG,
   TYRE_LIFE,
   TYRES,
@@ -93,6 +97,7 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         pace: 'normal',
         out: 0, // laps done when it last left the pits
         run: 0, // stints in a row of the driver before this one
+        wave: false, // waved past the safety car, on its way round to the back of the queue
         driveT: [0, 0, 0],
         cont: 0,
         driver: 0
@@ -116,7 +121,8 @@ export type Race = {
   me: Car;
   rain: number[][]; // [from, to]
   warns: number[][]; // rain alerts, [time, chance of rain 0-1]
-  caut: number[][]; // safety cars, [from, to]
+  caut: number[][]; // safety cars so far, [from, to]
+  sc?: number; // where the safety car is, in laps
   asked: {tyres?: boolean}; // alerts already given this stint
   kit: number; // repairs left
   plan?: Record<number, Order>; // the player's orders by stop number (0 = the first)
@@ -129,25 +135,18 @@ export const FORM = 240,
 
 const WARN = 600; // the radar sees the rain 10 minutes ahead
 
-/** A new race on the grid: its cars, weather and safety cars. */
+/** A new race on the grid: its cars and weather. */
 export function newRace(entry: Entry, teams: string[], kit: number, seed: number): Race {
   const R = {seed: seed >>> 0} as Race,
     r = () => rnd(R),
     rain: number[][] = [],
-    warns: number[][] = [],
-    caut: number[][] = [];
+    warns: number[][] = [];
   if (r() < 0.55) {
     // a shower on the radar: it comes as often as the alert says (rain in about 35 % of the races)
     const s = (4 + r() * 5) * 3600,
       p = 0.4 + Math.round(r() * 5) / 10;
     warns.push([s - WARN, p]);
     if (r() < p) rain.push([s, s + (30 + r() * 60) * 60]);
-  }
-  let t = (-Math.log(1 - r()) / 0.7) * 3600; // 0.7 safety cars per hour
-  while (t < RACE) {
-    const d = (8 + r() * 7) * 60;
-    caut.push([t, t + d]);
-    t += d - (Math.log(1 - r()) / 0.7) * 3600;
   }
   const cars = makeCars(entry, teams, r);
   return Object.assign(R, {
@@ -156,7 +155,7 @@ export function newRace(entry: Entry, teams: string[], kit: number, seed: number
     me: cars.find(c => c.me)!,
     rain,
     warns,
-    caut,
+    caut: [],
     asked: {},
     kit,
     done: false
@@ -170,6 +169,8 @@ const paceOf = (c: Car) => PACES[c.pace];
 /** Fills in what a race saved by an older version of the game lacks. */
 export function revive(R: Race) {
   R.warns = R.warns.map(w => (typeof w === 'number' ? [w, 0.6] : w));
+  R.caut = R.caut.filter(([a]) => a <= R.t); // they used to be drawn before the start
+  if (yellowAt(R, R.t)) R.sc ??= leadAt(R);
   for (const c of R.cars) {
     c.comp ??= tyresOf(c.cls)[tyresOf(c.cls).length >> 1];
     c.pace ??= 'normal';
@@ -199,7 +200,7 @@ function lapTime(R: Race, c: Car, H: Host) {
     p = PRESETS[c.preset],
     h = chassisOf(c),
     rain = rainAt(R, R.t);
-  if (yellowAt(R, R.t)) return k.base * CAUTION_PACE;
+  if (yellowAt(R, R.t)) return k.base * SC_CATCH; // until it reaches the queue (stepRace)
   let l =
     k.base *
     RAT[drv(c).r].pace *
@@ -358,8 +359,10 @@ function onLap(R: Race, c: Car, H: Host) {
   const err = RAT[drv(c).r].err * (rain && !c.wets ? 4 : 1) * (H.night(R.t) ? 1.3 : 1) * c.tired * paceOf(c).err;
   if (!y && r() < err) {
     c.hold += 8 + r() * 12;
-    if (r() < 0.1) damageEvt(R, c, H, 'Driver error: hit a wall');
-    else if (c.me) H.log('Spin: you lose a few seconds.');
+    if (r() < 0.1) {
+      damageEvt(R, c, H, 'Driver error: hit a wall');
+      caution(R, c, 'hit a wall', H);
+    } else if (c.me) H.log('Spin: you lose a few seconds.');
   }
   if (c.preset === 'Speed' && r() < 0.0005) damageEvt(R, c, H, 'The bumps damage the suspension');
   if (c.tyre > lifeOf(c) && r() < 0.01) {
@@ -371,6 +374,7 @@ function onLap(R: Race, c: Car, H: Host) {
     c.dnf = true;
     if (c.me) H.log('Major failure: retired.');
     else if (r() < 0.5) H.log(`#${c.num} (${c.cls}) retires.`);
+    caution(R, c, 'stopped on track', H);
     return;
   }
   const tank = tankOf(c),
@@ -406,6 +410,17 @@ function onLap(R: Race, c: Car, H: Host) {
     );
   }
   if (stop) doPit(R, c, H);
+}
+/** Just ahead of the race leader, where the safety car joins. */
+const leadAt = (R: Race) => Math.max(...R.cars.filter(c => !c.dnf).map(c => c.laps + c.dist), 0) + 0.02;
+/** Laps from a car forward to the safety car, 0-1. */
+const behind = (R: Race, c: Car) => (((R.sc! - c.dist) % 1) + 1) % 1;
+/** A car in trouble brings out the safety car. */
+function caution(R: Race, c: Car, what: string, H: Host) {
+  if (yellowAt(R, R.t)) return;
+  R.caut.push([R.t, R.t + (8 + rnd(R) * 7) * 60]);
+  R.sc = leadAt(R);
+  H.log(`Safety car: ${c.me ? 'your car' : `#${c.num} (${c.cls})`} ${what}.`);
 }
 function damageEvt(R: Race, c: Car, H: Host, why: string) {
   const had = c.damage;
@@ -452,30 +467,28 @@ function globalEvents(R: Race, prev: number, H: Host) {
   for (const [a] of R.rain) if (a > prev && a <= R.t) H.log('It starts to rain.');
   for (const [a] of R.caut)
     if (a > prev && a <= R.t) {
-      H.log('Safety car on track.');
       const stint = c.stint,
         used = c.fuel / tankOf(c);
-      if (c.dnf || c.pit || R.box || used < 0.2 || canFinish(R, c)) continue;
-      if (used >= 0.7) {
+      if (c.dnf || c.pit || R.box || used < 0.1 || canFinish(R, c)) continue;
+      if (used >= 0.5) {
         R.box = {}; // nothing to think about: the pit wall can still cancel it
         H.log('The stop was near: the team calls the car in.');
         continue;
       }
       const lane = pitTime(false, 0, false, false, false),
-        saved = Math.round(lane - pitTime(true, 0, false, false, false)),
         last = lapsTo(R, c) <= tankOf(c), // a full tank now reaches the flag: no lap of it is wasted
         waste = last ? 0 : Math.round(lane * (1 - used)); // share of a normal stop thrown away
       H.ask(
         'yellow',
         {
           title: 'Safety car',
-          text: `A stop now is ${saved} s cheaper, but there is fuel for ${fuelLaps(c)} more laps.`,
+          text: `A stop now is ${SC_SAVE} s cheaper, but there is fuel for ${fuelLaps(c)} more laps.`,
           a: {
             t: 'Pit this lap',
             d:
-              `Save ${saved} s · ` +
+              `Save ${SC_SAVE} s · ` +
               (last ? 'a full tank reaches the flag' : `stopping early costs about ${waste} s later`),
-            s: waste - saved
+            s: waste - SC_SAVE
           },
           b: {t: 'Stay out', d: `Normal stop in ${fuelLaps(c)} laps, as planned`, s: 0}
         },
@@ -525,7 +538,10 @@ export function stepRace(R: Race, dt: number, H: Host) {
   }
   const prev = R.t;
   R.t = Math.min(RACE, R.t + dt);
-  for (const c of R.cars) {
+  // behind the safety car nobody overtakes: each car closes up to the one ahead, from the front of the queue back
+  const sc = yellowAt(R, R.t) ? dt / SC_LAP : 0;
+  let last = 0; // laps behind the safety car of the last car moved
+  for (const c of sc ? [...R.cars].sort((a, b) => behind(R, a) - behind(R, b)) : R.cars) {
     if (c.dnf) continue;
     // standing still first (pits, then a spin); what is left of the step is driven, so long steps cost no extra time
     let d = R.t - prev;
@@ -535,13 +551,30 @@ export function stepRace(R: Race, dt: number, H: Host) {
       d -= used;
     }
     if (d <= 0) continue;
-    c.dist += d / lapTime(R, c, H);
+    let go = d / lapTime(R, c, H);
+    if (sc) {
+      const gap = behind(R, c) + sc;
+      if (c.wave) c.wave = gap > go;
+      else {
+        go = Math.min(go, Math.max(0, gap - last - SC_GAP));
+        last = gap - go;
+      }
+    } else c.wave = false;
+    c.dist += go;
     c.cont += d;
     c.driveT[c.driver] += d;
     while (c.dist >= 1 && !c.dnf) {
       c.dist -= 1;
       onLap(R, c, H);
     }
+  }
+  if (sc) {
+    R.sc! += sc;
+    if (R.caut.some(([a]) => prev < a + SC_WAVE && R.t >= a + SC_WAVE))
+      for (const cls of Object.keys(CLASSES)) {
+        const [lead, ...rest] = order(R, cls).filter(c => !c.dnf);
+        for (const c of rest) c.wave = behind(R, c) < behind(R, lead);
+      }
   }
   globalEvents(R, prev, H);
   if (R.t >= RACE) finish(R);
