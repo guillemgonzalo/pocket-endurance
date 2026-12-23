@@ -8,3 +8,5 @@ _to_delete/
 CLAUDE.md
 .claude/
 dist/
+graphify-out/
+.graphifyignore
