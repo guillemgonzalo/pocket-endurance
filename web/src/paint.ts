@@ -100,16 +100,16 @@ export const M = 10, // metres per scene unit
   roadW = (p: Feat['p']) => (p.subclass === 'link' ? LINKW : ROADW[String(p.class)]),
   MAIN = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'], // streetlights
   HIGHWAY = '#6e6a62',
-  // traffic: one car per this many metres of road, each way
+  // traffic: one car per this many metres of road
   CARS: Record<string, number> = {
-    motorway: 45,
-    trunk: 55,
-    primary: 70,
-    secondary: 100,
-    tertiary: 150,
-    residential: 300,
-    unclassified: 300,
-    unknown: 400
+    motorway: 110,
+    trunk: 110,
+    primary: 110,
+    secondary: 130,
+    tertiary: 160,
+    residential: 220,
+    unclassified: 220,
+    unknown: 300
   },
   CARC = [0xe4e4e4, 0x2a2c30, 0xb83a32, 0x3a64b0, 0xa0a6ae, 0xe2c044, 0x4a7a4a, 0xf2f2ee],
   // countries that drive on the left
