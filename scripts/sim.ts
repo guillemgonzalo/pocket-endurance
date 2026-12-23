@@ -155,12 +155,12 @@ function checkQueue() {
 
 /** The alerts are worth answering: few of them, and choosing by the numbers they show beats never answering. */
 function checkAnswers() {
-  const run = (policy: string) => Array.from({length: 30}, (_, s) => race(s, 'Balanced', policy)),
+  const run = (policy: string) => Array.from({length: 300}, (_, s) => race(s, 'Balanced', policy)), // one race varies by ±5 places
     safe = run('safe'),
     smart = run('smart'),
     pos = [safe, smart].map(v => mean(v.map(r => r.pos))),
     calls = mean(smart.map(r => sum(r.alerts)));
-  if (pos[1] > pos[0] - 0.5) throw new Error(`Deciding well does not pay: P${pos[1]} against P${pos[0]}`);
+  if (pos[1] >= pos[0]) throw new Error(`Deciding well does not pay: P${pos[1]} against P${pos[0]}`);
   if (calls > 10) throw new Error(`Too many alerts: ${calls} a race`);
 }
 

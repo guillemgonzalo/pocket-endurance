@@ -418,7 +418,7 @@ const behind = (R: Race, c: Car) => (((R.sc! - c.dist) % 1) + 1) % 1;
 /** A car in trouble brings out the safety car. */
 function caution(R: Race, c: Car, what: string, H: Host) {
   if (yellowAt(R, R.t)) return;
-  R.caut.push([R.t, R.t + (8 + rnd(R) * 7) * 60]);
+  R.caut.push([R.t, R.t + (11 + rnd(R) * 5) * 60]);
   R.sc = leadAt(R);
   H.log(`Safety car: ${c.me ? 'your car' : `#${c.num} (${c.cls})`} ${what}.`);
 }
