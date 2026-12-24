@@ -15,10 +15,11 @@ import {
   save,
   sebHour,
   setCatchup,
-  setR
+  setR,
+  wkNow
 } from './save';
 import {markBase, miniSVG, ringSVG, renderIcons, renderRaceUI, renderSide, renderTL, setBase} from './ui';
-import {raining, startRace, step, tickPrompt, tickTrip} from './sim';
+import {raining, startRace, step, tickPrompt, tickTrip, tickWeekend} from './sim';
 import {
   CAR_S,
   GROUND,
@@ -179,6 +180,7 @@ function frame(now: number) {
     persistState();
   }
   if (G.phase === 'trip') tickTrip(dt);
+  if (G.phase === 'arrived') tickWeekend();
   tickPrompt();
   const rm = !showroom() && !siteView() && routeMapOn();
   if ($('rmap').hidden === rm) $('rmap').hidden = !rm;
@@ -197,7 +199,7 @@ function frame(now: number) {
   } else {
     $('tags').innerHTML = '';
     drawRoute();
-    lighting(R ? raceMs(R.t) : Date.now(), R ? raining(R.t) : false);
+    lighting(R ? raceMs(R.t) : wkNow(), R ? raining(R.t) : false);
     carObjs.forEach(({g, c}) => (g.visible = !c.me || (G.phase !== 'paddock' && G.phase !== 'trip')));
     const me: any = placeCars(dt);
     const carS = G.cam === 'aerial' ? CAR_S * Math.max(1, VC.ah / 400) : CAR_S;
@@ -298,7 +300,7 @@ function frame(now: number) {
     } else if (G.phase === 'trip') {
       renderTL();
       renderSide();
-    }
+    } else if (G.phase === 'arrived') renderTL(); // the countdown
   }
   requestAnimationFrame(frame);
 }
@@ -391,6 +393,8 @@ function restore() {
     preset: PRESETS[g.preset] ? g.preset : 'Balanced',
     arrival: g.arrival || 0,
     extra: g.extra || 0,
+    start: g.start || 0,
+    wk: g.wk || null,
     step:
       g.step !== 'team' && STEPS.some(x => x[0] === g.step)
         ? g.step
@@ -428,14 +432,6 @@ function restore() {
       ); // a race saved before the skills
     G.phase = 'race';
     G.view = 'track';
-    setCatchup(true);
-    const target = Math.min(RACE, ((Date.now() - R.startMs) / 1000) * MULT());
-    while (R.t < target - 1e-6 && !R.done) step(Math.min(10, target - R.t));
-    setCatchup(false);
-    if (R.done) {
-      G.phase = 'results';
-      G.cam = 'aerial';
-    }
   } else if (g.phase === 'results' && st.R) {
     setR(st.R);
     R.me = R.cars.find(c => c.me)!;
@@ -446,11 +442,23 @@ function restore() {
     G.trip = g.trip;
     G.phase = g.phase;
     G.view = g.phase === 'trip' ? 'globe' : 'track';
+    setCatchup(true);
     if (G.phase === 'trip') {
-      setCatchup(true);
       tickTrip(0);
       tickTrip(0);
-      setCatchup(false);
+    }
+    tickWeekend(); // with the page closed the sessions run as planned and the race starts at its time
+    setCatchup(false);
+  }
+  // `as string`: tickWeekend() may have moved the phase on
+  if ((G.phase as string) === 'race') {
+    setCatchup(true);
+    const target = Math.min(RACE, ((Date.now() - R.startMs) / 1000) * MULT());
+    while (R.t < target - 1e-6 && !R.done) step(Math.min(10, target - R.t));
+    setCatchup(false);
+    if (R.done) {
+      G.phase = 'results';
+      G.cam = 'aerial';
     }
   }
 }
@@ -483,6 +491,7 @@ window.PE = {
   VC,
   TVS,
   startRace,
+  tickWeekend,
   renderAll,
   setBase,
   siteO: O,

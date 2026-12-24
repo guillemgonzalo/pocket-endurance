@@ -10,8 +10,21 @@
    npm run sim -- --options 150    effect of each option and of deciding well
    npm run sim -- --rain 150       seconds won and lost by fitting wets before the rain
    npm run sim -- --yellow 300     seconds won by stopping behind the safety car, by fuel used
-   npm run sim -- --plans 150      effect of each pace and tyre, in GTP and GTD */
-import {CHASSIS, CLASSES, PACES, PRESETS, RAT, nightF, prizeFor, tyresOf, type Skills} from '../web/src/rules.ts';
+   npm run sim -- --plans 150      effect of each pace and tyre, in GTP and GTD
+   npm run sim -- --practice 150   what each practice programme is worth */
+import {
+  CHASSIS,
+  CLASSES,
+  PACES,
+  PREP,
+  PRESETS,
+  RAT,
+  nightF,
+  prepOf,
+  prizeFor,
+  tyresOf,
+  type Skills
+} from '../web/src/rules.ts';
 import {
   fuelLaps,
   newRace,
@@ -50,7 +63,7 @@ function race(
       log: () => {},
       night: t => nightF((START_H + t / 3600) % 24) > 0.5
     },
-    entry = {cls, car: 0, name: 'Player', lineup: lineup.map(r => ({n: r, r})), preset},
+    entry = {cls, car: 0, name: 'Player', lineup: lineup.map(r => ({n: r, r})), preset, work: ['pace', 'tyres']},
     R = newRace(entry, ['AI'], 2, seed); // medium kit: 2 repairs
   orders?.(R);
   while (!R.done) stepRace(R, STEP, host);
@@ -210,6 +223,27 @@ function checkDrivers() {
   if (run({stamina: 5}, 9000, {}) <= run({stamina: 1}, 9000, {})) throw new Error('Stamina does nothing');
 }
 
+/** Qualifying sets the grid inside each class, a car without a time starts last of it, and practice work counts. */
+function checkGrid() {
+  const lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r}));
+  const at = (seed: number, o: {work?: string[]; noQuali?: boolean}) => {
+    const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced', ...o}, ['AI'], 2, seed),
+      own = R.cars.filter(c => c.cls === 'GTD').sort((a, b) => b.dist - a.dist),
+      timed = own.filter(c => c.ql);
+    if (timed.some((c, i) => i && c.ql < timed[i - 1].ql)) throw new Error('The grid does not follow qualifying');
+    if (new Set(R.cars.map(c => c.dist)).size !== R.cars.length) throw new Error('Two cars on the same grid slot');
+    return {pos: own.indexOf(R.me) + 1, R, own};
+  };
+  if (new Set([1, 2, 3, 4, 5, 6].map(s => at(s, {}).pos)).size < 2)
+    throw new Error('Always the same place on the grid');
+  const last = at(7, {noQuali: true});
+  if (last.pos !== last.own.length) throw new Error('No time in qualifying is not last of the class');
+  const a = at(7, {}).R.me,
+    b = at(7, {work: ['pace', 'pace']}).R.me,
+    t = at(7, {work: ['tyres', 'checks']}).R.me;
+  if (!(b.ql < a.ql) || !(t.prep.tyre < 1 && t.prep.fail < 1)) throw new Error('Practice does nothing');
+}
+
 /** The alerts are worth answering: few of them, and choosing by the numbers they show beats never answering. */
 function checkAnswers() {
   const run = (policy: string) => Array.from({length: 300}, (_, s) => race(s, 'Balanced', policy)), // one race varies by ±5 places
@@ -227,6 +261,7 @@ function monteCarlo(runs: number) {
   checkQueue();
   checkRivals();
   checkDrivers();
+  checkGrid();
   checkAnswers();
   console.log(`Monte Carlo: ${runs} races per configuration\n`);
   const cautions: number[] = [],
@@ -291,6 +326,21 @@ function monteCarlo(runs: number) {
 }
 
 /** The same strategy the whole race, all alerts on the safe option. */
+/** What each programme of the practices is worth, in places and laps (GTD, safe options). */
+function practices(runs: number) {
+  for (const work of [['', ''], ...Object.keys(PREP).map(k => [k, k])])
+    for (const preset of Object.keys(PRESETS)) {
+      const cars = Array.from({length: runs}, (_, s) =>
+          race(s, preset, 'safe', undefined, 'GTD', R => void (R.me.prep = prepOf(work)))
+        ),
+        pos = cars.map(c => c.pos),
+        se = Math.sqrt(mean(pos.map(x => (x - mean(pos)) ** 2)) / runs);
+      console.log(
+        `  ${(PREP[work[0]]?.n ?? 'none').padEnd(10)} ${preset.padEnd(10)} mean pos ${mean(pos).toFixed(2)} ± ${se.toFixed(2)}   ` +
+          `laps ${mean(cars.map(c => c.me.laps)).toFixed(1)}   out ${pct(cars.filter(c => c.me.dnf).length, runs)}`
+      );
+    }
+}
 function plans(runs: number) {
   for (const cls of ['GTP', 'GTD']) {
     console.log(`\n${cls}: one pace and one tyre all race (${runs} races, Balanced preset, safe options)\n`);
@@ -392,6 +442,7 @@ const arg = (k: string, d: number) => {
 };
 if (arg('options', 0)) options(arg('options', 0));
 else if (arg('plans', 0)) plans(arg('plans', 0));
+else if (arg('practice', 0)) practices(arg('practice', 0));
 else if (arg('rain', 0)) rainStops(arg('rain', 0));
 else if (arg('yellow', 0)) yellowStops(arg('yellow', 0));
 else if (arg('runs', 0)) monteCarlo(arg('runs', 0));

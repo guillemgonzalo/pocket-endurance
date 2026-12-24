@@ -67,12 +67,16 @@ import {
   save,
   sebClock,
   setSave,
-  shipCost
+  setWk,
+  shipCost,
+  wkNow
 } from './save';
 import {
   FORM,
+  begun,
   cautionAt,
   drv,
+  gridNow,
   jumpTrip,
   lifeOf,
   prizeFor,
@@ -80,8 +84,8 @@ import {
   raining,
   renderResults,
   sendCargo,
+  skipWeekend,
   standings,
-  startRace,
   tankOf,
   toPaddock
 } from './sim';
@@ -89,7 +93,7 @@ import {GFX, PTS, TRACK, paintPlayer, pitNow, trackPoint2D, setGfx} from './trac
 import {buildRoute, faceGlobe, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
 import {BRONZE_MIN, bronzeTime, forecast, fuelLaps, rivals, setOrder, stintLaps, type Car, type Order} from './race';
-import {PACES, SC_LAP, SC_SAVE, TYRES, tyresOf} from './rules';
+import {PACES, PREP, QUALI, SC_LAP, SESSIONS, SC_SAVE, TYRES, tyresOf} from './rules';
 import {flyCam, nextFlyCam, siteMsg, siteTurn} from './site';
 import {intro as isIntro} from './save';
 /* ================= interface: top-left buttons ================= */
@@ -117,7 +121,8 @@ function menuStatus() {
     return `Racing at Sebring · P${standings(R.me.cls).indexOf(R.me) + 1} in ${esc(R.me.cls)} · hour ${(Math.max(0, R.t) / 3600).toFixed(1)} of 12`;
   if (G.phase === 'trip' && G.trip)
     return `Car on its way to Sebring · ${Math.round(G.trip.p * 100)} % · ${hm(Math.max(0, G.trip.hours * 3600 * (1 - G.trip.p)))} left`;
-  if (G.phase === 'arrived') return 'Car at Sebring · ready to race';
+  if (G.phase === 'arrived')
+    return `Car at Sebring · race in ${hm(Math.max(0, (G.wk ? G.wk.start - wkNow() : 0) / 1000))}`;
   if (G.phase === 'results') return 'Race finished · results in the side panel';
   return save.base
     ? `${isRaceStep(G.step) ? 'Races' : 'At your base in ' + esc(save.base.n)} · step ${stepNo(G.step)} of ${stepsOf(G.step).length}: ${STEPS.find(x => x[0] === G.step)?.[1]}`
@@ -234,6 +239,7 @@ function renderMenu() {
   if ($('mDev'))
     $('mDev').onclick = () => {
       const was = MULT();
+      if (G.wk) setWk(wkNow()); // before the speed changes
       G.dev = !G.dev;
       if (R && !R.done) R.startMs = Date.now() - (R.t * 1000) / MULT();
       if (G.trip) {
@@ -611,10 +617,21 @@ export function renderSide() {
     list =
       tripRows() +
       (G.phase === 'arrived'
-        ? `<div class="grp">Setup preset · can be changed before going out</div>` +
+        ? weekendRows() +
+          `<div class="grp">Setup preset · ${begun(QUALI) ? 'fixed since qualifying' : 'can be changed until qualifying'}</div>` +
           Object.entries(PRESETS)
+            .filter(([k]) => G.preset === k || !begun(QUALI))
             .map(([k, p]) =>
-              rowHTML({tag: p.tag, tg: p.s, t: k, s: p.txt, sel: G.preset === k, data: `data-p="${k}"`, ch: p.ch})
+              rowHTML({
+                tag: p.tag,
+                tg: p.s,
+                t: k,
+                s: p.txt,
+                sel: G.preset === k,
+                static: begun(QUALI),
+                data: begun(QUALI) ? '' : `data-p="${k}"`,
+                ch: p.ch
+              })
             )
             .join('')
         : `<div class="grp">Hired transport</div>` +
@@ -636,7 +653,7 @@ export function renderSide() {
     (intro
       ? '<div class="introT">NEW TEAM<span>Name your endurance team and who runs it</span></div>'
       : raceOn()
-        ? header('SEB', 'Sebring', fmt(save.money), `12 h · 6.02 km · 17 turns · now ${sebClock(Date.now())}`)
+        ? header('SEB', 'Sebring', fmt(save.money), `12 h · 6.02 km · 17 turns · now ${sebClock(wkNow())}`)
         : header(
             base ? esc(base.n) : '—',
             esc(save.team || 'New team'),
@@ -739,6 +756,17 @@ export function renderSide() {
         renderAll();
       })
   );
+  side.querySelectorAll('[data-work]').forEach(
+    (b: HTMLElement) =>
+      (b.onclick = () => {
+        const [i, k] = b.dataset.work!.split(':');
+        if (!begun(+i)) G.wk!.work[+i] = k;
+        persistState();
+        renderAll();
+      })
+  );
+  const skip = side.querySelector('[data-skip]') as HTMLElement | null;
+  if (skip) skip.onclick = () => skipWeekend(false);
   side.querySelectorAll('[data-part]').forEach(
     (b: HTMLElement) =>
       (b.onclick = () => {
@@ -909,7 +937,12 @@ function ctaState() {
       s: `arrive at Sebring now · ${hm(Math.max(0, G.trip!.hours * 3600 * (1 - G.trip!.p)))} left`,
       go: jumpTrip
     };
-  if (G.phase === 'arrived') return {t: 'Go on track', s: `${G.preset} · 12 h in real time`, go: startRace};
+  if (G.phase === 'arrived')
+    return {
+      t: 'Skip to the start',
+      s: `or wait: the race starts by itself at ${sebClock(G.wk!.start)}`,
+      go: () => skipWeekend(true)
+    };
   const i = STEPS.findIndex(x => x[0] === G.step),
     next = STEPS[i + 1],
     go = {
@@ -1002,6 +1035,67 @@ function enterRace() {
   persistState();
   renderAll();
 }
+/** Race weekend: its sessions, what the team works on in each practice and, after qualifying, the grid of the class. */
+function weekendRows() {
+  const w = G.wk!;
+  const rows = SESSIONS.map((s, i) => {
+    const over = i < w.done,
+      missed = i < w.missed,
+      on = !over && begun(i),
+      next = i === w.done,
+      clock = (h: number) => sebClock(w.start + h * 3600000).slice(0, 5);
+    return (
+      rowHTML({
+        tag: missed ? 't-red' : over ? 't-green' : on ? 't-amber' : 't-grey',
+        tg: missed ? 'MISS' : over ? 'DONE' : on ? 'LIVE' : 'NEXT',
+        t: s.n,
+        em: `${clock(s.from)}–${clock(s.to)}`,
+        s: missed
+          ? i === QUALI
+            ? 'the car got here too late: last of the class on the grid'
+            : 'the car got here too late'
+          : i === QUALI
+            ? over
+              ? 'the grid is set'
+              : 'one fast lap sets the grid; the preset is fixed from here'
+            : `${PREP[w.work[i]].n}: ${PREP[w.work[i]].txt} in the race`,
+        p: next ? 'Skip ›' : '',
+        static: !next,
+        data: next ? 'data-skip' : ''
+      }) +
+      (i < QUALI && !over && !on
+        ? `<div class="tabs sub">${Object.entries(PREP)
+            .map(([k, p]) => `<button data-work="${i}:${k}" class="${w.work[i] === k ? 'on' : ''}">${p.n}</button>`)
+            .join('')}</div>`
+        : '')
+    );
+  }).join('');
+  let grid = '';
+  if (w.done > QUALI) {
+    const cars = gridNow()
+        .cars.filter(c => c.cls === G.cls)
+        .sort((a, b) => b.dist - a.dist),
+      pole = cars[0].ql,
+      time = (x: number) => `${Math.floor(x / 60)}:${(x % 60).toFixed(3).padStart(6, '0')}`;
+    grid =
+      `<div class="grp">Starting grid · ${esc(G.cls)}</div>` +
+      cars
+        .map((c, i) =>
+          rowHTML({
+            static: true,
+            tag: CLASSES[c.cls].tag,
+            tg: 'P' + (i + 1),
+            t: `#${c.num} ${esc(c.name)}`,
+            s: chassisOf(c).name,
+            p: c.ql ? time(c.ql) : 'no time',
+            ps: c.ql && i ? '+' + (c.ql - pole).toFixed(3) : '',
+            sel: c.me
+          })
+        )
+        .join('');
+  }
+  return `<div class="grp">Race weekend · Sebring time</div>${rows}${grid}`;
+}
 function tripRows() {
   if (G.phase === 'arrived')
     return rowHTML({
@@ -1054,7 +1148,7 @@ export function renderTL() {
         ''
       )}${G.tripMap === '3d' && tripLeg()?.road === false ? `<button class="ib" id="flyCam" aria-label="Change the camera">${ICON.cam}<span>${flyCam.toUpperCase()}</span></button>` : ''}</div>`;
   } else if (G.phase === 'arrived') {
-    h = `<div class="pn hint"><b>READY</b>All the gear is at Sebring<span>Check the setup and press Go on track</span></div>`;
+    h = `<div class="pn hint"><b>${hm(Math.max(0, (G.wk ? G.wk.start - wkNow() : 0) / 1000))}</b>to the green flag · now ${sebClock(wkNow())}<span>${G.wk && G.wk.done <= QUALI ? `Next: ${SESSIONS[G.wk.done].n}, ${sebClock(G.wk.start + SESSIONS[G.wk.done].from * 3600000)}` : 'The grid is set: the race starts by itself'}</span></div>`;
   }
   // the trip card refreshes every 300 ms: swap only the card, so the 3D / ROUTE buttons under it stay put (a button
   // rebuilt between press and release loses the click)

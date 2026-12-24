@@ -34,6 +34,7 @@ import {
   passF,
   pitJobs,
   pitTime,
+  prepOf,
   rainOf,
   tiredOf,
   tyresOf,
@@ -44,7 +45,15 @@ import {
 
 export type Driver = Skills & {n: string; r: string};
 /** The player's entry: class, chassis index, team name, drivers and setup. */
-export type Entry = {cls: string; car: number; name: string; lineup: Driver[]; preset: string};
+export type Entry = {
+  cls: string;
+  car: number;
+  name: string;
+  lineup: Driver[];
+  preset: string;
+  work?: string[];
+  noQuali?: boolean;
+}; // work = PREP of each practice
 type Rnd = () => number;
 
 /** A radio alert: option a = risky, b = safe (the default when time runs out). s = the seconds it should cost from here
@@ -76,7 +85,7 @@ function aiLineup(cls: string, r: Rnd) {
   return ['Bronze', pick(['Platinum', 'Gold', 'Silver']), pick(['Gold', 'Silver'])];
 }
 const star = (r: Rnd) => 1 + Math.floor(r() * 5); // an AI driver's skill, 1-5
-/** The 55 cars on the grid, the player's first in its class; `teams` names the others in turn. */
+/** The 55 cars; `teams` names the AI ones in turn. newRace() puts them on the grid. */
 export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
   const cars = [];
   let num = 1,
@@ -96,6 +105,8 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
           : aiLineup(cls, r).map((x): Driver => ({n: '', r: x, night: star(r), rain: star(r), stamina: star(r)})),
         preset: me ? entry.preset : Object.keys(PRESETS)[Math.floor(r() * 3)],
         q: me ? 0 : gauss(r) * 0.004,
+        prep: prepOf(me ? entry.work : []), // what the practices brought (AI teams: in their q)
+        ql: 0, // qualifying lap in seconds, 0 = no time
         laps: 0,
         dist: -slot++ * 0.0045 - 0.002,
         fuel: 0,
@@ -156,7 +167,29 @@ export const FORM = 240,
 
 const WARN = 600; // the radar sees the rain 10 minutes ahead
 
-/** A new race on the grid: its cars and weather. */
+/** Qualifying: one lap each with the fastest driver and tyre of the car; it sets the grid inside each class. */
+function qualify(cars: Car[], entry: Entry, r: Rnd) {
+  const slots = cars.map(c => c.dist); // the classes start in order, each with its own block of the grid
+  for (const c of cars) {
+    const best = Math.min(...c.lineup.map(d => RAT[d.r].pace)),
+      tyre = Math.min(...tyresOf(c.cls).map(t => TYRES[t].pace)),
+      lap =
+        CLASSES[c.cls].base *
+        best *
+        tyre *
+        PRESETS[c.preset].pace *
+        chassisOf(c).pace *
+        c.prep.pace *
+        (1 + c.q + gauss(r) * 0.002);
+    c.ql = c.me && entry.noQuali ? 0 : lap;
+  }
+  for (const cls of Object.keys(CLASSES)) {
+    const own = cars.filter(c => c.cls === cls),
+      at = own.map(c => slots[cars.indexOf(c)]);
+    own.sort((a, b) => (a.ql || Infinity) - (b.ql || Infinity)).forEach((c, i) => (c.dist = at[i]));
+  }
+}
+/** A new race on the grid: its cars and weather. The same seed always gives the same rivals and grid. */
 export function newRace(entry: Entry, teams: string[], kit: number, seed: number): Race {
   const R = {seed: seed >>> 0} as Race,
     r = () => rnd(R),
@@ -170,6 +203,7 @@ export function newRace(entry: Entry, teams: string[], kit: number, seed: number
     if (r() < p) rain.push([s, s + (30 + r() * 60) * 60]);
   }
   const cars = makeCars(entry, teams, r);
+  qualify(cars, entry, r);
   return Object.assign(R, {
     t: -FORM - GRID_WAIT,
     cars,
@@ -199,6 +233,8 @@ export function revive(R: Race) {
     c.run ??= c.stint % 2;
     c.slow ??= 0;
     c.dare ??= 0.5;
+    c.prep ??= prepOf();
+    c.ql ??= 0;
     c.bold ??= (c.num * 0.37) % 1;
   }
 }
@@ -210,7 +246,7 @@ export const bronzeTime = (c: Car) =>
     : null;
 /** Laps a set lasts at normal pace (c.tyre counts laps at that pace). */
 export const lifeOf = (c: Car, tyres = c.wets ? 'medium' : c.comp) =>
-  TYRE_LIFE / PRESETS[c.preset].tyre / chassisOf(c).tyre / TYRES[tyres].wear;
+  TYRE_LIFE / PRESETS[c.preset].tyre / c.prep.tyre / chassisOf(c).tyre / TYRES[tyres].wear;
 /** Laps left in the tank at the current pace, and laps done since the last stop. */
 export const fuelLaps = (c: Car, limit = tankOf(c)) =>
   Math.max(0, Math.floor((limit - c.fuel) / paceOf(c).fuel + 1e-6));
@@ -246,8 +282,9 @@ function lapTime(R: Race, c: Car, H: Host) {
     RAT[d.r].pace *
     p.pace *
     h.pace *
+    c.prep.pace *
     (1 + c.q) *
-    (1 + TYRE_DEG * c.tyre * p.tyre * h.tyre * (c.wets ? 1 : TYRES[c.comp].wear));
+    (1 + TYRE_DEG * c.tyre * p.tyre * h.tyre * c.prep.tyre * (c.wets ? 1 : TYRES[c.comp].wear));
   l *= paceOf(c).pace * (c.wets ? 1 : TYRES[c.comp].pace) * (1 + TIRED_PACE * tiredOf(d, c.cont));
   if (c.tyre > lifeOf(c)) l *= 1.03;
   if (rain && !c.wets) l *= 1.25;
@@ -275,12 +312,15 @@ function autoStop(s: Car & {t: number}, o: Order) {
     want = Math.max(1, Math.min(tank, o.fuel ?? toGo)),
     fuel = Math.min(s.fuel, tank - want), // fuel used so far: nothing is taken out of the tank
     stint = Math.min(tank - fuel, toGo),
-    worn = s.tyre + stint > lifeOf(s),
-    tyres = o.tyres === 'keep' ? '' : o.tyres || (worn ? s.comp : ''); // '' = same set
+    worn = s.tyre + stint > lifeOf(s);
   let driver = o.driver ?? (s.run >= 1 ? (s.driver + 1) % 3 : s.driver);
   if (o.driver === undefined && bronzeDue(s, stint * base) && s.lineup[driver].r !== 'Bronze')
     driver = s.lineup.findIndex(d => d.r === 'Bronze');
   if (driver === s.driver && s.cont + stint * base > MAX_DRIVE) driver = (driver + 1) % 3; // the rules: a break is due
+  // a fresh set goes on when it wins back the time it adds (none, while the car is refuelled for longer)
+  const work = (tyres: boolean) => workTime(pitJobs((s.fuel - fuel) / tank, tyres, driver !== s.driver, false)),
+    pays = s.tyre * TYRE_DEG * base * stint > work(true) - work(false),
+    tyres = o.tyres === 'keep' ? '' : o.tyres || (worn || pays ? s.comp : ''); // '' = same set
   return {fuel, tyres, driver};
 }
 /** A stop, always at the end of a lap (from onLap): in the middle of one the car would jump to the pits. */
@@ -436,7 +476,7 @@ function onLap(R: Race, c: Car, H: Host) {
     c.tyre = 0;
     if (c.me) H.log('Puncture: slow lap back to the pits.');
   }
-  if (r() < FAIL_PER_LAP * p.fail * chassisOf(c).fail * paceOf(c).fail) {
+  if (r() < FAIL_PER_LAP * p.fail * chassisOf(c).fail * c.prep.fail * paceOf(c).fail) {
     c.dnf = true;
     if (c.me) H.log('Major failure: retired.');
     else if (r() < 0.5) H.log(`#${c.num} (${c.cls}) retires.`);
