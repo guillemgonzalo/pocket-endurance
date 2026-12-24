@@ -407,6 +407,7 @@ function ribbon(a: number, b: number, y: number, colorFn: (i: number) => string 
   m.receiveShadow = true;
   return m;
 }
+const ROAD_Y = 0.25; // height of the asphalt
 const CURVE = PTS.map((_, i) => {
   const a = NOR[(i - 3 + N) % N],
     b = NOR[(i + 3) % N];
@@ -414,7 +415,7 @@ const CURVE = PTS.map((_, i) => {
 }); // local turn
 const kerb = (i: number) => (CURVE[i] > 0.06 ? ((i >> 1) % 2 ? '#d8352f' : '#f2f2f2') : null); // red/white kerbs only in corners
 track.add(
-  ribbon(-5, 5, 0.25, () => '#3c3f45'),
+  ribbon(-5, 5, ROAD_Y, () => '#3c3f45'),
   ribbon(4.5, 4.9, 0.3, () => '#e8e8e8'),
   ribbon(-4.9, -4.5, 0.3, () => '#e8e8e8'),
   ribbon(5, 6.6, 0.28, kerb),
@@ -580,7 +581,7 @@ export const classMat: Record<string, THREE.MeshLambertMaterial> = {};
 for (const [k, c] of Object.entries(CLASSES))
   classMat[k] = new THREE.MeshLambertMaterial({color: c.col, emissive: 0x000000});
 export const playerMat = new THREE.MeshLambertMaterial({color: LIVERIES[0].c});
-export let carObjs: {g: THREE.Group; c: any}[] = [],
+export let carObjs: {g: THREE.Group; c: any; w?: Wheels}[] = [],
   preview: any[] = [];
 export function paintPlayer() {
   playerMat.color.set(LIVERIES[G.livery].c);
@@ -599,21 +600,50 @@ for (const file of new Set(Object.values(CHASSIS).flatMap(l => l.map(h => h.file
       const t = o.material as THREE.MeshStandardMaterial;
       if (t.name === 'body') o.userData.body = true;
       else if (!(t instanceof THREE.MeshBasicMaterial))
-        o.material = new THREE.MeshLambertMaterial({color: t.color, side: t.side});
+        o.material = new THREE.MeshLambertMaterial({color: t.color, side: t.side, vertexColors: t.vertexColors});
       o.castShadow = true;
     });
     m.scale.setScalar(1 / (CAR_S * M_UNIT)); // the car group is scaled by CAR_S
     m.rotation.y = Math.PI; // the group drives towards +x
-    m.position.y = 0.5; // as the box: just above the asphalt
     MODEL[file] = m;
     buildCars();
   });
+// the wheels of a model (nodes wheel_fl/fr/rl/rr, split by scripts/wheels.ts) and how the car last moved
+type Wheels = {m: THREE.Object3D; x: number; z: number; h: number; steer: number};
+/** Rolls a model's wheels over some metres of road and points the front ones `steer` radians to the driver's right. */
+export function rollWheels(m: THREE.Object3D, metres: number, steer = 0) {
+  for (const w of m.children) {
+    if (!w.name.startsWith('wheel_')) continue;
+    w.rotation.order = 'YXZ'; // roll on the axle first, then steer
+    w.rotation.z = (w.rotation.z + metres / w.position.y) % (2 * Math.PI); // the axle's height = the radius
+    if (w.name.startsWith('wheel_f')) w.rotation.y = -steer;
+  }
+}
+const WHEELBASE = 2.8, // m
+  LOCK = 0.45; // the most the front wheels turn, rad
+/** Wheels of a car on the circuit: they roll what it moved since the last frame and steer into the bend it takes. */
+function turnWheels(g: THREE.Group, w: Wheels, dt: number) {
+  const ds = Math.hypot(g.position.x - w.x, g.position.z - w.z) * M_UNIT,
+    h = -g.rotation.y,
+    dh = Math.atan2(Math.sin(h - w.h), Math.cos(h - w.h));
+  if (ds > 30)
+    w.steer = 0; // a jump (a skip, the page back in view), not driving
+  else {
+    if (ds > 0.01) {
+      const want = Math.max(-LOCK, Math.min(LOCK, Math.atan((WHEELBASE * dh) / ds)));
+      w.steer += (want - w.steer) * Math.min(1, dt * 6);
+    }
+    rollWheels(w.m, (ds * CAR_S) / g.scale.x, w.steer); // AERIAL draws the cars bigger: bigger wheels, fewer turns
+  }
+  Object.assign(w, {x: g.position.x, z: g.position.z, h});
+}
 export function buildCars() {
   carObjs.forEach(o => track.remove(o.g));
   carObjs = [];
   const list = R ? R.cars : makeCars();
   preview = list;
   for (const c of list) {
+    let w: Wheels | undefined;
     const g = new THREE.Group(),
       mat = c.me ? playerMat : classMat[c.cls],
       model = MODEL[chassisOf(c).file];
@@ -621,6 +651,7 @@ export function buildCars() {
       const m = model.clone();
       m.traverse(o => o.userData.body && ((o as THREE.Mesh).material = mat));
       g.add(m);
+      w = {m, x: 1e9, z: 0, h: 0, steer: 0};
     } else {
       const b = new THREE.Mesh(carGeo, mat),
         cab = new THREE.Mesh(cabGeo, cabMat);
@@ -630,7 +661,7 @@ export function buildCars() {
       g.add(b, cab);
     }
     track.add(g);
-    carObjs.push({g, c});
+    carObjs.push({g, c, w});
   }
   paintPlayer();
 }
@@ -723,8 +754,13 @@ function inPit(c: Car, i: number, v: {lat: number; pit0: number; back: number}) 
   }
   return lerpP(box, boxPoint(i), Math.min(1, (e - tIn) / 2, (c.pit - tOut) / 2)); // into the garage and out
 }
-/** Puts every car on track, in the pit lane or in its garage; returns the player's spot. */
+/** Puts every car on track, in the pit lane or in its garage, wheels turning; returns the player's spot. */
 export function placeCars(dt: number) {
+  const me = putCars(dt);
+  for (const {g, w} of carObjs) if (w) turnWheels(g, w, dt);
+  return me;
+}
+function putCars(dt: number) {
   let me: {x: number; z: number; h: number} | null = null;
   const run: {c: Car; g: THREE.Group; v: {lat: number; a: number; pit0: number; back: number}; i: number}[] = [];
   carObjs.forEach(({g, c}, i) => {
@@ -739,7 +775,7 @@ export function placeCars(dt: number) {
       run.push({c, g, v, i});
       return;
     }
-    g.position.set(w.x, 0, w.z);
+    g.position.set(w.x, g.position.y * (1 - Math.min(1, dt * 3)), w.z); // the pit lane is on the ground, y 0
     g.rotation.y = -w.h;
     if (c.me) me = w;
   });
@@ -778,7 +814,7 @@ export function placeCars(dt: number) {
     const w = onTrack(v.a, v.lat),
       ahead = onTrack(v.a + 0.5, v.lat);
     w.h = Math.atan2(ahead.z - w.z, ahead.x - w.x) + Math.atan2(v.lat - lat0, 25 * dt + 1e-6); // yaw into a lane change (≈ 25 units/s ahead)
-    r.g.position.set(w.x, 0, w.z);
+    r.g.position.set(w.x, ROAD_Y, w.z); // tyres on the asphalt
     r.g.rotation.y = -w.h;
     if (c.me) me = w;
   }
