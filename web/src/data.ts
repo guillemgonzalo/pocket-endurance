@@ -38,15 +38,16 @@ export const LIC = [
   {name: 'National', pts: 300},
   {name: 'International', pts: 800}
 ];
+/** Skills 1-5, every driver's add up to 9: the rating sets the speed, the skills when it is best used. */
 export const DRIVERS = [
-  {n: 'Lena Kraus', r: 'Platinum', from: 'Germany'},
-  {n: 'Tomás Reyes', r: 'Platinum', from: 'Mexico'},
-  {n: 'Marta Vidal', r: 'Gold', from: 'Spain'},
-  {n: 'Jake Turner', r: 'Gold', from: 'USA'},
-  {n: 'Paolo Ferri', r: 'Silver', from: 'Italy'},
-  {n: 'Hugo Lenoir', r: 'Silver', from: 'France'},
-  {n: 'Sam Oduya', r: 'Bronze', from: 'United Kingdom'},
-  {n: 'Ricard Pons', r: 'Bronze', from: 'Spain'}
+  {n: 'Lena Kraus', r: 'Platinum', from: 'Germany', night: 2, rain: 5, stamina: 2},
+  {n: 'Tomás Reyes', r: 'Platinum', from: 'Mexico', night: 5, rain: 2, stamina: 2},
+  {n: 'Marta Vidal', r: 'Gold', from: 'Spain', night: 3, rain: 2, stamina: 4},
+  {n: 'Jake Turner', r: 'Gold', from: 'USA', night: 4, rain: 3, stamina: 2},
+  {n: 'Paolo Ferri', r: 'Silver', from: 'Italy', night: 2, rain: 2, stamina: 5},
+  {n: 'Hugo Lenoir', r: 'Silver', from: 'France', night: 3, rain: 5, stamina: 1},
+  {n: 'Sam Oduya', r: 'Bronze', from: 'United Kingdom', night: 2, rain: 4, stamina: 3},
+  {n: 'Ricard Pons', r: 'Bronze', from: 'Spain', night: 4, rain: 1, stamina: 4}
 ];
 export const LIVERIES = [
   {n: 'Vantor GT', c: '#ffe14d'},

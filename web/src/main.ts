@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import './update';
 import {revive} from './race';
-import {$, ICON, PRESETS, RACE, STEPS, plan} from './data';
+import {$, DRIVERS, ICON, PRESETS, RACE, STEPS, plan} from './data';
 import {
   G,
   canStep,
@@ -421,6 +421,11 @@ function restore() {
     setR(st.R);
     R.me = R.cars.find(c => c.me)!;
     revive(R);
+    for (const d of R.me.lineup)
+      Object.assign(
+        d,
+        DRIVERS.find(x => x.n === d.n)
+      ); // a race saved before the skills
     G.phase = 'race';
     G.view = 'track';
     setCatchup(true);

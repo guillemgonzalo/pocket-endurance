@@ -4,6 +4,10 @@ import {
   CHASSIS,
   CLASSES,
   DRIVERS,
+  freshH,
+  skill,
+  tiredOf,
+  type Skills,
   ICON,
   tripLeg,
   customs,
@@ -84,7 +88,7 @@ import {
 import {GFX, PTS, TRACK, paintPlayer, pitNow, trackPoint2D, setGfx} from './track';
 import {buildRoute, faceGlobe, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
-import {BRONZE_MIN, forecast, fuelLaps, rivals, setOrder, stintLaps, type Car, type Order} from './race';
+import {BRONZE_MIN, bronzeTime, forecast, fuelLaps, rivals, setOrder, stintLaps, type Car, type Order} from './race';
 import {PACES, SC_LAP, SC_SAVE, TYRES, tyresOf} from './rules';
 import {flyCam, nextFlyCam, siteMsg, siteTurn} from './site';
 import {intro as isIntro} from './save';
@@ -288,6 +292,12 @@ export function rowHTML(o: Row) {
     <span class="jp">${o.p || ''}${o.ps ? `<small>${o.ps}</small>` : ''}</span>
     ${o.ch && o.ch.length ? `<span class="chips">${o.ch.map(([k, x]) => `<span class="ch ${k}">${x}</span>`).join('')}</span>` : ''}</button>`;
 }
+/** A driver's skills as chips: green = strong, red = weak. */
+const skillChips = (d: Skills) =>
+  (['night', 'rain', 'stamina'] as const).map(k => {
+    const v = skill(d, k);
+    return [v > 3 ? 'g' : v < 3 ? 'r' : 'mu', `${k[0].toUpperCase() + k.slice(1)} ${v}/5`];
+  });
 /** Where the cargo set off: the base's code by road, the departure airport by air. */
 const tripFrom = () => (G.trans?.kind === 'air' ? apFrom(save.base!) : save.base!.code);
 /** A truck leg's road routes (OSRM alternatives) with their traffic: the player picks one (G.rt). Hidden while routing
@@ -483,6 +493,7 @@ export function renderSide() {
       );
       list =
         `<div class="bar2"><span>${esc(G.cls)}: ${RULES[G.cls]}</span><span class="${err ? '' : 'gr'}">${G.picks.length}/3</span></div>` +
+        `<div class="grp">Skills from 1 to 5 · stamina: how long they stay fast at the wheel</div>` +
         DRIVERS.map((d, i) => {
           const r = RAT[d.r];
           return rowHTML({
@@ -493,7 +504,8 @@ export function renderSide() {
             p: r.cost < 0 ? '+' + fmt(-r.cost) : fmt(r.cost),
             ps: r.cost < 0 ? 'sponsorship' : 'per race',
             sel: G.picks.includes(i),
-            data: `data-d="${i}"`
+            data: `data-d="${i}"`,
+            ch: skillChips(d)
           });
         }).join('');
     } else if (G.step === 'entry') {
@@ -1092,11 +1104,17 @@ export function renderRaceUI() {
       renderRaceUI();
     };
   }
+  const tired = tiredOf(drv(c), c.cont) > 0,
+    bronze = bronzeTime(c);
   $('race').innerHTML = `
     <div class="rl"><b>SEB 12 Hours of Sebring</b><span>${R.t < -FORM ? 'On the grid' : R.t < 0 ? 'Formation lap' : hm(left)} ${G.dev ? '<span class="devb">×60</span>' : ''}</span></div>
     <div class="prog"><i style="width:${(Math.max(0, R.t) / RACE) * 100}%"></i></div>
     <div class="rl"><span>${c.dnf ? 'Retired' : 'P' + pos + ' ' + esc(c.cls)} · ${c.laps} laps</span><span class="am">finish ${sebClock(raceMs(RACE))}</span></div>
-    <div class="rl"><span class="am">${fmt(prize)} · ${esc(drv(c).n)}</span><span class="mu">${drv(c).r}</span></div>`;
+    <div class="rl"><span class="am">${fmt(prize)} · ${esc(drv(c).n)}</span><span class="${tired ? 'ye' : 'mu'}">${tired ? 'tired · ' : ''}${hm(c.cont)} at the wheel</span></div>${
+      bronze !== null && bronze < BRONZE_MIN && !c.dnf
+        ? `<div class="rl"><span class="mu">Bronze driver’s minimum</span><span>${hm(bronze)} of 3h</span></div>`
+        : ''
+    }`;
   $('wx').innerHTML =
     `${sebClock(raceMs(R.t))} <span class="${y || R.t < 0 ? 'ye' : 'gr'}">${R.t < 0 ? 'Safety car' : y ? 'Yellow' : 'Green'}</span> <span class="${rain ? 'bl' : 'mu'}">${rain ? 'Rain' : 'Dry'}</span>${isNight(R.t) ? ' <span class="mu">Night</span>' : ''}`;
   const mini = G.showMini && G.cam !== 'map'; // the MAP view already is the map
@@ -1243,7 +1261,7 @@ function renderWall() {
   const c = R.me,
     side: HTMLElement = $('side'),
     slicks = tyresOf(c.cls),
-    {stops, bronze} = forecast(R),
+    {stops, bronze, driveT} = forecast(R),
     tName = (t: string) => (t === 'wet' ? 'Wet' : TYRES[t].n),
     pc = (x: number) => (x > 1 ? '+' : '−') + Math.abs(Math.round((x - 1) * 1000) / 10) + '%',
     pick = (n: number, key: keyof Order, v: string | number | undefined, on: boolean, label: string) =>
@@ -1286,6 +1304,34 @@ function renderWall() {
         }) + (x === open ? edit(x) : '')
     )
     .join('');
+  // hours of each driver, now and by the flag; the Bronze also against the 3 h the rules ask for
+  const crew = c.lineup
+    .map((d, i) => {
+      const at = i === c.driver,
+        left = freshH(d) * 3600 - c.cont,
+        min = bronze !== null && d.r === 'Bronze';
+      return rowHTML({
+        static: true,
+        sel: at,
+        tag: RAT[d.r].tag,
+        tg: RAT[d.r].s,
+        t: esc(d.n),
+        s: !at ? 'resting' : left > 0 ? `fresh for ${hm(left)}` : `tired for ${hm(-left)}`,
+        p: hm(c.driveT[i]),
+        ps: `${hm(driveT[i])} by the flag`,
+        ch: [
+          ...skillChips(d),
+          ...(min
+            ? [
+                bronzeTime(c)! >= BRONZE_MIN
+                  ? ['g', '3 h minimum done']
+                  : [bronze < BRONZE_MIN ? 'r' : 'a', `3 h minimum: ${hm(BRONZE_MIN - bronzeTime(c)!)} to go`]
+              ]
+            : [])
+        ]
+      });
+    })
+    .join('');
   const html =
     header(
       'BOX',
@@ -1304,7 +1350,8 @@ function renderWall() {
           (bronze !== null && bronze < BRONZE_MIN
             ? `<div class="hint"><b>BRONZE</b>${hm(bronze)} at the wheel by the flag: under 3 h costs 2 laps</div>`
             : '') +
-          (rows || '<div class="grp">No more stops: fuel to the flag.</div>')
+          (rows || '<div class="grp">No more stops: fuel to the flag.</div>') +
+          `<div class="grp">Drivers · hours at the wheel</div>${crew}`
     }</div><div class="ft"><button class="cta" id="bBox" ${c.dnf || c.pit > 0 || R.t < 0 ? 'disabled' : ''}>${
       c.pit > 0 ? 'In the pits' : R.box ? 'Cancel the stop' : 'Box this lap'
     }<small>${c.pit > 0 ? `back on track in ${Math.ceil(c.pit)} s` : R.box ? 'the car comes in at the end of the lap' : 'stop now, with the first stop’s orders'}</small></button></div>`;

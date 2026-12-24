@@ -156,6 +156,24 @@ export const TYRES = table({
 });
 export const tyresOf = (cls: string) => (cls.startsWith('GTD') ? ['slick'] : ['soft', 'medium', 'hard']);
 export const MAX_DRIVE = 4 * 3600; // longest a driver may stay at the wheel without a break
+/** What a driver is good at, 1-5 (3 = average, also when missing: races saved before the skills existed). */
+export type Skills = {night?: number; rain?: number; stamina?: number};
+export const skill = (d: Skills, k: keyof Skills) => d[k] ?? 3;
+/** Lap time × and errors × of a driver in the dark and in the rain. */
+export const nightOf = (d: Skills) => ({
+  pace: 1.005 + 0.0015 * (3 - skill(d, 'night')),
+  err: 1.3 + 0.2 * (3 - skill(d, 'night'))
+});
+export const rainOf = (d: Skills) => ({
+  pace: 1 + 0.003 * (3 - skill(d, 'rain')),
+  err: 1 + 0.25 * (3 - skill(d, 'rain'))
+});
+/** Hours a driver stays fresh without a break, and how tired they are after `sec` seconds: 0 fresh, +1 for each hour more.
+    Each of those costs TIRED_PACE of lap time and TIRED_ERR more errors. */
+export const freshH = (d: Skills) => 0.5 + 0.25 * skill(d, 'stamina');
+export const tiredOf = (d: Skills, sec: number) => Math.max(0, sec / 3600 - freshH(d));
+export const TIRED_PACE = 0.003,
+  TIRED_ERR = 0.5;
 export const REPAIR = 90, // seconds in the pits to repair damage
   JAM = 40, // more seconds in a stop in the first 5 minutes of rain: the whole field is in the pit lane
   RAIN_WIN = 35, // wets fitted before the rain: seconds won if it comes and lost if not (measured: sim --rain)
