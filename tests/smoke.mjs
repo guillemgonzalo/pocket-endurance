@@ -105,7 +105,12 @@ try {
   await shot(pg, '2-menu');
   await click(pg, '[data-m=""]');
 
-  await pg.evaluate("PE.G.view = 'track'; PE.startRace(); PE.renderAll()");
+  // race weekend: at the circuit, the sessions one by one and then the race
+  await pg.evaluate("Object.assign(PE.G, {phase: 'arrived', view: 'track'}); PE.tickWeekend()");
+  for (let i = 0; i < 3 && (await pg.locator('[data-skip]').count()); i++) await click(pg, '[data-skip]');
+  await shot(pg, '3-weekend');
+  if ((await pg.evaluate('PE.G.wk.done')) !== 3) errs.push('the weekend sessions did not run');
+  await click(pg, '#cta');
   await pg.waitForTimeout(1500);
   for (const k of ['map', 'aerial', 'chase']) {
     await click(pg, `[data-vm=${k}]`);

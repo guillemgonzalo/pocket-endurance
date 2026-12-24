@@ -95,6 +95,27 @@ export const PRESETS = table({
     ch: [['g', 'Failures ×0.4']]
   }
 });
+/** Race weekend: the sessions before the 12 hours, in hours from the green flag (10:10 in Florida). The practices are at
+    their real times; qualifying is on race morning so that nobody waits a third day. */
+export const SESSIONS: {n: string; from: number; to: number}[] = [
+  {n: 'Practice', from: -(18 + 10 / 60), to: -(16 + 25 / 60)}, // 16:00-17:45
+  {n: 'Night practice', from: -(14 + 25 / 60), to: -(12 + 55 / 60)}, // 19:45-21:15
+  {n: 'Qualifying', from: -(1 + 40 / 60), to: -(1 + 25 / 60)} // 08:30-08:45
+];
+export const QUALI = SESSIONS.length - 1; // the last one; the rest are practices
+/** What the team can work on in each practice: lap time ×, tyre wear ×, failures ×, for the whole race. */
+export const PREP = table({
+  pace: {n: 'Setup', pace: 0.9994, tyre: 1, fail: 1, txt: 'laps 0.06 % faster'},
+  tyres: {n: 'Long runs', pace: 1, tyre: 0.92, fail: 1, txt: 'tyre wear −8 %'},
+  checks: {n: 'Checks', pace: 1, tyre: 1, fail: 0.4, txt: 'failures ×0.4'}
+});
+/** The practices' work together; one missed ('') brings nothing. */
+export const prepOf = (work: string[] = []) => {
+  const w = {pace: 1, tyre: 1, fail: 1};
+  for (const p of work.map(k => PREP[k]).filter(Boolean))
+    for (const k of ['pace', 'tyre', 'fail'] as const) w[k] *= p[k];
+  return w;
+};
 /** Chassis of each class (fictional makes; 3D model in web/public/models/vehicles/race/<file>.glb). Small trade-offs on top of the
     preset: pace (lap time ×), tyre wear ×, fuel use ×, failures ×. AI cars get them in turn, the player picks one. */
 const ch = (name: string, file: string, pace: number, tyre: number, fuel: number, fail: number) => ({

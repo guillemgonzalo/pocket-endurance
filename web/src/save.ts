@@ -1,4 +1,5 @@
 import {CLASSES, DRIVERS, KITS, RAT, nightF, type Base, type Trans} from './data';
+import {SESSIONS} from './rules';
 import type {GameRace} from './sim';
 export {nightF};
 /* ================= save and state ================= */
@@ -24,12 +25,24 @@ export type Trip = {
   p: number;
   hours: number;
   startMs: number;
+  sent?: number; // real time it left: Skip trip moves startMs, the race weekend still counts the whole trip
   event: boolean;
   at?: number; // by road, where the incident check comes (0-1); by air it is the landing
   asked: boolean;
   road: boolean;
   jump?: boolean;
   wind?: Record<string, number | null>; // by air: the wind at each airport as it left (degrees from), for the runways
+};
+/** The race weekend, from the car's arrival to the start. Its clock runs in real time from `at` (real) = `from` (at the
+    circuit) and jumps when the player skips ahead. */
+export type Weekend = {
+  start: number; // green flag, circuit clock
+  from: number;
+  at: number;
+  seed: number; // rivals, grid and weather: qualifying already shows the cars of the race
+  done: number; // sessions over (SESSIONS)
+  missed: number; // of them, the ones before the car got there
+  work: string[]; // PREP of each practice, '' = missed
 };
 export const intro = () => G.phase === 'paddock' && G.step === 'team'; // new game: the car under the "New team" card, no globe
 export const showroom = () => !!G.garage || (G.phase === 'paddock' && (G.step === 'team' || G.step === 'class')); // the garage scene instead of the globe
@@ -63,6 +76,8 @@ export const G = {
   ring: false, // MAP view: the lap as a circle (ui.ts ringSVG) instead of the layout
   trip: null as Trip | null,
   arrival: 0,
+  start: 0, // green flag of the race the cargo was sent to (0 = none yet)
+  wk: null as Weekend | null,
   late: false,
   extra: 0,
   menu: '',
@@ -75,6 +90,7 @@ export const G = {
 };
 export let R: GameRace = null!; // the race in progress (sim.ts startRace), null outside one
 export const MULT = () => (G.dev ? 60 : 1);
+const GREEN = 10 + 10 / 60; // the 12 Hours of Sebring start at 10:10 (IMSA, 2026)
 const TZ = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York',
   hour: '2-digit',
@@ -97,7 +113,17 @@ export const sebHour = (ms: number) => {
 };
 export const duskF = (h: number) =>
   h > 16.8 && h < 18.8 ? 1 - Math.abs(h - 17.8) : h > 6 && h < 7.8 ? 0.6 - Math.abs(h - 6.9) * 0.6 : 0;
-export const raceMs = (t: number) => R.startMs + t * 1000;
+/** The first 10:10 in Florida that leaves time for every session after `ms`. */
+export const nextStart = (ms: number) => {
+  let t = Math.ceil(ms / 60000) * 60000 - SESSIONS[0].from * 3600000;
+  t += ((GREEN - sebHour(t) + 24) % 24) * 3600000;
+  t += (GREEN - sebHour(t)) * 3600000; // the clocks changed in between
+  return Math.round(t / 60000) * 60000;
+};
+export const wkNow = () => (G.wk ? G.wk.from + (Date.now() - G.wk.at) * MULT() : Date.now());
+/** Moves the weekend's clock to `ms` (skip), or keeps it where it is when the speed changes (Time ×60). */
+export const setWk = (ms: number) => Object.assign(G.wk!, {from: ms, at: Date.now()});
+export const raceMs = (t: number) => (R.clock ?? R.startMs) + t * 1000;
 export const isNight = (t: number) => nightF(sebHour(raceMs(t))) > 0.5;
 export const hm = (sec: number) =>
   sec >= 48 * 3600
@@ -130,6 +156,8 @@ export function persistState() {
           preset: G.preset,
           trip: G.trip,
           arrival: G.arrival,
+          start: G.start,
+          wk: G.wk,
           extra: G.extra
         },
         R: R ? Object.assign({}, R, {me: undefined}) : null

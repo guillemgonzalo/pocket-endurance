@@ -19,7 +19,7 @@ import {
   legEnds,
   type Wx
 } from './data';
-import {prizeFor} from './rules';
+import {QUALI, SESSIONS, prizeFor} from './rules';
 import {
   FORM,
   GRID_WAIT,
@@ -45,6 +45,9 @@ import {
   R,
   isNight,
   kitObj,
+  nextStart,
+  setWk,
+  wkNow,
   licLevel,
   persist,
   persistState,
@@ -66,11 +69,13 @@ export function sendCargo() {
   const tr = G.trans!,
     hours = tr.h + (Math.random() < tr.risk ? tr.delay : 0);
   G.phase = 'trip';
+  G.start = nextStart(Date.now() + tr.h * 3600000); // the race it should be in time for: a delay costs sessions
   G.view = 'globe';
   G.trip = {
     p: 0,
     hours,
     startMs: Date.now(),
+    sent: Date.now(),
     event: Math.random() < 0.55,
     at: 0.3 + Math.random() * 0.4,
     asked: false,
@@ -121,6 +126,7 @@ export function tickTrip(dt: number) {
   if (t.p >= 1 && t.asked && !deciding) {
     G.arrival = t.hours;
     G.phase = 'arrived';
+    newWeekend((t.sent ?? t.startMs) + t.hours * 3600000, t.startMs + (t.hours * 3600000) / MULT());
     persistState();
     setTimeout(() => {
       if (G.phase === 'arrived') {
@@ -131,6 +137,48 @@ export function tickTrip(dt: number) {
     renderAll();
   }
 }
+
+/* ================= race weekend ================= */
+const hour = (h: number) => G.wk!.start + h * 3600000; // a session's time on the weekend's clock
+/** The car is at the circuit since `from` (circuit clock; `at` = real time): the sessions already begun are lost. */
+function newWeekend(from: number, at: number) {
+  const start = G.start - from > (FORM + GRID_WAIT) * 1000 ? G.start : nextStart(from),
+    missed = SESSIONS.filter(s => start + s.from * 3600000 < from).length;
+  G.wk = {
+    start,
+    from,
+    at,
+    seed: Math.floor(Math.random() * 4294967296),
+    done: missed,
+    missed,
+    work: ['pace', 'tyres'].map((w, i) => (i < missed ? '' : w))
+  };
+}
+let stage = -1; // sessions begun and ended: the panel is redrawn when it changes
+/** Moves the weekend on: sessions end and the race starts by itself at its time. */
+export function tickWeekend() {
+  if (G.phase !== 'arrived') return;
+  if (!G.wk) newWeekend(Date.now(), Date.now()); // saved before there were weekends
+  const w = G.wk!,
+    now = wkNow();
+  while (w.done < SESSIONS.length && now >= hour(SESSIONS[w.done].to)) w.done++;
+  if (now >= w.start - (FORM + GRID_WAIT) * 1000) return startRace();
+  const s = w.done * 2 + (w.done < SESSIONS.length && begun(w.done) ? 1 : 0);
+  if (s === stage) return;
+  stage = s;
+  persistState();
+  if (!CATCHUP) renderAll();
+}
+/** Free, like Skip trip: on to the end of the next session, or to the grid with the sessions run as planned. */
+export function skipWeekend(toRace: boolean) {
+  const w = G.wk!;
+  setWk(toRace || w.done >= SESSIONS.length ? w.start - (FORM + GRID_WAIT) * 1000 : hour(SESSIONS[w.done].to));
+  tickWeekend();
+}
+/** Is session i on, or already over? Its work, or the preset once qualifying is on, can no longer change. */
+export const begun = (i: number) => wkNow() >= hour(SESSIONS[i].from);
+/** The race as it will start: its grid is the qualifying result. */
+export const gridNow = () => newRace(entry(), TEAMS, kitObj().rep, G.wk!.seed);
 
 /** A travel incident on the radio: a = risk (half the time `late` hours late), b = safe (pay `cost`, or `wait` hours). */
 type Incident = {title: string; text: string; a: string; late: number; b: string; cost: number; wait?: number};
@@ -226,7 +274,8 @@ function incident(t: Trip, wx: string, w?: Wx | null) {
 /* ================= simulation (the race itself is in race.ts) ================= */
 /** The race with what only the game needs: its real start, the radio log and what the screen shows. */
 export type GameRace = Race & {
-  startMs: number;
+  startMs: number; // real time of the green flag
+  clock?: number; // the same on the circuit's clock: another one if the player skipped the wait
   view: string; // class of the standings
   log: string[];
   result?: {pos: number; money: number; pts: number; up: boolean};
@@ -236,26 +285,31 @@ const entry = (): Entry => ({
   car: G.car,
   name: save.team || 'Your team',
   lineup: G.picks.map(j => DRIVERS[j]),
-  preset: G.preset
+  preset: G.preset,
+  work: G.wk?.work,
+  noQuali: !!G.wk && G.wk.missed > QUALI
 });
 export const makeCars = () => gridOf(entry(), TEAMS);
 export function startRace() {
+  const w = G.wk;
   setR(
-    Object.assign(newRace(entry(), TEAMS, kitObj().rep, Math.random() * 4294967296), {
-      startMs: Date.now() + ((FORM + GRID_WAIT) * 1000) / MULT(),
+    Object.assign(w ? gridNow() : newRace(entry(), TEAMS, kitObj().rep, Math.random() * 4294967296), {
+      startMs: w ? w.at + (w.start - w.from) / MULT() : Date.now() + ((FORM + GRID_WAIT) * 1000) / MULT(),
+      clock: w?.start,
       view: G.cls,
       log: []
     })
   );
   G.phase = 'race';
+  G.wk = null;
   G.view = 'track';
   G.cam = 'chase';
   G.showBoard = '';
   G.menu = '';
-  buildCars();
+  if (!CATCHUP) buildCars();
   addLog('Cars on the grid. Formation lap next, then a rolling start.');
   persistState();
-  renderAll();
+  if (!CATCHUP) renderAll();
 }
 export const raining = (t: number) => rainAt(R, t);
 export const cautionAt = (t: number) => yellowAt(R, t);
@@ -329,6 +383,8 @@ export function toPaddock() {
   G.co = [];
   G.rt = [];
   G.trip = null;
+  G.start = 0;
+  G.wk = null;
   G.view = 'globe';
   G.cam = 'chase';
   G.showBoard = '';
