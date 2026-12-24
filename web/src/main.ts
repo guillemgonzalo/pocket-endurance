@@ -426,10 +426,11 @@ function restore() {
     R.me = R.cars.find(c => c.me)!;
     revive(R);
     for (const d of R.me.lineup)
-      Object.assign(
-        d,
-        DRIVERS.find(x => x.n === d.n)
-      ); // a race saved before the skills
+      if (d.night == null)
+        Object.assign(
+          d,
+          DRIVERS.find(x => x.n === d.n)
+        ); // a race saved before the skills
     G.phase = 'race';
     G.view = 'track';
   } else if (g.phase === 'results' && st.R) {

@@ -1,9 +1,16 @@
 import {CLASSES, DRIVERS, KITS, RAT, nightF, type Base, type Trans} from './data';
-import {SESSIONS} from './rules';
+import {SESSIONS, skill, type Progress, type SkillKey} from './rules';
 import type {GameRace} from './sim';
 export {nightF};
 /* ================= save and state ================= */
-export type Save = {money: number; points: number; base: Base | null; team: string; boss: string}; // team name, team principal
+export type Save = {
+  money: number;
+  points: number;
+  base: Base | null;
+  team: string;
+  boss: string; // team principal
+  drivers?: Record<string, Progress>; // what each driver has learned with the team, by name
+};
 export let save: Save = {money: 150000, points: 0, base: null, team: '', boss: ''};
 try {
   const s = JSON.parse(localStorage.getItem('pe-save') || 'null');
@@ -17,6 +24,13 @@ export const persist = () => {
   try {
     localStorage.setItem('pe-save', JSON.stringify(save));
   } catch (e) {}
+};
+/** Driver i with the skill points won racing for the team. */
+export const driverOf = (i: number) => {
+  const d = DRIVERS[i],
+    up = save.drivers?.[d.n]?.up,
+    v = (k: SkillKey) => skill(d, k) + (up?.[k] || 0);
+  return {...d, night: v('night'), rain: v('rain'), stamina: v('stamina')};
 };
 export const licLevel = () => (save.points >= 800 ? 2 : save.points >= 300 ? 1 : 0);
 /** The cargo on its way: progress 0-1, length, start; event = a travel incident will be offered (a storm in the live

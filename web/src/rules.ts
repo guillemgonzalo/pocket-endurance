@@ -195,6 +195,43 @@ export const freshH = (d: Skills) => 0.5 + 0.25 * skill(d, 'stamina');
 export const tiredOf = (d: Skills, sec: number) => Math.max(0, sec / 3600 - freshH(d));
 export const TIRED_PACE = 0.003,
   TIRED_ERR = 0.5;
+/** What a driver has learned with the team: hours at the wheel since the last point, what they were spent on, and the
+    points won in each skill. */
+export type SkillKey = keyof Skills;
+export type Use = Record<SkillKey, number>;
+export type Progress = {h: number; use: Use; up: Use};
+export const noUse = (): Use => ({night: 0, rain: 0, stamina: 0});
+export const LEARN_H = 8, // hours at the wheel for one more point
+  LEARN: Use = {night: 1, rain: 3, stamina: 1}; // rain is rare: its hours teach more
+/** After a race: sec = seconds at the wheel, use = of them in the dark, in the rain and beyond the first hour without
+    a break. Every LEARN_H hours the skill used the most goes up a point, to 5 at most. */
+export function learn(d: Skills, was: Progress | undefined, sec: number, use: Use) {
+  const p: Progress = was ? {h: was.h, use: {...was.use}, up: {...was.up}} : {h: 0, use: noUse(), up: noUse()},
+    keys = Object.keys(LEARN) as SkillKey[],
+    gained: SkillKey[] = [];
+  p.h += sec / 3600;
+  for (const k of keys) p.use[k] += (use[k] / 3600) * LEARN[k];
+  while (p.h >= LEARN_H) {
+    const [best] = keys.filter(k => skill(d, k) + p.up[k] < 5).sort((a, b) => p.use[b] - p.use[a]);
+    if (!best)
+      p.h = 0; // nothing left to learn
+    else {
+      p.h -= LEARN_H;
+      p.up[best]++;
+      p.use = noUse();
+      gained.push(best);
+    }
+  }
+  return {p, gained};
+}
+export const DAMAGE_COST = 10000, // credits for each time the car is damaged, × the class's prize multiplier
+  WRECK_COST = 30000, // and for a retirement
+  SAFE_MONEY = 60000; // the insurance pays what would leave the team with less: enough to enter another GTD race
+/** The repair bill after a race; money = what the team has, the prize included. */
+export function repairBill(cls: string, hits: number, dnf: boolean, money: number) {
+  const full = Math.round((hits * DAMAGE_COST + (dnf ? WRECK_COST : 0)) * CLASSES[cls].mult);
+  return {full, paid: Math.min(full, Math.max(0, money - SAFE_MONEY))};
+}
 export const REPAIR = 90, // seconds in the pits to repair damage
   JAM = 40, // more seconds in a stop in the first 5 minutes of rain: the whole field is in the pit lane
   RAIN_WIN = 35, // wets fitted before the rain: seconds won if it comes and lost if not (measured: sim --rain)

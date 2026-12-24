@@ -3,6 +3,7 @@ import {
   CLASSES,
   DRIVERS,
   LIC,
+  RACE,
   RAT,
   TEAMS,
   apAt,
@@ -19,7 +20,7 @@ import {
   legEnds,
   type Wx
 } from './data';
-import {QUALI, SESSIONS, prizeFor} from './rules';
+import {LEARN_H, QUALI, SESSIONS, learn, prizeFor, repairBill, type SkillKey} from './rules';
 import {
   FORM,
   GRID_WAIT,
@@ -43,11 +44,13 @@ import {
   G,
   MULT,
   R,
+  driverOf,
   isNight,
   kitObj,
   nextStart,
   setWk,
   wkNow,
+  hm,
   licLevel,
   persist,
   persistState,
@@ -278,13 +281,20 @@ export type GameRace = Race & {
   clock?: number; // the same on the circuit's clock: another one if the player skipped the wait
   view: string; // class of the standings
   log: string[];
-  result?: {pos: number; money: number; pts: number; up: boolean};
+  result?: {
+    pos: number;
+    money: number; // the prize
+    pts: number;
+    up: boolean;
+    bill?: {full: number; paid: number}; // repairs
+    learned?: {h: number; gained: SkillKey[]}[]; // by driver: hours since the last skill point, and the points won now
+  };
 };
 const entry = (): Entry => ({
   cls: G.cls,
   car: G.car,
   name: save.team || 'Your team',
-  lineup: G.picks.map(j => DRIVERS[j]),
+  lineup: G.picks.map(driverOf),
   preset: G.preset,
   work: G.wk?.work,
   noQuali: !!G.wk && G.wk.missed > QUALI
@@ -332,12 +342,127 @@ function finish() {
     lv0 = licLevel();
   save.money += money;
   save.points += pts;
+  const bill = repairBill(c.cls, R.hits, c.dnf, save.money);
+  save.money -= bill.paid;
+  const learned = c.lineup.map((d, i) => {
+    const {p, gained} = learn(DRIVERS.find(x => x.n === d.n) || d, save.drivers?.[d.n], c.driveT[i], R.wheel[i]);
+    (save.drivers ||= {})[d.n] = p;
+    return {h: p.h, gained};
+  });
   persist();
-  R.result = {pos, money, pts, up: licLevel() > lv0};
+  R.result = {pos, money, pts, up: licLevel() > lv0, bill, learned};
   G.phase = 'results';
   G.cam = 'aerial';
   persistState();
   if (!CATCHUP) renderAll();
+}
+/** Lap time as 2:01.345. */
+export const lapClock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(3).padStart(6, '0')}`;
+/** Place in the class through the race: first place on top, safety cars in grey. */
+function placeChart() {
+  const n = CLASSES[R.me.cls].cars,
+    [W, H, L, T, B, E] = [320, 150, 30, 10, 18, 26], // size and margins (E = right, for the last place)
+    x = (t: number) => +(L + (Math.max(0, t) / RACE) * (W - L - E)).toFixed(1),
+    y = (p: number) => +(T + ((p - 1) / (n - 1)) * (H - T - B)).toFixed(1),
+    h = R.hist,
+    [tEnd, pEnd] = h[h.length - 1],
+    text = (a: number, b: number, s: string, at = 'end', col = 'var(--mute)') =>
+      `<text x="${a}" y="${b}" text-anchor="${at}" fill="${col}" font-size="10">${s}</text>`;
+  return `<div class="chart"><svg id="places" viewBox="0 0 ${W} ${H}" role="img" aria-label="Place in the class: started P${h[0][1]}, best P${Math.min(...h.map(p => p[1]))}, last P${pEnd}">
+    ${R.caut.map(([a, b]) => `<rect x="${x(a)}" y="${T}" width="${Math.max(1, x(Math.min(b, RACE)) - x(a)).toFixed(1)}" height="${H - T - B}" fill="var(--line)" opacity=".6"/>`).join('')}
+    ${[1, Math.round((n + 1) / 2), n].map(p => `<path d="M${L} ${y(p)}H${W - E}" stroke="var(--line)"/>${text(L - 6, y(p) + 3, 'P' + p)}`).join('')}
+    ${[0, 3, 6, 9, 12].map(q => text(x(q * 3600), H - 4, q + 'h', 'middle')).join('')}
+    <path id="cross" stroke="var(--mute)" visibility="hidden"/>
+    <path d="M${h.map(([t, p]) => x(t) + ' ' + y(p)).join('L')}" fill="none" stroke="var(--amber)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${x(tEnd)}" cy="${y(pEnd)}" r="4" fill="var(--amber)" stroke="var(--row)" stroke-width="2"/>${text(x(tEnd) + 7, y(pEnd) + 3, 'P' + pEnd, 'start', 'var(--ink)')}
+  </svg><div class="js" id="placeAt">${PLACE_HINT}</div></div>`;
+}
+const PLACE_HINT = 'Grey: safety car · point at the line to read it';
+/** Pointing at the chart reads the place at that moment. */
+function chartHover() {
+  const svg = $('places') as unknown as SVGSVGElement | null;
+  if (!svg) return;
+  const cross = svg.querySelector('#cross')!;
+  svg.onpointermove = e => {
+    const r = svg.getBoundingClientRect(),
+      t = ((((e.clientX - r.left) / r.width) * 320 - 30) / 264) * RACE,
+      [at, p] = R.hist.reduce((a, b) => (Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a));
+    cross.setAttribute('d', `M${30 + (at / RACE) * 264} 10V132`);
+    cross.setAttribute('visibility', 'visible');
+    $('placeAt').textContent = `P${p} at ${sebClock(raceMs(at)).slice(0, 5)} · ${hm(at)} into the race`;
+  };
+  svg.onpointerleave = () => {
+    cross.setAttribute('visibility', 'hidden');
+    $('placeAt').textContent = PLACE_HINT;
+  };
+}
+/** How the race went, what it cost and what the drivers learned. */
+function reportRows() {
+  const c = R.me,
+    r = R.result!,
+    k = CLASSES[c.cls],
+    row = (tag: string, tg: string, t: string, s: string, p = '', ps = '') =>
+      rowHTML({static: true, tag, tg, t, s, p, ps}),
+    laps = R.cars.filter(x => x.cls === c.cls && x.best).sort((a, b) => a.best - b.best),
+    b = r.bill,
+    ps = R.hist.map(h => h[1]);
+  return (
+    (ps.length > 1
+      ? `<div class="grp">Your place in ${esc(c.cls)}</div>${placeChart()}` +
+        row(
+          't-grey',
+          'PLACE',
+          (R.hist[0][0] < 600 ? `Started P${ps[0]} · best` : 'Best') + ` P${Math.min(...ps)}`,
+          c.dnf ? 'Retired' : `Finished P${r.pos}`
+        )
+      : '') +
+    (c.best
+      ? row(
+          't-blue',
+          'LAP',
+          `Best lap ${lapClock(c.best)}`,
+          laps[0] === c
+            ? 'Fastest of the class'
+            : `${laps.indexOf(c) + 1} of ${k.cars} in the class · fastest #${laps[0].num}, ${lapClock(laps[0].best)}`
+        )
+      : '') +
+    (R.marks.length
+      ? `<div class="grp">Key moments</div>${R.marks
+          .map(([t, s]) => row('t-grey', sebClock(raceMs(t)).slice(0, 5), s, `${hm(t)} into the race`))
+          .join('')}`
+      : '') +
+    (b
+      ? `<div class="grp">Money</div>` +
+        row('t-green', 'PRIZE', c.dnf ? 'No prize: retired' : `Prize for P${r.pos}`, esc(c.cls), '+' + fmt(r.money)) +
+        row(
+          b.full ? 't-red' : 't-grey',
+          'REPAIR',
+          b.full
+            ? [R.hits ? `Damaged ${R.hits} time${R.hits > 1 ? 's' : ''}` : '', c.dnf ? 'retired car' : '']
+                .filter(Boolean)
+                .join(', ')
+            : 'No damage',
+          b.paid < b.full ? `${fmt(b.full)} in all: the insurance pays the rest` : 'Paid after the race',
+          b.paid ? '−' + fmt(b.paid) : fmt(0)
+        )
+      : '') +
+    `<div class="grp">Your drivers</div>` +
+    c.lineup
+      .map((d, i) => {
+        const l = r.learned?.[i],
+          up = l?.gained.map(g => `${g[0].toUpperCase() + g.slice(1)} +1`).join(' · ');
+        return rowHTML({
+          static: true,
+          tag: RAT[d.r].tag,
+          tg: RAT[d.r].s,
+          t: esc(d.n),
+          s: l ? `Next skill point in ${(LEARN_H - l.h).toFixed(1)} h at the wheel` : 'at the wheel',
+          p: (c.driveT[i] / 3600).toFixed(1) + ' h',
+          ch: up ? [['g', up]] : []
+        });
+      })
+      .join('')
+  );
 }
 export function renderResults() {
   const c = R.me,
@@ -352,7 +477,7 @@ export function renderResults() {
       '+' + fmt(r.money),
       `${r.pts} licence points${r.up ? ' · new licence ' + LIC[licLevel()].name : ''}${R.penalty ? ' · −2 laps: the Bronze did not reach 3 h' : ''}`
     ) +
-      `<div class="list"><div class="grp">${esc(c.cls)} standings</div>${rows.map(x => rowHTML({static: true, tag: k.tag, tg: 'P' + (st.indexOf(x) + 1), t: '#' + x.num + ' ' + esc(x.name), s: x.preset + (x.dnf ? ' · retired' : ''), p: x.laps + ' L', ps: x.me ? fmt(r.money) : '', sel: x.me})).join('')}
+      `<div class="list">${reportRows()}<div class="grp">${esc(c.cls)} standings</div>${rows.map(x => rowHTML({static: true, tag: k.tag, tg: 'P' + (st.indexOf(x) + 1), t: '#' + x.num + ' ' + esc(x.name), s: x.preset + (x.dnf ? ' · retired' : ''), p: x.laps + ' L', ps: x.me ? fmt(r.money) : '', sel: x.me})).join('')}
     <div class="grp">Class winners</div>${Object.keys(CLASSES)
       .map(n => {
         const w = standings(n)[0];
@@ -366,11 +491,11 @@ export function renderResults() {
         });
       })
       .join('')}
-    <div class="grp">Your race</div>${c.lineup.map((d: Car['lineup'][number], i: number) => rowHTML({static: true, tag: RAT[d.r].tag, tg: RAT[d.r].s, t: esc(d.n), s: 'at the wheel', p: (c.driveT[i] / 3600).toFixed(1) + ' h'})).join('')}
     ${rowHTML({static: true, tag: 't-grey', tg: 'INFO', t: `${c.stint} stops`, s: `${R.caut.length} safety cars · ${R.rain.length ? 'there was rain' : 'dry race'}`})}</div>
     <div class="ft"><button class="cta" id="cta">Back to the paddock<small>money ${fmt(save.money)}</small></button></div>`
   );
   $('cta').onclick = toPaddock;
+  chartHover();
 }
 export function toPaddock() {
   setR(null);

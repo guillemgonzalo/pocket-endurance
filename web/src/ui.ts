@@ -55,6 +55,7 @@ import {
   MULT,
   R,
   canStep,
+  driverOf,
   entryCost,
   hm,
   isNight,
@@ -78,6 +79,7 @@ import {
   drv,
   gridNow,
   jumpTrip,
+  lapClock,
   lifeOf,
   prizeFor,
   queue,
@@ -93,7 +95,7 @@ import {GFX, PTS, TRACK, paintPlayer, pitNow, trackPoint2D, setGfx} from './trac
 import {buildRoute, faceGlobe, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
 import {BRONZE_MIN, bronzeTime, forecast, fuelLaps, rivals, setOrder, stintLaps, type Car, type Order} from './race';
-import {PACES, PREP, QUALI, SC_LAP, SESSIONS, SC_SAVE, TYRES, tyresOf} from './rules';
+import {LEARN_H, PACES, PREP, QUALI, SC_LAP, SESSIONS, SC_SAVE, TYRES, tyresOf} from './rules';
 import {flyCam, nextFlyCam, siteMsg, siteTurn} from './site';
 import {intro as isIntro} from './save';
 /* ================= interface: top-left buttons ================= */
@@ -499,19 +501,21 @@ export function renderSide() {
       );
       list =
         `<div class="bar2"><span>${esc(G.cls)}: ${RULES[G.cls]}</span><span class="${err ? '' : 'gr'}">${G.picks.length}/3</span></div>` +
-        `<div class="grp">Skills from 1 to 5 · stamina: how long they stay fast at the wheel</div>` +
+        `<div class="grp">Skills from 1 to 5 · stamina: how long they stay fast at the wheel · one more point every ${LEARN_H} h of racing</div>` +
         DRIVERS.map((d, i) => {
-          const r = RAT[d.r];
+          const r = RAT[d.r],
+            up = save.drivers?.[d.n]?.up,
+            n = up ? up.night + up.rain + up.stamina : 0; // points won with the team
           return rowHTML({
             tag: r.tag,
             tg: r.s,
             t: d.n,
-            s: `${d.r} · ${d.from}`,
+            s: `${d.r} · ${d.from}` + (n ? ` · +${n} with you` : ''),
             p: r.cost < 0 ? '+' + fmt(-r.cost) : fmt(r.cost),
             ps: r.cost < 0 ? 'sponsorship' : 'per race',
             sel: G.picks.includes(i),
             data: `data-d="${i}"`,
-            ch: skillChips(d)
+            ch: skillChips(driverOf(i))
           });
         }).join('');
     } else if (G.step === 'entry') {
@@ -1076,23 +1080,22 @@ function weekendRows() {
         .cars.filter(c => c.cls === G.cls)
         .sort((a, b) => b.dist - a.dist),
       pole = cars[0].ql,
-      time = (x: number) => `${Math.floor(x / 60)}:${(x % 60).toFixed(3).padStart(6, '0')}`;
-    grid =
-      `<div class="grp">Starting grid · ${esc(G.cls)}</div>` +
-      cars
-        .map((c, i) =>
-          rowHTML({
-            static: true,
-            tag: CLASSES[c.cls].tag,
-            tg: 'P' + (i + 1),
-            t: `#${c.num} ${esc(c.name)}`,
-            s: chassisOf(c).name,
-            p: c.ql ? time(c.ql) : 'no time',
-            ps: c.ql && i ? '+' + (c.ql - pole).toFixed(3) : '',
-            sel: c.me
-          })
-        )
-        .join('');
+      grid =
+        `<div class="grp">Starting grid · ${esc(G.cls)}</div>` +
+        cars
+          .map((c, i) =>
+            rowHTML({
+              static: true,
+              tag: CLASSES[c.cls].tag,
+              tg: 'P' + (i + 1),
+              t: `#${c.num} ${esc(c.name)}`,
+              s: chassisOf(c).name,
+              p: c.ql ? lapClock(c.ql) : 'no time',
+              ps: c.ql && i ? '+' + (c.ql - pole).toFixed(3) : '',
+              sel: c.me
+            })
+          )
+          .join('');
   }
   return `<div class="grp">Race weekend · Sebring time</div>${rows}${grid}`;
 }
