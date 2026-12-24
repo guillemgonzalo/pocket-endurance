@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader';
 import {$, CLASSES, LIVERIES, chassisOf} from './data';
 import {G, intro} from './save';
-import {GFX, MODEL, renderer} from './track';
+import {GFX, MODEL, renderer, rollWheels} from './track';
 
 const scene = new THREE.Scene(),
   cam = new THREE.PerspectiveCamera(30, 1, 0.1, 100),
@@ -112,6 +112,7 @@ export function frameGarage(dt: number) {
   if ((idle -= dt) < 0) car.rotation.y += dt * 0.25; // slow turn
   plate.rotation.y = car.rotation.y;
   road.offset.y -= dt * 1.2; // cap v runs along the car's x (front at −x): the road slides back under it
+  if (car.children[0]) rollWheels(car.children[0], dt * 1.2 * 6.8); // and the wheels roll over it
   cam.aspect = innerWidth / innerHeight;
   const d = 14 * Math.min(1.6, Math.max(1, 1.3 / cam.aspect)); // narrow screens: further back so the car fits
   const D = d * 1.03 * zoom; // 1.03 × d at pitch 0.25: the New team framing
