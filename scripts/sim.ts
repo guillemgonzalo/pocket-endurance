@@ -125,6 +125,9 @@ function checkOrders() {
     delete x.pace;
     delete x.out;
     delete x.run;
+    delete x.slow;
+    delete x.dare;
+    delete x.bold;
   }
   revive(old);
   while (!old.done) stepRace(old, STEP, host);
@@ -153,6 +156,40 @@ function checkQueue() {
   if (mean(spread) > 0.35) throw new Error(`The field does not bunch up: 80% of it in ${mean(spread)} laps`);
 }
 
+/** A faster car stays behind a rival until its luck comes, lapping costs both cars time, and AI teams do not all run alike. */
+function checkRivals() {
+  const host: Host = {ask: (_, q, cb) => cb(q.b ? 'b' : 'a'), log: () => {}, night: () => false},
+    lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r})),
+    /** Two cars alone on track, a starting `gap` laps behind b and faster: half a lap later. */
+    duel = (cls: string, dare: number, gap = 0.004) => {
+      const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 2, 7),
+        a = R.cars.find(c => c.cls === cls)!,
+        b = R.cars.filter(c => c.cls === 'GTD')[1];
+      for (const c of R.cars) c.dnf = c !== a && c !== b;
+      R.t = 1;
+      Object.assign(a, {dist: 0.2 - gap, dare, noise: 0.98, q: 0});
+      Object.assign(b, {dist: 0.2, dare: 1, noise: 1, q: 0, preset: 'Balanced', car: a.car, lineup: a.lineup});
+      let lost = 0;
+      while (R.t < 61) {
+        const was = a.slow;
+        stepRace(R, STEP, host);
+        lost += Math.max(0, a.slow - was);
+      }
+      return {ahead: a.dist > b.dist, lost};
+    };
+  if (duel('GTD', 0.99).ahead) throw new Error('A rival is passed without a fight');
+  if (!duel('GTD', 0).ahead) throw new Error('A rival cannot be passed');
+  const lap = duel('GTP', 0.99);
+  if (!lap.ahead || !lap.lost) throw new Error(`Traffic costs nothing: ${JSON.stringify(lap)}`);
+  const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 2, 7),
+    paces = new Set<string>();
+  while (!R.done) {
+    stepRace(R, STEP, host);
+    for (const c of R.cars) if (!c.me) paces.add(c.pace);
+  }
+  if (paces.size < 3) throw new Error(`AI teams never change pace: ${[...paces]}`);
+}
+
 /** The alerts are worth answering: few of them, and choosing by the numbers they show beats never answering. */
 function checkAnswers() {
   const run = (policy: string) => Array.from({length: 300}, (_, s) => race(s, 'Balanced', policy)), // one race varies by ±5 places
@@ -168,6 +205,7 @@ function monteCarlo(runs: number) {
   checkSeed();
   checkOrders();
   checkQueue();
+  checkRivals();
   checkAnswers();
   console.log(`Monte Carlo: ${runs} races per configuration\n`);
   const cautions: number[] = [],
@@ -273,13 +311,15 @@ function options(runs: number) {
 function rainStops(runs: number) {
   const win: number[] = [],
     lose: number[] = [];
-  for (let s = 0; win.length + lose.length < runs; s++) {
+  for (let s = arg('seed', 0); win.length + lose.length < runs; s++) {
     const [wait, wets] = ['safe', 'rain'].map(p => race(s, 'Balanced', p));
     if (!wait.R.warns.length || wait.me.dnf || wets.me.dnf) continue;
     const d = (wets.me.laps + wets.me.dist - wait.me.laps - wait.me.dist) * CLASSES.GTD.base;
     (wait.R.rain.length ? win : lose).push(d);
   }
-  console.log(`Wets at the alert: ${mean(win).toFixed(0)} s if it rains, ${mean(lose).toFixed(0)} s if not`);
+  const pm = (v: number[]) =>
+    `${mean(v).toFixed(0)} ± ${Math.sqrt(mean(v.map(x => (x - mean(v)) ** 2)) / v.length).toFixed(0)} s`;
+  console.log(`Wets at the alert: ${pm(win)} if it rains (${win.length}), ${pm(lose)} if not (${lose.length})`);
 }
 
 /** Stopping at the safety car alert against staying out, from the same moment of the same race. */

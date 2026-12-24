@@ -5,9 +5,11 @@ import {
   CHASSIS,
   CLASSES,
   FAIL_PER_LAP,
+  FIGHT,
   JAM,
   LAST,
   MAX_DRIVE,
+  NEAR,
   PACES,
   PRESETS,
   RACE,
@@ -20,10 +22,13 @@ import {
   SC_LAP,
   SC_SAVE,
   SC_WAVE,
+  SLOW,
+  TRAFFIC,
   TYRE_DEG,
   TYRE_LIFE,
   TYRES,
   chassisOf,
+  passF,
   pitJobs,
   pitTime,
   tyresOf,
@@ -104,7 +109,11 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         wave: false, // waved past the safety car, on its way round to the back of the queue
         driveT: [0, 0, 0],
         cont: 0,
-        driver: 0
+        driver: 0,
+        slow: 0, // seconds still to lose to the cars around it
+        dare: r(), // luck of this lap: it passes a rival when passF() is higher
+        bold: r(), // how much risk an AI team takes with its pace and stops
+        call: undefined as Order | undefined // orders an AI team gives for the end of this lap
       });
     }
   return cars;
@@ -180,6 +189,9 @@ export function revive(R: Race) {
     c.pace ??= 'normal';
     c.out ??= c.laps - c.fuel;
     c.run ??= c.stint % 2;
+    c.slow ??= 0;
+    c.dare ??= 0.5;
+    c.bold ??= (c.num * 0.37) % 1;
   }
 }
 /** Hours the class rules ask of the Bronze drivers, and how long they have driven (null: no such rule here). */
@@ -195,6 +207,21 @@ export const lifeOf = (c: Car, tyres = c.wets ? 'medium' : c.comp) =>
 export const fuelLaps = (c: Car, limit = tankOf(c)) =>
   Math.max(0, Math.floor((limit - c.fuel) / paceOf(c).fuel + 1e-6));
 export const stintLaps = (c: Car) => c.laps - c.out;
+/** Stops still needed at a pace, with that much fuel used. */
+const stopsLeft = (R: Race, c: Car, pace = c.pace, used = c.fuel) =>
+  Math.ceil(Math.max(0, lapsTo(R, c) * PACES[pace].fuel + used - tankOf(c)) / tankOf(c));
+const totalOf = (c: Car) => c.laps + c.dist;
+/** The rivals of the class fighting with a car, ahead or behind. */
+export const rivals = (R: Race, c: Car) =>
+  R.cars.filter(o => o !== c && o.cls === c.cls && !o.dnf && !o.pit && Math.abs(totalOf(o) - totalOf(c)) < NEAR);
+/** An AI team's pace for the next lap: save fuel when that saves a stop, attack in a fight or in the last hour. */
+function aiPace(R: Race, c: Car) {
+  const n = stopsLeft(R, c, 'normal'),
+    cost = lapsTo(R, c) * CLASSES[c.cls].base * (PACES.save.pace - 1);
+  if (n && cost < 90 && stopsLeft(R, c, 'save') < n) return 'save';
+  const attack = R.t >= LAST ? c.bold > 0.2 : c.bold > 0.4 && rivals(R, c).length > 0;
+  return attack && stopsLeft(R, c, 'push') <= n ? 'push' : 'normal';
+}
 export const drv = (c: Car) => c.lineup[c.driver];
 export const order = (R: Race, cls: string) =>
   R.cars.filter(c => c.cls === cls).sort((a, b) => +a.dnf - +b.dnf || b.laps + b.dist - (a.laps + a.dist));
@@ -249,7 +276,7 @@ function autoStop(s: Car & {t: number}, o: Order) {
 /** A stop, always at the end of a lap (from onLap): in the middle of one the car would jump to the pits. */
 function doPit(R: Race, c: Car, H: Host) {
   const rain = rainAt(R, R.t),
-    o: Order = c.me ? {...R.plan?.[c.stint], ...R.box} : {},
+    o: Order = c.me ? {...R.plan?.[c.stint], ...R.box} : c.call || {},
     d = autoStop({...c, t: R.t}, o),
     wrong = c.wets !== rain && R.t > c.holdWets, // the weather decides over the plan
     wets = o.tyres === 'wet' || rain,
@@ -279,6 +306,7 @@ function doPit(R: Race, c: Car, H: Host) {
   c.fuel = d.fuel;
   c.out = c.laps;
   c.stint++;
+  delete c.call;
   if (c.me) {
     R.asked = {};
     delete R.box;
@@ -375,6 +403,7 @@ function onLap(R: Race, c: Car, H: Host) {
   c.fuel += paceOf(c).fuel;
   c.tyre += paceOf(c).tyre;
   c.noise = 1 + gauss(r) * 0.003;
+  c.dare = r();
   const p = PRESETS[c.preset],
     y = yellowAt(R, R.t),
     rain = rainAt(R, R.t);
@@ -404,8 +433,17 @@ function onLap(R: Race, c: Car, H: Host) {
     order = (c.me && R.plan?.[c.stint]) || {};
   const mismatch = (rain && !c.wets) || (c.wets && !rain && R.t > c.holdWets);
   let stop = left < 1 || mismatch;
-  if (!c.me && y && c.fuel >= tank * 0.5 && !canFinish(R, c)) stop = true;
   if (!c.me) {
+    c.pace = aiPace(R, c);
+    // bold teams stop earlier under yellow, and to get out from behind a rival when it costs no extra stop
+    const early = y ? 0.6 - 0.2 * c.bold : c.bold > 0.4 ? 0.7 : 2;
+    if (
+      c.call ||
+      (c.fuel >= tank * early &&
+        !canFinish(R, c) &&
+        (y || (1 + stopsLeft(R, c, c.pace, 0) <= stopsLeft(R, c) && rivals(R, c).some(o => totalOf(o) > totalOf(c)))))
+    )
+      stop = true;
     if (stop) doPit(R, c, H);
     return;
   }
@@ -469,7 +507,10 @@ function damageEvt(R: Race, c: Car, H: Host, why: string) {
 function globalEvents(R: Race, prev: number, H: Host) {
   const c = R.me;
   for (const [w, p] of R.warns)
-    if (w > prev && w <= R.t && !c.dnf)
+    if (w > prev && w <= R.t) {
+      // bold AI teams fit wets before the rain when it is likely
+      for (const o of R.cars) if (!o.me && !o.dnf && p > 1.1 - 0.4 * o.bold) o.call = {tyres: 'wet', driver: o.driver};
+      if (c.dnf) continue;
       H.ask(
         'rain',
         {
@@ -486,6 +527,7 @@ function globalEvents(R: Race, prev: number, H: Host) {
           if (ch === 'a' && !c.pit && !c.dnf) R.box = {tyres: 'wet', driver: c.driver};
         }
       );
+    }
   for (const [a] of R.rain) if (a > prev && a <= R.t) H.log('It starts to rain.');
   for (const [a] of R.caut)
     if (a > prev && a <= R.t) {
@@ -563,7 +605,12 @@ export function stepRace(R: Race, dt: number, H: Host) {
   // behind the safety car nobody overtakes: each car closes up to the one ahead, from the front of the queue back
   const sc = yellowAt(R, R.t) ? dt / SC_LAP : 0;
   let last = 0; // laps behind the safety car of the last car moved
-  for (const c of sc ? [...R.cars].sort((a, b) => behind(R, a) - behind(R, b)) : R.cars) {
+  // racing, a car that catches a rival of its class needs a lap with some luck to pass it: the leaders move first
+  const from = sc ? [] : R.cars.filter(c => !c.dnf && !c.pit).map(c => ({c, at: c.dist, d0: totalOf(c)})),
+    front: Record<string, {c: Car; d0: number; go: number}> = {}; // the last car moved of each class
+  for (const c of [...R.cars].sort(
+    sc ? (a, b) => behind(R, a) - behind(R, b) : (a, b) => totalOf(b) - totalOf(a) || a.num - b.num
+  )) {
     if (c.dnf) continue;
     // standing still first (pits, then a spin); what is left of the step is driven, so long steps cost no extra time
     let d = R.t - prev;
@@ -572,8 +619,14 @@ export function stepRace(R: Race, dt: number, H: Host) {
       c[k] = Math.max(0, c[k] - used);
       d -= used;
     }
-    if (d <= 0) continue;
-    let go = d / lapTime(R, c, H);
+    if (d <= 0) {
+      if (!sc) front[c.cls] = {c, d0: totalOf(c), go: 0};
+      continue;
+    }
+    const held = sc ? 0 : Math.min(c.slow, d * SLOW),
+      d0 = totalOf(c);
+    c.slow -= held;
+    let go = (d - held) / lapTime(R, c, H);
     if (sc) {
       const gap = behind(R, c) + sc;
       if (c.wave) c.wave = gap > go;
@@ -581,7 +634,14 @@ export function stepRace(R: Race, dt: number, H: Host) {
         go = Math.min(go, Math.max(0, gap - last - SC_GAP));
         last = gap - go;
       }
-    } else c.wave = false;
+    } else {
+      c.wave = false;
+      const o = front[c.cls],
+        room = o ? o.d0 + o.go - d0 : 1; // laps to where the rival ahead is now
+      if (o && go > room - FIGHT && c.dare > passF((go - o.go) / go))
+        go = Math.max(go * 0.8, Math.min(go, room - FIGHT));
+      front[c.cls] = {c, d0, go};
+    }
     c.dist += go;
     c.cont += d;
     c.driveT[c.driver] += d;
@@ -590,6 +650,7 @@ export function stepRace(R: Race, dt: number, H: Host) {
       onLap(R, c, H);
     }
   }
+  if (!sc) lapping(R, from);
   if (sc) {
     R.sc! += sc;
     if (R.caut.some(([a]) => prev < a + SC_WAVE && R.t >= a + SC_WAVE))
@@ -600,6 +661,21 @@ export function stepRace(R: Race, dt: number, H: Host) {
   }
   globalEvents(R, prev, H);
   if (R.t >= RACE) finish(R);
+}
+/** Cars of another class or another lap passed in this step: both lose a little time. from = the field in the lap before it. */
+function lapping(R: Race, from: {c: Car; at: number; d0: number}[]) {
+  from.sort((a, b) => a.at - b.at || a.c.num - b.c.num);
+  from.forEach((a, i) => {
+    for (let j = 1; j < from.length; j++) {
+      const b = from[(i + j) % from.length],
+        gap = (((b.at - a.at) % 1) + 1) % 1; // laps from a forward to b
+      if (gap > 0.03) break;
+      if (gap + totalOf(b.c) - b.d0 >= totalOf(a.c) - a.d0) continue;
+      if (a.c.cls === b.c.cls && Math.abs(a.d0 - b.d0) < 0.5) continue; // for the place: no blue flags
+      a.c.slow += TRAFFIC[0] * rnd(R);
+      b.c.slow += TRAFFIC[1] * rnd(R);
+    }
+  });
 }
 function finish(R: Race) {
   R.done = true;

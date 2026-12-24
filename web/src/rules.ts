@@ -133,6 +133,12 @@ export const TYRE_LIFE = 45, // laps of a set of slicks with the Balanced preset
   SC_GAP = 0.0025, // laps between two cars in the queue
   SC_WAVE = 240, // seconds from the start until the lapped cars ahead of their class leader are waved round
   SC_SAVE = 42; // seconds a stop behind the safety car saves: 65 % of the pit lane (measured: sim --yellow, 43 ± 10)
+export const TRAFFIC = [0.8, 0.6], // seconds lost at most by a car lapping another, and by the one it laps
+  SLOW = 0.04, // share of its speed a car held up by others loses until it has paid those seconds
+  FIGHT = 0.003, // laps a car stays behind a rival of its class it cannot pass (0.4 s)
+  NEAR = 0.016; // laps between two cars fighting for a place (2 s)
+/** Chance, each lap, of getting past a rival of the class; d = how much faster, as a share of its speed. */
+export const passF = (d: number) => (d > 0.2 ? 1 : Math.max(0.1, Math.min(0.8, 0.2 + 40 * d)));
 /** How dark it is at an hour of the day at the circuit, 0-1; over 0.5 counts as night driving. */
 export const nightF = (h: number) => (h >= 18.6 || h < 6.3 ? 1 : h > 17.4 ? (h - 17.4) / 1.2 : h < 7.3 ? 7.3 - h : 0);
 /** The pace the pit wall asks for: lap time ×, fuel and tyre use ×, driver errors × and failures ×. */
@@ -153,7 +159,7 @@ export const MAX_DRIVE = 4 * 3600; // longest a driver may stay at the wheel wit
 export const REPAIR = 90, // seconds in the pits to repair damage
   JAM = 40, // more seconds in a stop in the first 5 minutes of rain: the whole field is in the pit lane
   RAIN_WIN = 35, // wets fitted before the rain: seconds won if it comes and lost if not (measured: sim --rain)
-  RAIN_LOSS = 80;
+  RAIN_LOSS = 160;
 /** Seconds of each job of a stop; fuel = share of a full tank. */
 export const pitJobs = (fuel: number, tyres: boolean, change: boolean, repair: boolean) => ({
   fuel: 40 * fuel,
