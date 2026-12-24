@@ -1,5 +1,13 @@
 [
   {
+    "v": "2026-12-24.4",
+    "changes": [
+      "Drivers are no longer alike: each has night, rain and stamina skills from 1 to 5, shown when you pick them",
+      "Drivers get tired at the wheel: after an hour or so they slow down and make more mistakes until someone else gets in",
+      "The pit wall shows each driver's hours, now and by the flag, and how much the Bronze still needs for the 3 hour minimum"
+    ]
+  },
+  {
     "v": "2026-12-24.3",
     "changes": [
       "Traffic counts: lapping slower cars, or being lapped, costs both a few tenths",

@@ -11,7 +11,7 @@
    npm run sim -- --rain 150       seconds won and lost by fitting wets before the rain
    npm run sim -- --yellow 300     seconds won by stopping behind the safety car, by fuel used
    npm run sim -- --plans 150      effect of each pace and tyre, in GTP and GTD */
-import {CHASSIS, CLASSES, PACES, PRESETS, RAT, nightF, prizeFor, tyresOf} from '../web/src/rules.ts';
+import {CHASSIS, CLASSES, PACES, PRESETS, RAT, nightF, prizeFor, tyresOf, type Skills} from '../web/src/rules.ts';
 import {
   fuelLaps,
   newRace,
@@ -190,6 +190,26 @@ function checkRivals() {
   if (paces.size < 3) throw new Error(`AI teams never change pace: ${[...paces]}`);
 }
 
+/** Skills and hours at the wheel show in the lap times: in the same race, a car alone on track goes further with them. */
+function checkDrivers() {
+  const run = (skills: Skills, cont: number, o: {night?: boolean; rain?: boolean}) => {
+    const lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r, ...skills})),
+      R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 2, 7);
+    for (const c of R.cars) c.dnf = !c.me;
+    R.rain = o.rain ? [[0, 9999]] : [];
+    R.t = 1;
+    Object.assign(R.me, {dist: 0, cont, wets: !!o.rain});
+    while (R.t < 101) stepRace(R, STEP, {ask: () => {}, log: () => {}, night: () => !!o.night});
+    return R.me.dist;
+  };
+  if (run({night: 5}, 0, {night: true}) <= run({night: 1}, 0, {night: true}))
+    throw new Error('Night skill does nothing');
+  if (run({rain: 5}, 0, {rain: true}) <= run({rain: 1}, 0, {rain: true})) throw new Error('Rain skill does nothing');
+  if (run({night: 5, rain: 5}, 0, {}) !== run({}, 0, {})) throw new Error('Night and rain skills count on a dry day');
+  if (run({}, 9000, {}) >= run({}, 0, {})) throw new Error('Nobody gets tired');
+  if (run({stamina: 5}, 9000, {}) <= run({stamina: 1}, 9000, {})) throw new Error('Stamina does nothing');
+}
+
 /** The alerts are worth answering: few of them, and choosing by the numbers they show beats never answering. */
 function checkAnswers() {
   const run = (policy: string) => Array.from({length: 300}, (_, s) => race(s, 'Balanced', policy)), // one race varies by ±5 places
@@ -206,6 +226,7 @@ function monteCarlo(runs: number) {
   checkOrders();
   checkQueue();
   checkRivals();
+  checkDrivers();
   checkAnswers();
   console.log(`Monte Carlo: ${runs} races per configuration\n`);
   const cautions: number[] = [],

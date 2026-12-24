@@ -23,20 +23,26 @@ import {
   SC_SAVE,
   SC_WAVE,
   SLOW,
+  TIRED_ERR,
+  TIRED_PACE,
   TRAFFIC,
   TYRE_DEG,
   TYRE_LIFE,
   TYRES,
   chassisOf,
+  nightOf,
   passF,
   pitJobs,
   pitTime,
+  rainOf,
+  tiredOf,
   tyresOf,
   workTime,
-  type Jobs
+  type Jobs,
+  type Skills
 } from './rules.ts';
 
-export type Driver = {n: string; r: string};
+export type Driver = Skills & {n: string; r: string};
 /** The player's entry: class, chassis index, team name, drivers and setup. */
 export type Entry = {cls: string; car: number; name: string; lineup: Driver[]; preset: string};
 type Rnd = () => number;
@@ -69,6 +75,7 @@ function aiLineup(cls: string, r: Rnd) {
   if (cls === 'LMP2') return ['Bronze', pick(['Platinum', 'Gold', 'Silver']), pick(['Platinum', 'Gold', 'Silver'])];
   return ['Bronze', pick(['Platinum', 'Gold', 'Silver']), pick(['Gold', 'Silver'])];
 }
+const star = (r: Rnd) => 1 + Math.floor(r() * 5); // an AI driver's skill, 1-5
 /** The 55 cars on the grid, the player's first in its class; `teams` names the others in turn. */
 export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
   const cars = [];
@@ -84,7 +91,9 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         car: me ? entry.car : i % CHASSIS[cls].length, // chassis: AI cars get them in turn
         me,
         name: me ? entry.name : teams[team++ % teams.length] + ' Racing',
-        lineup: me ? entry.lineup : aiLineup(cls, r).map((x): Driver => ({n: '', r: x})),
+        lineup: me
+          ? entry.lineup
+          : aiLineup(cls, r).map((x): Driver => ({n: '', r: x, night: star(r), rain: star(r), stamina: star(r)})),
         preset: me ? entry.preset : Object.keys(PRESETS)[Math.floor(r() * 3)],
         q: me ? 0 : gauss(r) * 0.004,
         laps: 0,
@@ -102,13 +111,12 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         hold: 0,
         noise: 1,
         noFix: false, // told to carry on with the damage to the flag
-        tired: 1,
         pace: 'normal',
         out: 0, // laps done when it last left the pits
         run: 0, // stints in a row of the driver before this one
         wave: false, // waved past the safety car, on its way round to the back of the queue
         driveT: [0, 0, 0],
-        cont: 0,
+        cont: 0, // seconds at the wheel since the last driver change
         driver: 0,
         slow: 0, // seconds still to lose to the cars around it
         dare: r(), // luck of this lap: it passes a rival when passF() is higher
@@ -230,20 +238,22 @@ function lapTime(R: Race, c: Car, H: Host) {
   const k = CLASSES[c.cls],
     p = PRESETS[c.preset],
     h = chassisOf(c),
+    d = drv(c),
     rain = rainAt(R, R.t);
   if (yellowAt(R, R.t)) return k.base * SC_CATCH; // until it reaches the queue (stepRace)
   let l =
     k.base *
-    RAT[drv(c).r].pace *
+    RAT[d.r].pace *
     p.pace *
     h.pace *
     (1 + c.q) *
     (1 + TYRE_DEG * c.tyre * p.tyre * h.tyre * (c.wets ? 1 : TYRES[c.comp].wear));
-  l *= paceOf(c).pace * (c.wets ? 1 : TYRES[c.comp].pace) * (1 + 0.003 * Math.max(0, c.run - 1)); // tired from the third stint
+  l *= paceOf(c).pace * (c.wets ? 1 : TYRES[c.comp].pace) * (1 + TIRED_PACE * tiredOf(d, c.cont));
   if (c.tyre > lifeOf(c)) l *= 1.03;
   if (rain && !c.wets) l *= 1.25;
   if (c.wets && !rain) l *= 1.03;
-  if (H.night(R.t)) l *= 1.005;
+  if (rain) l *= rainOf(d).pace;
+  if (H.night(R.t)) l *= nightOf(d).pace;
   if (c.damage) l *= 1.01;
   return l * c.noise;
 }
@@ -302,7 +312,6 @@ function doPit(R: Race, c: Car, H: Host) {
     c.cont = 0;
   }
   c.run = change ? 0 : c.run + 1;
-  c.tired = 1 + 0.5 * Math.max(0, c.run - 1);
   c.fuel = d.fuel;
   c.out = c.laps;
   c.stint++;
@@ -386,7 +395,7 @@ export function forecast(R: Race) {
     s.driver = d.driver;
     done = 0;
   }
-  return {stops, bronze: bronzeTime(s)}; // and the Bronze time at the flag
+  return {stops, bronze: bronzeTime(s), driveT: s.driveT}; // and the time at the wheel by the flag
 }
 /** Stops and seconds in the pits from now to the flag if the car boxes this lap (box) or changes its pace. */
 function pitsTo(R: Race, box?: Order, pace = R.me.pace) {
@@ -407,7 +416,13 @@ function onLap(R: Race, c: Car, H: Host) {
   const p = PRESETS[c.preset],
     y = yellowAt(R, R.t),
     rain = rainAt(R, R.t);
-  const err = RAT[drv(c).r].err * (rain && !c.wets ? 4 : 1) * (H.night(R.t) ? 1.3 : 1) * c.tired * paceOf(c).err;
+  const d = drv(c),
+    err =
+      RAT[d.r].err *
+      (rain ? rainOf(d).err * (c.wets ? 1 : 4) : 1) *
+      (H.night(R.t) ? nightOf(d).err : 1) *
+      (1 + TIRED_ERR * tiredOf(d, c.cont)) *
+      paceOf(c).err;
   if (!y && r() < err) {
     c.hold += 8 + r() * 12;
     if (r() < 0.1) {
