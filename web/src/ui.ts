@@ -84,7 +84,7 @@ import {
 import {GFX, PTS, TRACK, paintPlayer, pitNow, trackPoint2D, setGfx} from './track';
 import {buildRoute, faceGlobe, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
-import {BRONZE_MIN, forecast, fuelLaps, setOrder, stintLaps, type Order} from './race';
+import {BRONZE_MIN, forecast, fuelLaps, rivals, setOrder, stintLaps, type Car, type Order} from './race';
 import {PACES, SC_LAP, SC_SAVE, TYRES, tyresOf} from './rules';
 import {flyCam, nextFlyCam, siteMsg, siteTurn} from './site';
 import {intro as isIntro} from './save';
@@ -1142,8 +1142,9 @@ export function renderRaceUI() {
   hud
     .querySelectorAll<HTMLElement>('[data-rs]')
     .forEach(b => b.setAttribute('aria-pressed', String(b.dataset.rs === G.showBoard)));
+  const foe = R.t > 0 && !y && !c.dnf && !c.pit ? rivals(R, c).sort((a, b) => gapTo(a) - gapTo(b))[0] : null; // the closest rival
   $('hudN').innerHTML =
-    `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · ${PACES[c.pace].n} · kit ${R.kit}${c.damage ? ' · <span style="color:var(--red)">damage</span>' : ''}</span></div>
+    `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · ${PACES[c.pace].n} · kit ${R.kit}${c.damage ? ' · <span style="color:var(--red)">damage</span>' : ''}</span></div>${foe ? `<div class="js am" style="margin:4px 0 8px">${st.indexOf(foe) < pos - 1 ? `Chasing #${foe.num} for P${pos - 1}` : `#${foe.num} is chasing you`} · ${(gapTo(foe) * k.base).toFixed(1)} s</div>` : ''}
     <div class="nums"><div><b>${c.dnf ? '—' : 'P' + pos}</b><span>POS ${esc(k.short)}</span></div><div><b>${c.laps}</b><span>LAPS</span></div>
     ${stopHTML() || `<div><b>${Math.round(fuelF * 100)}%</b><span>FUEL</span>${segs(fuelF, '')}</div><div><b>${Math.round(tyreF * 100)}%</b><span>${c.wets ? 'WETS' : TYRES[c.comp].n.toUpperCase() + 'S'}</span>${segs(tyreF, tyreF < 0.12 ? 'w' : 't')}</div>`}</div>`;
   // FPS counter under the HUD (above it on phones, where the HUD sits at the bottom)
@@ -1153,6 +1154,8 @@ export function renderRaceUI() {
   );
   if (G.showBoard) renderRaceSide();
 }
+/** Laps between a car and the player's. */
+const gapTo = (o: Car) => Math.abs(o.laps + o.dist - R.me.laps - R.me.dist);
 /** The stop under way, job by job; '' when there is none. */
 function stopHTML() {
   const c = R.me,
@@ -1357,7 +1360,7 @@ function renderBoard() {
           tag: k.tag,
           tg: 'P' + (vs.indexOf(x) + 1),
           t: '#' + x.num + ' ' + esc(x.name),
-          s: `${x.preset} · ${x.wets ? 'wets' : TYRES[x.comp].n.toLowerCase()}${x.dnf ? ' · retired' : x.pit > 0 ? ' · in the pits' : x.hold > 0 ? ' · incident' : ''}`,
+          s: `${x.preset}${x.pace === 'normal' ? '' : ' · ' + (x.pace === 'push' ? 'pushing' : 'saving fuel')} · ${x.wets ? 'wets' : TYRES[x.comp].n.toLowerCase()}${x.dnf ? ' · retired' : x.pit > 0 ? ' · in the pits' : x.hold > 0 ? ' · incident' : ''}`,
           p: x.laps + ' L',
           ps:
             x === lead ? 'leader' : gapL >= 1 ? '+' + Math.floor(gapL) + ' L' : '+' + Math.round(gapL * k.base) + ' s',

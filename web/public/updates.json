@@ -1,5 +1,14 @@
 [
   {
+    "v": "2026-12-24.3",
+    "changes": [
+      "Traffic counts: lapping slower cars, or being lapped, costs both a few tenths",
+      "Cars fight for the place: a faster rival can stay stuck behind for laps, and the HUD shows who is within 2 seconds",
+      "Rival teams run their own race: they save fuel to skip a stop, attack in a fight or in the final hour, and some gamble on early stops",
+      "The standings show which rivals are pushing or saving fuel"
+    ]
+  },
+  {
     "v": "2026-12-24.2",
     "changes": [
       "Pit stops show what the crew is doing, job by job: fuel, tyres and driver at the same time, repairs after",
