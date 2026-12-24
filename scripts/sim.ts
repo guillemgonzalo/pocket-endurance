@@ -15,13 +15,17 @@
 import {
   CHASSIS,
   CLASSES,
+  LEARN_H,
   PACES,
   PREP,
   PRESETS,
   RAT,
+  learn,
   nightF,
+  noUse,
   prepOf,
   prizeFor,
+  repairBill,
   tyresOf,
   type Skills
 } from '../web/src/rules.ts';
@@ -223,6 +227,32 @@ function checkDrivers() {
   if (run({stamina: 5}, 9000, {}) <= run({stamina: 1}, 9000, {})) throw new Error('Stamina does nothing');
 }
 
+/** The race report adds up, the bill never ruins the team and the drivers learn what they practise. */
+function checkReport() {
+  for (let s = 0; s < 20; s++) {
+    const {R, me, pos} = race(s, 'Speed'),
+      last = R.hist[R.hist.length - 1];
+    if (!me.dnf && (R.hist.length !== 73 || last[0] !== 43200 || last[1] !== pos))
+      throw new Error('The place chart does not reach the final place');
+    if (!me.dnf && !(me.best > CLASSES.GTD.base * 0.97 && me.best < CLASSES.GTD.base * 1.03))
+      throw new Error(`Impossible best lap: ${me.best}`);
+    if (R.wheel.some((w, i) => Object.values(w).some(v => v > me.driveT[i] + 1)))
+      throw new Error('A driver learned for longer than they drove');
+    if (me.dnf && !R.marks.some(m => m[1].includes('retired'))) throw new Error('The retirement is not in the report');
+  }
+  const bill = (hits: number, dnf: boolean, money: number) => repairBill('GTD', hits, dnf, money);
+  if (bill(0, false, 1e6).paid || !(bill(1, true, 1e6).paid > bill(1, false, 1e6).paid))
+    throw new Error('Wrong repair bill');
+  if (bill(9, true, 70000).paid !== 10000 || bill(9, true, 5000).paid)
+    throw new Error('The repair bill ruins the team');
+  const h = LEARN_H * 3600,
+    one = learn({night: 4}, undefined, h, {...noUse(), night: h}),
+    two = learn({night: 4}, one.p, h, {...noUse(), night: h, rain: 60}),
+    top = learn({night: 5, rain: 5, stamina: 5}, undefined, 9 * h, noUse());
+  if (one.gained.join() !== 'night' || two.gained.join() !== 'rain' || top.gained.length)
+    throw new Error('Drivers learn wrong');
+}
+
 /** Qualifying sets the grid inside each class, a car without a time starts last of it, and practice work counts. */
 function checkGrid() {
   const lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r}));
@@ -262,6 +292,7 @@ function monteCarlo(runs: number) {
   checkRivals();
   checkDrivers();
   checkGrid();
+  checkReport();
   checkAnswers();
   console.log(`Monte Carlo: ${runs} races per configuration\n`);
   const cautions: number[] = [],
@@ -306,20 +337,22 @@ function monteCarlo(runs: number) {
         profit: number[] = [];
       let pods = 0,
         top10 = 0,
-        out = 0;
+        out = 0,
+        hits = 0;
       for (let s = 0; s < runs; s++) {
-        const {me, alerts, pos: p} = race(s, preset, policy),
+        const {R, me, alerts, pos: p} = race(s, preset, policy),
           ok = !me.dnf;
         pos.push(p);
         pods += +(ok && p <= 3);
         top10 += +(ok && p <= 10);
         out += +!ok;
         calls.push(sum(alerts));
-        profit.push(prizeFor(p, !ok, 'GTD')[0] - cost);
+        profit.push(prizeFor(p, !ok, 'GTD')[0] - cost - repairBill('GTD', R.hits, !ok, 1e9).full);
+        hits += R.hits;
       }
       console.log(
         `${preset.padEnd(12)} ${policy.padEnd(10)} ${mean(pos).toFixed(1).padStart(9)} ${pct(pods, runs)} ${pct(top10, runs)} ` +
-          `${pct(out, runs)} ${mean(calls).toFixed(1).padStart(6)} ${cr(mean(profit)).padStart(16)}`
+          `${pct(out, runs)} ${mean(calls).toFixed(1).padStart(6)} ${cr(mean(profit)).padStart(16)}  damage ${(hits / runs).toFixed(2)}`
       );
     }
   console.log(`\nPlayer entry cost: ${cost.toLocaleString('en-US')} cr (starting money 150,000 cr)`);

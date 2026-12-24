@@ -1281,3 +1281,12 @@ button:focus-visible,
     background-position: 133% 0;
   }
 }
+.chart {
+  background: var(--row);
+  padding: 8px 10px;
+}
+.chart svg {
+  display: block;
+  width: 100%;
+  touch-action: pan-y;
+}

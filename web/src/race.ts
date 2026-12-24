@@ -30,6 +30,7 @@ import {
   TYRE_LIFE,
   TYRES,
   chassisOf,
+  noUse,
   nightOf,
   passF,
   pitJobs,
@@ -40,7 +41,8 @@ import {
   tyresOf,
   workTime,
   type Jobs,
-  type Skills
+  type Skills,
+  type Use
 } from './rules.ts';
 
 export type Driver = Skills & {n: string; r: string};
@@ -106,6 +108,8 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         preset: me ? entry.preset : Object.keys(PRESETS)[Math.floor(r() * 3)],
         q: me ? 0 : gauss(r) * 0.004,
         prep: prepOf(me ? entry.work : []), // what the practices brought (AI teams: in their q)
+        best: 0, // fastest lap in seconds, 0 = none yet
+        lapAt: -1, // race time when it last crossed the line, -1 = not yet
         ql: 0, // qualifying lap in seconds, 0 = no time
         laps: 0,
         dist: -slot++ * 0.0045 - 0.002,
@@ -160,11 +164,22 @@ export type Race = {
   plan?: Record<number, Order>; // the player's orders by stop number (0 = the first)
   box?: Order; // pit at the end of this lap, with these orders over the plan's
   done: boolean;
+  hist: number[][]; // the player's place in the class, [time, place] every 10 minutes
+  marks: [number, string][]; // key moments of the player's race, with their time
+  hits: number; // times the player's car was damaged
+  wheel: Use[]; // seconds each of the player's drivers spent in the dark, in the rain and tired
   penalty?: boolean; // the Bronze did not reach its 3 h
 };
 export const FORM = 240,
   GRID_WAIT = 30; // formation lap ≈ 4 min (≈ 90 km/h behind the safety car), after 30 s on the grid; then a rolling start
 
+/** What the race report starts from. */
+const report = (c: Car) => ({hist: [], marks: [], hits: 0, wheel: c.lineup.map(noUse)});
+/** A key moment: said on the radio and kept for the report. */
+function note(R: Race, H: Host, s: string) {
+  if (!R.me.dnf) R.marks.push([R.t, s]);
+  H.log(s);
+}
 const WARN = 600; // the radar sees the rain 10 minutes ahead
 
 /** Qualifying: one lap each with the fastest driver and tyre of the car; it sets the grid inside each class. */
@@ -204,10 +219,11 @@ export function newRace(entry: Entry, teams: string[], kit: number, seed: number
   }
   const cars = makeCars(entry, teams, r);
   qualify(cars, entry, r);
-  return Object.assign(R, {
+  const me = cars.find(c => c.me)!;
+  return Object.assign(R, report(me), {
     t: -FORM - GRID_WAIT,
     cars,
-    me: cars.find(c => c.me)!,
+    me,
     rain,
     warns,
     caut: [],
@@ -226,7 +242,10 @@ export function revive(R: Race) {
   R.warns = R.warns.map(w => (typeof w === 'number' ? [w, 0.6] : w));
   R.caut = R.caut.filter(([a]) => a <= R.t); // they used to be drawn before the start
   if (yellowAt(R, R.t)) R.sc ??= leadAt(R);
+  for (const [k, v] of Object.entries(report(R.me))) (R as any)[k] ??= v;
   for (const c of R.cars) {
+    c.best ??= 0;
+    c.lapAt ??= -1;
     c.comp ??= tyresOf(c.cls)[tyresOf(c.cls).length >> 1];
     c.pace ??= 'normal';
     c.out ??= c.laps - c.fuel;
@@ -474,12 +493,12 @@ function onLap(R: Race, c: Car, H: Host) {
   if (c.tyre > lifeOf(c) && r() < 0.01) {
     c.hold += 90;
     c.tyre = 0;
-    if (c.me) H.log('Puncture: slow lap back to the pits.');
+    if (c.me) note(R, H, 'Puncture: slow lap back to the pits.');
   }
   if (r() < FAIL_PER_LAP * p.fail * chassisOf(c).fail * c.prep.fail * paceOf(c).fail) {
-    c.dnf = true;
-    if (c.me) H.log('Major failure: retired.');
+    if (c.me) note(R, H, 'Major failure: retired.');
     else if (r() < 0.5) H.log(`#${c.num} (${c.cls}) retires.`);
+    c.dnf = true;
     caution(R, c, 'stopped on track', H);
     return;
   }
@@ -535,12 +554,14 @@ function caution(R: Race, c: Car, what: string, H: Host) {
   if (yellowAt(R, R.t)) return;
   R.caut.push([R.t, R.t + (11 + rnd(R) * 5) * 60]);
   R.sc = leadAt(R);
-  H.log(`Safety car: ${c.me ? 'your car' : `#${c.num} (${c.cls})`} ${what}.`);
+  note(R, H, `Safety car: ${c.me ? 'your car' : `#${c.num} (${c.cls})`} ${what}.`);
 }
 function damageEvt(R: Race, c: Car, H: Host, why: string) {
   const had = c.damage;
   c.damage = true;
   if (!c.me || had) return;
+  R.hits++;
+  R.marks.push([R.t, why]);
   c.noFix = false;
   const lap = CLASSES[c.cls].base * 0.01, // seconds a lap lost with the damage
     all = Math.round(lapsTo(R, c) * lap),
@@ -583,7 +604,7 @@ function globalEvents(R: Race, prev: number, H: Host) {
         }
       );
     }
-  for (const [a] of R.rain) if (a > prev && a <= R.t) H.log('It starts to rain.');
+  for (const [a] of R.rain) if (a > prev && a <= R.t) note(R, H, 'It starts to rain.');
   for (const [a] of R.caut)
     if (a > prev && a <= R.t) {
       const stint = c.stint,
@@ -700,8 +721,17 @@ export function stepRace(R: Race, dt: number, H: Host) {
     c.dist += go;
     c.cont += d;
     c.driveT[c.driver] += d;
+    if (c.me) {
+      const w = R.wheel[c.driver];
+      if (H.night(R.t)) w.night += d;
+      if (rainAt(R, R.t)) w.rain += d;
+      if (c.cont > 3600) w.stamina += d;
+    }
     while (c.dist >= 1 && !c.dnf) {
       c.dist -= 1;
+      const at = R.t - (c.dist / go) * d; // it crossed the line partway through the step
+      if (c.lapAt >= 0 && (!c.best || at - c.lapAt < c.best)) c.best = at - c.lapAt;
+      c.lapAt = at;
       onLap(R, c, H);
     }
   }
@@ -716,6 +746,8 @@ export function stepRace(R: Race, dt: number, H: Host) {
   }
   globalEvents(R, prev, H);
   if (R.t >= RACE) finish(R);
+  if (!R.me.dnf && (!R.hist.length || Math.floor(R.t / 600) > Math.floor(prev / 600)))
+    R.hist.push([R.hist.length ? R.t : prev, order(R, R.me.cls).indexOf(R.me) + 1]);
 }
 /** Cars of another class or another lap passed in this step: both lose a little time. from = the field in the lap before it. */
 function lapping(R: Race, from: {c: Car; at: number; d0: number}[]) {

@@ -1,4 +1,5 @@
 [
+  {"v": "2026-12-24.6", "changes": ["Race report: a chart of your place through the race, its key moments and your best lap", "Damage is paid for after the race: 10,000 cr each time the car is damaged and 30,000 cr for a retirement, times the class multiplier; the insurance pays what would leave you under 60,000 cr", "Drivers learn: every 8 hours at the wheel they win a point in the skill they used most, night, rain or stamina"]},
   {"v": "2026-12-24.5", "changes": ["Race weekend: the race now starts at Sebring's real time, 10:10 in Florida, with two practices and qualifying before it", "Qualifying sets the grid: you no longer always start first in your class", "Pick what the team works on in each practice: setup, long runs or checks", "Skip to the start for free, or let the race start by itself, even with the game closed", "If the cargo arrives late you miss sessions; without qualifying you start last in your class", "The team fits fresh tyres whenever they win time, so the Endurance preset is as good as the others"]},
   {
     "v": "2026-12-24.4",
