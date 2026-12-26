@@ -12,6 +12,7 @@
    npm run sim -- --yellow 300     seconds won by stopping behind the safety car, by fuel used
    npm run sim -- --plans 150      effect of each pace and tyre, in GTP and GTD
    npm run sim -- --practice 150   what each practice programme is worth */
+import {Worker, isMainThread, parentPort, workerData} from 'node:worker_threads';
 import {
   CHASSIS,
   CLASSES,
@@ -75,6 +76,32 @@ function race(
   const results: Record<string, Car[]> = {};
   for (const cls of Object.keys(CLASSES)) results[cls] = order(R, cls);
   return {R, results, me: R.me, alerts, pos: results[cls].indexOf(R.me) + 1};
+}
+
+type Job = [seed: number, preset: string, policy: string];
+type Result = ReturnType<typeof race>;
+const THREADS = 4; // leaves cores free on the Mac that also runs the CI
+
+/** Runs the races spread over THREADS threads, each different one once: `get` gives the result of any of them. */
+async function races(jobs: Job[]) {
+  const todo = [...new Map(jobs.map(j => [j.join(), j])).values()],
+    done = new Map<string, Result>();
+  await Promise.all(
+    Array.from({length: THREADS}, (_, n) => {
+      const mine = todo.filter((_, i) => i % THREADS === n);
+      return new Promise<void>((resolve, reject) => {
+        const w = new Worker(new URL(import.meta.url), {workerData: mine});
+        w.on('message', ([i, r]: [number, Result]) => done.set(mine[i].join(), r));
+        w.on('error', reject);
+        w.on('exit', code => (code ? reject(new Error(`A simulator thread stopped with code ${code}`)) : resolve()));
+      });
+    })
+  );
+  return (...job: Job) => {
+    const res = done.get(job.join());
+    if (!res) throw new Error(`Race never run: ${job}`);
+    return res;
+  };
 }
 
 const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length,
@@ -282,8 +309,9 @@ function checkGrid() {
 }
 
 /** The alerts are worth answering: few of them, and choosing by the numbers they show beats never answering. */
-function checkAnswers() {
-  const run = (policy: string) => Array.from({length: 300}, (_, s) => race(s, 'Balanced', policy)), // one race varies by ±5 places
+const ANSWERS = 300; // one race varies by ±5 places
+function checkAnswers(get: (...job: Job) => Result) {
+  const run = (policy: string) => Array.from({length: ANSWERS}, (_, s) => get(s, 'Balanced', policy)),
     safe = run('safe'),
     smart = run('smart'),
     pos = [safe, smart].map(v => mean(v.map(r => r.pos))),
@@ -292,7 +320,12 @@ function checkAnswers() {
   if (calls > 10) throw new Error(`Too many alerts: ${calls} a race`);
 }
 
-function monteCarlo(runs: number) {
+async function monteCarlo(runs: number) {
+  const jobs: Job[] = [];
+  for (const policy of ['safe', 'smart']) for (let s = 0; s < ANSWERS; s++) jobs.push([s, 'Balanced', policy]);
+  for (const preset of Object.keys(PRESETS))
+    for (const policy of ['safe', 'aggressive', 'smart']) for (let s = 0; s < runs; s++) jobs.push([s, preset, policy]);
+  const running = races(jobs); // meanwhile, the other checks here
   checkSeed();
   checkOrders();
   checkQueue();
@@ -300,7 +333,8 @@ function monteCarlo(runs: number) {
   checkDrivers();
   checkGrid();
   checkReport();
-  checkAnswers();
+  const get = await running;
+  checkAnswers(get);
   console.log(`Monte Carlo: ${runs} races per configuration\n`);
   const cautions: number[] = [],
     dnfs: number[] = [],
@@ -309,7 +343,7 @@ function monteCarlo(runs: number) {
     chPos: Record<string, number[]> = {}; // class · chassis: share of the class field beaten (0 last, 1 first)
   let rain = 0;
   for (let s = 0; s < runs; s++) {
-    const {R, results} = race(s);
+    const {R, results} = get(s, 'Balanced', 'safe');
     cautions.push(R.caut.length);
     rain += +!!R.rain.length;
     dnfs.push(R.cars.filter(c => c.dnf).length);
@@ -347,7 +381,7 @@ function monteCarlo(runs: number) {
         out = 0,
         hits = 0;
       for (let s = 0; s < runs; s++) {
-        const {R, me, alerts, pos: p} = race(s, preset, policy),
+        const {R, me, alerts, pos: p} = get(s, preset, policy),
           ok = !me.dnf;
         pos.push(p);
         pods += +(ok && p <= 3);
@@ -480,10 +514,11 @@ const arg = (k: string, d: number) => {
   const i = process.argv.indexOf('--' + k);
   return i > 0 ? Number(process.argv[i + 1]) : d;
 };
-if (arg('options', 0)) options(arg('options', 0));
+if (!isMainThread) (workerData as Job[]).forEach((j, i) => parentPort!.postMessage([i, race(...j)]));
+else if (arg('options', 0)) options(arg('options', 0));
 else if (arg('plans', 0)) plans(arg('plans', 0));
 else if (arg('practice', 0)) practices(arg('practice', 0));
 else if (arg('rain', 0)) rainStops(arg('rain', 0));
 else if (arg('yellow', 0)) yellowStops(arg('yellow', 0));
-else if (arg('runs', 0)) monteCarlo(arg('runs', 0));
+else if (arg('runs', 0)) await monteCarlo(arg('runs', 0));
 else single(arg('seed', 1));
