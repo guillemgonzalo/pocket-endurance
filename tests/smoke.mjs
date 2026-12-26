@@ -34,6 +34,17 @@ function checkUpdates() {
     errs.push('updates.json: duplicate or unsorted versions (newest at the top)');
 }
 
+/** The racing lines (npm run line) belong to this track and stay on its asphalt, a car's half width inside. */
+function checkLines() {
+  const read = f => readFileSync(new URL(f, import.meta.url), 'utf8'),
+    {edge} = new Function('window', read('../web/public/terrain.js') + ';return window.TERRAIN')({});
+  for (const [kind, {lat, v}] of Object.entries(JSON.parse(read('../web/src/line.json')))) {
+    const off = lat.filter((x, i) => !(x >= edge[2 * i] + 0.84 && x <= edge[2 * i + 1] - 0.84)).length;
+    if (off || 2 * lat.length !== edge.length || v.length !== lat.length || !v.every(x => x > 10 && x < 100))
+      errs.push(`line.json: ${kind} leaves the track at ${off} points or is not for it: npm run line`);
+  }
+}
+
 // via JS: without a GPU each frame takes ~1 s and Playwright's click times out
 const click = (pg, sel) => pg.evaluate(s => document.querySelector(s).click(), sel);
 
@@ -58,6 +69,7 @@ async function shot(pg, name) {
 }
 
 checkUpdates();
+checkLines();
 mkdirSync(OUT, {recursive: true});
 const server = await preview({preview: {port: 0, open: false}, logLevel: 'warn'});
 const base = server.resolvedUrls.local[0].replace(/\/$/, '');
