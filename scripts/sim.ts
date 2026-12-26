@@ -12,7 +12,8 @@
    npm run sim -- --yellow 300     seconds won by stopping behind the safety car, by fuel used
    npm run sim -- --plans 150      effect of each pace and tyre, in GTP and GTD
    npm run sim -- --practice 150   what each practice programme is worth */
-import {Worker, isMainThread, parentPort, workerData} from 'node:worker_threads';
+import {availableParallelism, setPriority} from 'node:os';
+import {Worker, isMainThread, parentPort} from 'node:worker_threads';
 import {
   CHASSIS,
   CLASSES,
@@ -80,20 +81,28 @@ function race(
 
 type Job = [seed: number, preset: string, policy: string];
 type Result = ReturnType<typeof race>;
-const THREADS = 4; // leaves cores free on the Mac that also runs the CI
+type Get = (...job: Job) => Result;
 
-/** Runs the races spread over THREADS threads, each different one once: `get` gives the result of any of them. */
+/** Runs the races on every core, each different one once: `get` gives the result of any of them. A thread asks for the
+    next race when it is done with one, so the slow cores do fewer. */
 async function races(jobs: Job[]) {
   const todo = [...new Map(jobs.map(j => [j.join(), j])).values()],
     done = new Map<string, Result>();
+  let next = 0;
+  setPriority(10); // the Mac that runs this is also in use: whatever is on screen goes first
   await Promise.all(
-    Array.from({length: THREADS}, (_, n) => {
-      const mine = todo.filter((_, i) => i % THREADS === n);
+    Array.from({length: Math.min(todo.length, availableParallelism())}, () => {
       return new Promise<void>((resolve, reject) => {
-        const w = new Worker(new URL(import.meta.url), {workerData: mine});
-        w.on('message', ([i, r]: [number, Result]) => done.set(mine[i].join(), r));
+        const w = new Worker(new URL(import.meta.url));
+        let job: Job | undefined;
+        const give = () => w.postMessage((job = todo[next++]) ?? null);
+        w.on('message', (r: Result) => {
+          done.set(job!.join(), r);
+          give();
+        });
         w.on('error', reject);
         w.on('exit', code => (code ? reject(new Error(`A simulator thread stopped with code ${code}`)) : resolve()));
+        give();
       });
     })
   );
@@ -262,9 +271,9 @@ function checkDrivers() {
 }
 
 /** The race report adds up, the bill never ruins the team and the drivers learn what they practise. */
-function checkReport() {
+function checkReport(get: Get) {
   for (let s = 0; s < 20; s++) {
-    const {R, me, pos} = race(s, 'Speed'),
+    const {R, me, pos} = get(s, 'Speed', 'safe'),
       last = R.hist[R.hist.length - 1];
     if (!me.dnf && (R.hist.length !== 73 || last[0] !== 43200 || last[1] !== pos))
       throw new Error('The place chart does not reach the final place');
@@ -310,7 +319,7 @@ function checkGrid() {
 
 /** The alerts are worth answering: few of them, and choosing by the numbers they show beats never answering. */
 const ANSWERS = 300; // one race varies by ±5 places
-function checkAnswers(get: (...job: Job) => Result) {
+function checkAnswers(get: Get) {
   const run = (policy: string) => Array.from({length: ANSWERS}, (_, s) => get(s, 'Balanced', policy)),
     safe = run('safe'),
     smart = run('smart'),
@@ -325,6 +334,7 @@ async function monteCarlo(runs: number) {
   for (const policy of ['safe', 'smart']) for (let s = 0; s < ANSWERS; s++) jobs.push([s, 'Balanced', policy]);
   for (const preset of Object.keys(PRESETS))
     for (const policy of ['safe', 'aggressive', 'smart']) for (let s = 0; s < runs; s++) jobs.push([s, preset, policy]);
+  for (let s = 0; s < 20; s++) jobs.push([s, 'Speed', 'safe']); // checkReport()
   const running = races(jobs); // meanwhile, the other checks here
   checkSeed();
   checkOrders();
@@ -332,8 +342,8 @@ async function monteCarlo(runs: number) {
   checkRivals();
   checkDrivers();
   checkGrid();
-  checkReport();
   const get = await running;
+  checkReport(get);
   checkAnswers(get);
   console.log(`Monte Carlo: ${runs} races per configuration\n`);
   const cautions: number[] = [],
@@ -514,7 +524,8 @@ const arg = (k: string, d: number) => {
   const i = process.argv.indexOf('--' + k);
   return i > 0 ? Number(process.argv[i + 1]) : d;
 };
-if (!isMainThread) (workerData as Job[]).forEach((j, i) => parentPort!.postMessage([i, race(...j)]));
+if (!isMainThread)
+  parentPort!.on('message', (j: Job | null) => (j ? parentPort!.postMessage(race(...j)) : parentPort!.close()));
 else if (arg('options', 0)) options(arg('options', 0));
 else if (arg('plans', 0)) plans(arg('plans', 0));
 else if (arg('practice', 0)) practices(arg('practice', 0));

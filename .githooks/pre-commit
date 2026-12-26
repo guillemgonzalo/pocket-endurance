@@ -1,4 +1,6 @@
 #!/bin/sh
-# Fast (< 5 s): code format and types. Skip in a hurry: git commit --no-verify
-set -e
-if [ -d node_modules ]; then npm run -s format:check && npm run -s check; fi
+# Fast (< 5 s): code format and types, at once. Skip in a hurry: git commit --no-verify
+[ -d node_modules ] || exit 0
+npm run -s format:check & format=$!
+npm run -s check; types=$?
+wait $format && exit $types
