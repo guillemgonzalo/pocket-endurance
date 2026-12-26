@@ -469,21 +469,24 @@ const lapsTo = (R: Race, c: Car) => Math.ceil((RACE - R.t) / CLASSES[c.cls].base
 const canFinish = (R: Race, c: Car) => fuelLaps(c) >= lapsTo(R, c);
 /** Does the car stop at the end of this lap? Asked at the pit entry, with the fuel and tyres it will have at the line. */
 function comesIn(R: Race, c: Car) {
-  const at = {...c, laps: c.laps + 1, fuel: c.fuel + paceOf(c).fuel, tyre: c.tyre + paceOf(c).tyre},
+  const fuel = c.fuel + paceOf(c).fuel,
+    laps = Math.max(0, Math.floor((tankOf(c) - fuel) / paceOf(c).fuel + 1e-6)), // left in the tank then
     y = yellowAt(R, R.t),
     rain = rainAt(R, R.t);
-  if (fuelLaps(at) < 1 || (rain && !c.wets) || (c.wets && !rain && R.t > c.holdWets)) return true;
+  if (laps < 1 || (rain && !c.wets) || (c.wets && !rain && R.t > c.holdWets)) return true;
   if (c.me) {
     const lap = R.plan?.[c.stint]?.lap;
-    return !!R.box || (!!lap && stintLaps(at) >= lap);
+    return !!R.box || (!!lap && stintLaps(c) + 1 >= lap);
   }
   if (c.call) return true;
   // bold teams stop earlier under yellow, and to get out from behind a rival when it costs no extra stop
   const early = y ? 0.6 - 0.2 * c.bold : c.bold > 0.4 ? 0.7 : 2;
   return (
-    at.fuel >= tankOf(c) * early &&
-    !canFinish(R, at) &&
-    (y || (1 + stopsLeft(R, at, c.pace, 0) <= stopsLeft(R, at) && rivals(R, c).some(o => totalOf(o) > totalOf(c))))
+    fuel >= tankOf(c) * early &&
+    laps < lapsTo(R, c) &&
+    (y ||
+      (1 + stopsLeft(R, c, c.pace, 0) <= stopsLeft(R, c, c.pace, fuel) &&
+        rivals(R, c).some(o => totalOf(o) > totalOf(c))))
   );
 }
 function onLap(R: Race, c: Car, H: Host) {

@@ -23,12 +23,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Prettier
-        run: npm run format:check
-      - name: Types (tsc)
-        run: npm run check
-      - name: Balance simulator
-        run: npm run sim -- --runs 30
+      - name: Prettier, types (tsc) and balance simulator, at once
+        run: |
+          npm run format:check & format=$!
+          npm run check & types=$!
+          npm run sim -- --runs 30; sim=$?
+          wait $format; format=$?
+          wait $types; types=$?
+          echo "exit codes: format $format, types $types, simulator $sim"
+          [ "$format$types$sim" = 000 ]
+        shell: bash {0}
 
   game:
     name: Game starts without crashing (Chromium)

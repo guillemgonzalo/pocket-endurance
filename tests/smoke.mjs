@@ -174,8 +174,17 @@ const b = await chromium.launch(
     ? {channel: 'chromium', args: ['--use-angle=metal', '--ignore-gpu-blocklist']}
     : {args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']}
 );
-try {
-  const pg = await b.newPage({viewport: MAC ? {width: 960, height: 600} : {width: 640, height: 400}}); // CPU: fewer pixels
+
+/** A page of its own on the game, with the saved team already in it (null = a new player). */
+async function open(save) {
+  const cx = await b.newContext({
+    viewport: MAC ? {width: 960, height: 600} : {width: 640, height: 400}, // CPU: fewer pixels
+    storageState: {
+      cookies: [],
+      origins: save ? [{origin: base, localStorage: [{name: 'pe-save', value: JSON.stringify(save)}]}] : []
+    }
+  });
+  const pg = await cx.newPage();
   pg.on('pageerror', e => errs.push(`JS: ${e.message}`));
   pg.on('console', m => {
     if (m.type() === 'error' && !m.text().includes('Failed to load resource')) errs.push(`console: ${m.text()}`); // network: "response"
@@ -183,18 +192,24 @@ try {
   pg.on('response', r => {
     if (r.url().startsWith(base) && r.status() >= 400) errs.push(`HTTP ${r.status()} ${r.url().slice(base.length)}`);
   });
-
-  await pg.goto(base); // new game: step 1, name the team on a card over the globe
+  await pg.goto(base);
   await pg.waitForFunction('window.PE', null, {timeout: 20000});
+  return pg;
+}
+
+/** Step 1 of a new game: name the team on a card over the globe. */
+async function newGame() {
+  const pg = await open(null);
   await pg.waitForTimeout(2500);
   await shot(pg, '1-new');
   if ((await pg.evaluate('PE.G.step')) !== 'team' || !(await pg.locator('#side.intro #tName').count()))
     errs.push('a new game does not start with the team card over the globe');
+}
 
-  await pg.evaluate(s => localStorage.setItem('pe-save', JSON.stringify(s)), SAVE);
-  await pg.reload();
-  await pg.waitForFunction('window.PE', null, {timeout: 20000});
-  await pg.evaluate("PE.G.view = 'globe'; PE.renderAll()"); // globe, zoom in until tiles load
+/** The globe, zooming in until its tiles load. */
+async function globe() {
+  const pg = await open(SAVE);
+  await pg.evaluate("PE.G.view = 'globe'; PE.renderAll()");
   await pg.mouse.move(300, 200);
   for (let i = 0; i < 25; i++) {
     await pg.mouse.wheel(0, -400);
@@ -202,7 +217,12 @@ try {
   }
   await pg.waitForTimeout(2500);
   await shot(pg, '2-globe');
-  await pg.evaluate("PE.G.step = 'base'; PE.G.site = true; PE.renderAll()"); // base step, 2nd part: the city map
+}
+
+/** Base step, 2nd part: the city map, and out of it to the menu. */
+async function city() {
+  const pg = await open(SAVE);
+  await pg.evaluate("PE.G.view = 'globe'; PE.G.step = 'base'; PE.G.site = true; PE.renderAll()");
   // the map itself, to the horizon (the loading screen is not up yet on the first frame)
   await pg.waitForFunction("PE.siteReady() && document.getElementById('load').hidden", null, {timeout: 120000});
   await shot(pg, '2-site');
@@ -211,8 +231,11 @@ try {
   await pg.waitForTimeout(300);
   await shot(pg, '2-menu');
   await click(pg, '[data-m=""]');
+}
 
-  // race weekend: at the circuit, the sessions one by one and then the race
+/** Race weekend: at the circuit, the sessions one by one, then the race in every view and a lap of all the cars. */
+async function weekend() {
+  const pg = await open(SAVE);
   await pg.evaluate("Object.assign(PE.G, {phase: 'arrived', view: 'track'}); PE.tickWeekend()");
   for (let i = 0; i < 3 && (await pg.locator('[data-skip]').count()); i++) await click(pg, '[data-skip]');
   await shot(pg, '3-weekend');
@@ -233,6 +256,17 @@ try {
   if ((await pg.evaluate('PE.G.phase')) !== 'race') errs.push('startRace did not start the race');
   for (const e of await pg.evaluate(lapOf)) errs.push(`cars: ${e}`);
   for (const e of await pg.evaluate(yellow)) errs.push(`cars: ${e}`);
+}
+
+try {
+  // each on its own page, all at once
+  await Promise.all(
+    [newGame, globe, city, weekend].map(async part => {
+      const t = Date.now();
+      await part().catch(e => errs.push(`${part.name}: ${e.message}`)); // the others still get to finish
+      console.log(`${part.name} ${((Date.now() - t) / 1000).toFixed(1)} s`);
+    })
+  );
 } finally {
   await b.close();
   await server.close();

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Before pushing: the game starts without crashing and the simulator runs.
-set -e
-npm run -s sim -- --runs 5 > /dev/null
-npm run -s smoke
+# Before pushing: the game starts without crashing and the simulator runs, at once.
+npm run -s sim -- --runs 5 > /dev/null & sim=$!
+npm run -s smoke; smoke=$?
+wait $sim && exit $smoke
