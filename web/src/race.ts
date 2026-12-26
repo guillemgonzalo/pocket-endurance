@@ -20,6 +20,7 @@ import {
   SC_CATCH,
   SC_GAP,
   SC_LAP,
+  PIT_IN,
   SC_SAVE,
   SC_WAVE,
   SLOW,
@@ -136,6 +137,7 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         slow: 0, // seconds still to lose to the cars around it
         dare: r(), // luck of this lap: it passes a rival when passF() is higher
         bold: r(), // how much risk an AI team takes with its pace and stops
+        in: undefined as boolean | undefined, // decided at the pit entry: it stops at the end of this lap
         call: undefined as Order | undefined // orders an AI team gives for the end of this lap
       });
     }
@@ -465,6 +467,25 @@ const inPits = (p: {n: number; s: number}) => `${p.n} stop${p.n === 1 ? '' : 's'
 /** Laps to the flag at racing pace, and whether the fuel on board is enough for them. */
 const lapsTo = (R: Race, c: Car) => Math.ceil((RACE - R.t) / CLASSES[c.cls].base);
 const canFinish = (R: Race, c: Car) => fuelLaps(c) >= lapsTo(R, c);
+/** Does the car stop at the end of this lap? Asked at the pit entry, with the fuel and tyres it will have at the line. */
+function comesIn(R: Race, c: Car) {
+  const at = {...c, laps: c.laps + 1, fuel: c.fuel + paceOf(c).fuel, tyre: c.tyre + paceOf(c).tyre},
+    y = yellowAt(R, R.t),
+    rain = rainAt(R, R.t);
+  if (fuelLaps(at) < 1 || (rain && !c.wets) || (c.wets && !rain && R.t > c.holdWets)) return true;
+  if (c.me) {
+    const lap = R.plan?.[c.stint]?.lap;
+    return !!R.box || (!!lap && stintLaps(at) >= lap);
+  }
+  if (c.call) return true;
+  // bold teams stop earlier under yellow, and to get out from behind a rival when it costs no extra stop
+  const early = y ? 0.6 - 0.2 * c.bold : c.bold > 0.4 ? 0.7 : 2;
+  return (
+    at.fuel >= tankOf(c) * early &&
+    !canFinish(R, at) &&
+    (y || (1 + stopsLeft(R, at, c.pace, 0) <= stopsLeft(R, at) && rivals(R, c).some(o => totalOf(o) > totalOf(c))))
+  );
+}
 function onLap(R: Race, c: Car, H: Host) {
   const r = () => rnd(R);
   c.laps++;
@@ -502,26 +523,14 @@ function onLap(R: Race, c: Car, H: Host) {
     caution(R, c, 'stopped on track', H);
     return;
   }
-  const tank = tankOf(c),
-    left = fuelLaps(c),
-    order = (c.me && R.plan?.[c.stint]) || {};
-  const mismatch = (rain && !c.wets) || (c.wets && !rain && R.t > c.holdWets);
-  let stop = left < 1 || mismatch;
+  const left = fuelLaps(c),
+    stop = c.in || left < 1; // out of fuel: a change of pace after the pit entry
+  c.in = undefined;
   if (!c.me) {
     c.pace = aiPace(R, c);
-    // bold teams stop earlier under yellow, and to get out from behind a rival when it costs no extra stop
-    const early = y ? 0.6 - 0.2 * c.bold : c.bold > 0.4 ? 0.7 : 2;
-    if (
-      c.call ||
-      (c.fuel >= tank * early &&
-        !canFinish(R, c) &&
-        (y || (1 + stopsLeft(R, c, c.pace, 0) <= stopsLeft(R, c) && rivals(R, c).some(o => totalOf(o) > totalOf(c)))))
-    )
-      stop = true;
     if (stop) doPit(R, c, H);
     return;
   }
-  if (R.box || (order.lap && stintLaps(c) >= order.lap)) stop = true;
   const worn = Math.min(left, lapsTo(R, c)) - Math.floor((lifeOf(c) - c.tyre) / paceOf(c).tyre); // laps on dead tyres
   if (c.tyre >= lifeOf(c) * 0.9 && worn > 0 && !R.asked.tyres && !stop) {
     R.asked.tyres = true;
@@ -727,6 +736,7 @@ export function stepRace(R: Race, dt: number, H: Host) {
       if (rainAt(R, R.t)) w.rain += d;
       if (c.cont > 3600) w.stamina += d;
     }
+    if (c.dist >= PIT_IN) c.in ??= comesIn(R, c);
     while (c.dist >= 1 && !c.dnf) {
       c.dist -= 1;
       const at = R.t - (c.dist / go) * d; // it crossed the line partway through the step

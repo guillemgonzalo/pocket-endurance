@@ -1,4 +1,6 @@
-import {stopNow} from './race';
+import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {stopNow, yellowAt} from './race';
+import {SC_LAP} from './rules';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {$, CHASSIS, CLASSES, LIVERIES, chassisOf} from './data';
@@ -7,7 +9,8 @@ import {FORM, makeCars, type Car} from './sim';
 /* ================= 3D: circuit ================= */
 export const TRACK =
   'M335 497L545 500Q610 498 628 465Q640 440 636 400L632 285Q630 215 618 205Q600 198 585 195Q560 175 530 172Q505 175 490 200Q450 290 380 320Q330 335 250 336L90 338Q62 340 58 325Q56 305 70 290L90 245Q110 205 140 192Q200 165 250 148Q270 135 345 65Q380 30 400 18Q412 15 425 35Q445 60 470 62Q500 75 540 70Q580 55 610 42L680 40Q692 45 690 70L688 280Q688 310 700 330L790 450Q805 475 790 500L770 600Q760 630 730 632L210 632Q140 632 112 600Q95 575 108 530Q120 505 170 500Z';
-export const N = 900,
+export const N: number = TERRAIN.loop.length / 2, // points round the lap, ≈ 2.2 m apart
+  EDGE = Array.from({length: N}, (_, i): [number, number] => [TERRAIN.edge[2 * i], TERRAIN.edge[2 * i + 1]]), // asphalt's left (−) and right (+) edge from each point, units
   PTS: {x: number; z: number; sx: number; sy: number}[] = [], // 3D (x, z) and 2D map (sx, sy) point
   NOR: {x: number; z: number; hx: number; hz: number}[] = []; // normal and heading
 {
@@ -23,7 +26,7 @@ export const N = 900,
   for (let i = 0; i < N; i++) {
     const p = path.getPointAtLength((i / N) * L);
     PTS.push({x: TERRAIN.loop[2 * i], z: TERRAIN.loop[2 * i + 1], sx: p.x, sy: p.y});
-  } // 3D: real OSM layout, 2D: map
+  } // 3D: layout measured on the aerial photo, 2D: map
   for (let i = 0; i < N; i++) {
     const a = PTS[(i - 1 + N) % N],
       b = PTS[(i + 1) % N],
@@ -34,6 +37,9 @@ export const N = 900,
   }
   svg.remove();
 }
+/** A lateral place kept on the asphalt at point i: a car's half width plus `gap` units inside the edges. */
+const within = (i: number, lat: number, gap = 0.2) =>
+  Math.max(EDGE[i][0] + 0.65 + gap, Math.min(EDGE[i][1] - 0.65 - gap, lat));
 /* Lap profile: cars brake for the corners and run flat out down the straights. ARC[k] = share of a lap's time to
    reach point k (ARC[N] = 1), so the sim's lap share maps to a place on track with the same lap time. LINE[k] =
    racing line, the lateral offset (units, + = NOR side) that takes the inside of each corner. */
@@ -44,9 +50,9 @@ export const ARC: number[] = [0],
     ang = (i: number) => Math.atan2(NOR[(i + N) % N].hz, NOR[(i + N) % N].hx),
     seg = PTS.map((p, i) => Math.hypot(PTS[(i + 1) % N].x - p.x, PTS[(i + 1) % N].z - p.z)),
     raw = PTS.map((_, i) => {
-      let d = ang(i + 3) - ang(i - 3);
+      let d = ang(i + 4) - ang(i - 4);
       d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
-      return d / (6 * seg[i]); // signed curvature a unit, + = turning towards NOR
+      return d / (8 * seg[i]); // signed curvature a unit, + = turning towards NOR
     }),
     avg = (a: number[], w: number) =>
       a.map((_, i) => {
@@ -54,7 +60,7 @@ export const ARC: number[] = [0],
         for (let k = -w; k <= w; k++) t += a[(i + k + N) % N];
         return t / (2 * w + 1);
       }),
-    kap = avg(raw, 3),
+    kap = avg(raw, 9),
     v = kap.map(k => Math.min(80, Math.sqrt(22 / Math.max(1e-6, Math.abs(k) / M)))); // m/s: 22 m/s² of grip, 290 km/h tops
   for (let r = 0; r < 2; r++)
     for (let i = 0; i < N; i++) {
@@ -68,7 +74,7 @@ export const ARC: number[] = [0],
   let t = 0;
   for (let i = 0; i < N; i++) ARC.push((t += (seg[i] * 2) / (v[i] + v[(i + 1) % N])));
   for (let i = 0; i <= N; i++) ARC[i] /= t;
-  LINE.push(...avg(kap, 10).map(k => Math.max(-3, Math.min(3, k * 160))));
+  LINE.push(...avg(kap, 30).map((k, i) => within(i, k * 160, 0.6)));
 }
 /** Float point index for a share of the lap's time. */
 function arcAt(f: number) {
@@ -179,7 +185,7 @@ export const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x3a5a2a, 0.65);
 track.add(hemi);
 export const fog = new THREE.Fog(0x8fc3e8, 350, 1500);
 track.fog = fog;
-function canvasTex(
+export function canvasTex(
   w: number,
   h: number,
   draw: (g: CanvasRenderingContext2D, w: number, h: number) => void,
@@ -212,7 +218,7 @@ const TINT = new THREE.Color(...TERRAIN.tint),
 const GROUND_K = 0xb9b9b9; // sun + sky light brightens: this way the ground shows its texture colour (same as on the globe)
 /* real terrain: AWS Terrain Tiles elevation + OpenStreetMap, already in scene coordinates (web/public/terrain.js, `uv run pe-data terrain`) */
 export const TER = window.TERRAIN,
-  RELIEF = 2; // RELIEF: vertical exaggeration, Sebring is almost flat (−5/+2 m)
+  RELIEF = 1; // vertical exaggeration: none, the real relief (Sebring is almost flat, −5/+2 m)
 for (let j = 0, G = TER.grid; j < G; j++)
   for (let i = 0; i < G; i++) {
     // the elevation eases down to the far ground (y −1) in the last 10% of the edge
@@ -358,37 +364,60 @@ export const GROUND = (() => {
   };
 })();
 {
-  // extruded OSM buildings
-  for (const [h, col, r] of TER.buildings) {
-    const s = new THREE.Shape();
+  // extruded buildings in one mesh; the ones with a bottom are open roofs on posts
+  const parts: THREE.BufferGeometry[] = [],
+    c = new THREE.Color(),
+    add = (g: THREE.BufferGeometry, x: number, y: number, z: number) => {
+      const n = g.attributes.position.count;
+      g.translate(x, y, z);
+      g.setAttribute('color', new THREE.Float32BufferAttribute(Array(n).fill([c.r, c.g, c.b]).flat(), 3));
+      parts.push(g.index ? g.toNonIndexed() : g);
+    };
+  for (const [h, col, r, from] of TER.buildings as [number, string, number[], number][]) {
+    const s = new THREE.Shape(),
+      y = groundY(r[0], r[1]);
     s.moveTo(r[0], -r[1]);
     for (let k = 2; k < r.length; k += 2) s.lineTo(r[k], -r[k + 1]);
-    const m = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(s, {depth: h, bevelEnabled: false}),
-      new THREE.MeshLambertMaterial({color: col})
-    );
-    m.rotation.x = -Math.PI / 2;
-    m.position.y = groundY(r[0], r[1]);
-    m.castShadow = m.receiveShadow = true;
-    track.add(m);
+    c.set(col);
+    add(new THREE.ExtrudeGeometry(s, {depth: h - from, bevelEnabled: false}).rotateX(-Math.PI / 2), 0, y + from, 0);
+    if (!from) continue;
+    const n = r.length / 2 - 1,
+      side = (k: number) => Math.hypot(r[2 * k + 2] - r[2 * k], r[2 * k + 3] - r[2 * k + 1]);
+    if (n === 4 && Math.min(...Array.from({length: n}, (_, k) => side(k))) < 1) continue; // a flag or a lamp
+    const mx = r.slice(2).reduce((t, v, k) => t + (k % 2 ? 0 : v), 0) / n,
+      mz = r.slice(2).reduce((t, v, k) => t + (k % 2 ? v : 0), 0) / n;
+    c.set('#c9ccce');
+    for (let k = 0; k < n; k++) {
+      if (side(k) < 1) continue; // posts only at real corners
+      const [x, z] = [r[2 * k], r[2 * k + 1]],
+        l = Math.hypot(mx - x, mz - z) || 1;
+      add(new THREE.BoxGeometry(0.16, from, 0.16), x + ((mx - x) / l) * 0.4, y + from / 2, z + ((mz - z) / l) * 0.4);
+    }
   }
+  const m = new THREE.Mesh(
+    BufferGeometryUtils.mergeBufferGeometries(parts),
+    new THREE.MeshLambertMaterial({vertexColors: true})
+  );
+  m.castShadow = m.receiveShadow = true;
+  track.add(m);
 }
-function ribbon(a: number, b: number, y: number, colorFn: (i: number) => string | null) {
-  // closed strip along the track, between lateral distances a and b
+type Lat = (i: number) => number;
+function ribbon(a: Lat, b: Lat, y: number, colorFn: (i: number) => string | null, pts: XZ[] = PTS, nor: XZ[] = NOR) {
+  // closed strip along the track, between lateral distances a and b at each point; or an open one along other points
   const pos: number[] = [],
     col: number[] = [],
     cc = new THREE.Color();
-  for (let i = 0; i < N; i++) {
-    const j = (i + 1) % N,
-      p = PTS[i],
-      q = PTS[j],
-      np = NOR[i],
-      nq = NOR[j];
+  for (let i = 0; i < (pts === PTS ? N : pts.length - 1); i++) {
+    const j = (i + 1) % pts.length,
+      p = pts[i],
+      q = pts[j],
+      np = nor[i],
+      nq = nor[j];
     const v = [
-      [p.x + np.x * a, p.z + np.z * a],
-      [p.x + np.x * b, p.z + np.z * b],
-      [q.x + nq.x * a, q.z + nq.z * a],
-      [q.x + nq.x * b, q.z + nq.z * b]
+      [p.x + np.x * a(i), p.z + np.z * a(i)],
+      [p.x + np.x * b(i), p.z + np.z * b(i)],
+      [q.x + nq.x * a(j), q.z + nq.z * a(j)],
+      [q.x + nq.x * b(j), q.z + nq.z * b(j)]
     ];
     for (const k of [0, 2, 1, 1, 2, 3]) pos.push(v[k][0], y, v[k][1]);
     const c = colorFn(i);
@@ -408,23 +437,95 @@ function ribbon(a: number, b: number, y: number, colorFn: (i: number) => string 
   return m;
 }
 const ROAD_Y = 0.25; // height of the asphalt
-const CURVE = PTS.map((_, i) => {
-  const a = NOR[(i - 3 + N) % N],
-    b = NOR[(i + 3) % N];
-  return Math.abs(a.x * b.z - a.z * b.x);
-}); // local turn
-const kerb = (i: number) => (CURVE[i] > 0.06 ? ((i >> 1) % 2 ? '#d8352f' : '#f2f2f2') : null); // red/white kerbs only in corners
+// blue and white kerbs where the photo shows them: KERB[side][point]
+const KERB = [new Set<number>(), new Set<number>()];
+for (const [d, from, to] of TER.kerbs as [number, number, number][])
+  for (let i = from; i !== to; i = (i + 1) % N) KERB[d < 0 ? 0 : 1].add(i);
+// what each quarter of the width is made of: old asphalt, concrete or fresh asphalt
+const CONCRETE = '#6b6962',
+  ROAD = [0, 1, 2, 3].map(() => Array<string>(N).fill('#3c3f45'));
+for (const [k, a, b, from, to] of TER.surface as number[][])
+  for (let i = from; i !== to; i = (i + 1) % N) for (let q = a; q < b; q++) ROAD[q][i] = k ? '#2b2d31' : CONCRETE;
+const kerb = (s: number) => (i: number) => (KERB[s].has(i) ? ((i >> 1) % 2 ? '#2f5f9e' : '#f2f2f2') : null),
+  edge =
+    (s: number, d = 0) =>
+    (i: number) =>
+      EDGE[i][s] + d;
+const PITL: XZ[] = [];
+for (let k = 0; k < TER.pit.length; k += 2) PITL.push({x: TER.pit[k], z: TER.pit[k + 1]}); // real pit lane (OSM), way in and way out included
+/** Is it on the track's asphalt? */
+const onRoad = (x: number, z: number) => {
+  let k = 0,
+    d = 1e9;
+  PTS.forEach((p, i) => {
+    const e = (p.x - x) ** 2 + (p.z - z) ** 2;
+    if (e < d) [k, d] = [i, e];
+  });
+  const lat = (x - PTS[k].x) * NOR[k].x + (z - PTS[k].z) * NOR[k].z;
+  return lat > EDGE[k][0] && lat < EDGE[k][1];
+};
+// where the pit lane meets the track, the track's edge line is dashed: cars cross it there
+const MOUTH = [0, 1].map(s =>
+    PTS.map((p, i) => {
+      const x = p.x + NOR[i].x * EDGE[i][s],
+        z = p.z + NOR[i].z * EDGE[i][s];
+      return PITL.some(q => Math.hypot(q.x - x, q.z - z) < 3.7 / TER.scale);
+    })
+  ),
+  limit = (s: number) => (i: number) => (MOUTH[s][i] && (i >> 1) % 2 ? null : '#f4f4f4');
 track.add(
-  ribbon(-5, 5, ROAD_Y, () => '#3c3f45'),
-  ribbon(4.5, 4.9, 0.3, () => '#e8e8e8'),
-  ribbon(-4.9, -4.5, 0.3, () => '#e8e8e8'),
-  ribbon(5, 6.6, 0.28, kerb),
-  ribbon(-6.6, -5, 0.28, kerb)
-); // asphalt at its real width (~16 m)
+  ...ROAD.map((c, q) => {
+    const at = (f: number) => (i: number) => EDGE[i][0] + (EDGE[i][1] - EDGE[i][0]) * f;
+    return ribbon(at(q / 4), at((q + 1) / 4), ROAD_Y, i => c[i]); // the road at its real width, 9 to 23 m
+  }),
+  ribbon(edge(0, 0.1), edge(0, 0.35), 0.3, limit(0)),
+  ribbon(edge(1, -0.35), edge(1, -0.1), 0.3, limit(1)),
+  ribbon(edge(0, -1), edge(0), 0.28, kerb(0)),
+  ribbon(edge(1), edge(1, 1), 0.28, kerb(1))
+);
+{
+  // the pit lane: concrete, 13 m between its walls and narrow on the way in and out, then the slab to the garages
+  const nor = PITL.map((_, i) => {
+      const a = PITL[Math.max(0, i - 1)],
+        b = PITL[Math.min(PITL.length - 1, i + 1)],
+        l = Math.hypot(b.x - a.x, b.z - a.z);
+      return {x: -(b.z - a.z) / l, z: (b.x - a.x) / l};
+    }),
+    M = 1 / TER.scale,
+    [from, to] = TER.garages.map((g: number) => g * (PITL.length - 1)),
+    // 0 outside the walls, 1 between them, over ~30 m
+    wide = (i: number) => Math.max(0, Math.min(1, (i - from) / 6, (to - i) / 6)),
+    inner = () => -3.7 * M,
+    outer = (d: number) => (i: number) => (3.7 + 5.6 * wide(i) + d) * M,
+    between = (c: string) => (i: number) => (wide(i) > 0 ? c : null),
+    strip = (a: Lat, b: Lat, y: number, c: (i: number) => string | null) => ribbon(a, b, y, c, PITL, nor),
+    // the lane's limits from the track to the track, dashed while still on the track's asphalt
+    bound = (at: Lat) => {
+      const road = PITL.map((p, i) => onRoad(p.x + nor[i].x * at(i), p.z + nor[i].z * at(i)));
+      return strip(
+        i => at(i) - 0.15 * M,
+        i => at(i) + 0.15 * M,
+        0.31,
+        i => (road[i] && i % 2 ? null : '#f4f4f4')
+      );
+    };
+  track.add(
+    strip(inner, outer(0), ROAD_Y - 0.01, () => CONCRETE),
+    strip(outer(0), outer(7.6), ROAD_Y - 0.03, between('#807d75')),
+    bound(() => -3.4 * M),
+    bound(outer(-0.4)),
+    strip(
+      () => 3.4 * M,
+      () => 3.7 * M,
+      0.3,
+      between('#f4f4f4')
+    ) // the driving lane | the stalls
+  );
+}
 {
   // finish line
   const sf = new THREE.Mesh(
-    new THREE.PlaneGeometry(11, 2.5),
+    new THREE.PlaneGeometry(EDGE[0][1] - EDGE[0][0], 1.5),
     new THREE.MeshLambertMaterial({
       map: canvasTex(16, 4, g => {
         for (let x = 0; x < 16; x++)
@@ -439,24 +540,6 @@ track.add(
   sf.rotation.z = Math.atan2(-NOR[0].z, NOR[0].x);
   sf.position.set(PTS[0].x, 0.4, PTS[0].z);
   track.add(sf); // the width (local x axis) crosses the track along the normal
-}
-const PITL: XZ[] = [];
-for (let k = 0; k < TER.pit.length; k += 2) PITL.push({x: TER.pit[k], z: TER.pit[k + 1]}); // real pit lane (OSM)
-function pitPoint(t: number) {
-  // t 0..1 along the pit lane
-  let len = 0;
-  const seg = PITL.slice(1).map((q, k) => {
-    const l = Math.hypot(q.x - PITL[k].x, q.z - PITL[k].z);
-    len += l;
-    return l;
-  });
-  let d = t * len,
-    k = 0;
-  while (k < seg.length - 1 && d > seg[k]) d -= seg[k++];
-  const a = PITL[k],
-    b = PITL[k + 1],
-    u = d / seg[k];
-  return {x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u, h: Math.atan2(b.z - a.z, b.x - a.x)};
 }
 // fixed TV cameras, placed like a broadcast: platforms outside the 6 tightest corners (≈ 55 m from the track),
 // finish line from the grandstand side (opposite the pits) and pit entry/exit from the wall, between pit lane and track; 8 units (≈ 13 m) high
@@ -499,7 +582,7 @@ export const TVS = (() => {
     const cs = [d, d * 0.75, d * 1.4, d * 0.5].map(e => cam(tx, tz, dx, dz, e, i));
     return cs.find(clear) || cs[0]; // always on its side; if something blocks, closer or further
   };
-  const w = 15,
+  const w = 45,
     k = PTS.map((_, i) => {
       const a = PTS[(i - w + N) % N],
         b = PTS[i],
@@ -514,7 +597,7 @@ export const TVS = (() => {
   const out = [best(PTS[0].x, PTS[0].z, NOR[0].x * ps, NOR[0].z * ps, 30, 0)]; // finish line, from the grandstand
   for (const i of k.map((_, i) => i).sort((a, b) => Math.abs(k[b]) - Math.abs(k[a]))) {
     if (out.length === 7) break;
-    if (out.some(o => Math.min(Math.abs(o.i - i), N - Math.abs(o.i - i)) < 60)) continue;
+    if (out.some(o => Math.min(Math.abs(o.i - i), N - Math.abs(o.i - i)) < N / 15)) continue;
     const a = PTS[(i - w + N) % N],
       b = PTS[i],
       c = PTS[(i + w) % N];
@@ -536,17 +619,253 @@ export const TVS = (() => {
         z = c.z + (wz / wl) * Math.min(8, wl * 0.5); // from the pit lane towards the track: the wall
       return best(p.x, p.z, x - p.x, z - p.z, Math.hypot(x - p.x, z - p.z), i);
     };
-  return [...out, pit(PITL[0], PITL[Math.min(m, 3)], N), pit(PITL[m], PITL[Math.max(0, m - 3)], N + 1)]; // pit entry and exit at the end
+  const [from, to] = TER.garages.map((g: number) => Math.round(g * m)); // where the wall starts and ends
+  return [...out, pit(PITL[from], PITL[from + 3], N), pit(PITL[to], PITL[to - 3], N + 1)]; // pit entry and exit at the end
 })();
+/** Plan distance from a place to a TV camera's line of sight. */
+const segD = (x: number, z: number, c: TV) => {
+  const vx = c.tx - c.x,
+    vz = c.tz - c.z,
+    u = Math.min(1, Math.max(0, ((x - c.x) * vx + (z - c.z) * vz) / (vx * vx + vz * vz)));
+  return Math.hypot(x - c.x - vx * u, z - c.z - vz * u);
+};
+/** Whether something at (x, z) would stand in a TV camera's way. */
+export const inShot = (x: number, z: number) => TVS.some(c => segD(x, z, c) < 9);
+type P = [number, number, number, number]; // x, z, bottom, top
+/** A builder of plain shapes, all in two meshes: solid parts and see-through wire. */
+export function solids() {
+  const M = 1 / TER.scale, // one metre
+    pos: number[] = [],
+    col: number[] = [],
+    wire: number[] = [],
+    cc = new THREE.Color();
+  const quad = (out: number[], a: number[], b: number[], c: number[], d: number[]) =>
+    out.push(...a, ...b, ...c, ...a, ...c, ...d);
+  /** A solid strip along l, from `a` to `b` units to the right of it; its colour can change along the way. */
+  const strip = (l: P[], a: number, b: number, color: (i: number) => string, top?: string) => {
+    const side = l.map((p, i) => {
+      const u = l[Math.max(0, i - 1)],
+        v = l[Math.min(l.length - 1, i + 1)],
+        n = Math.hypot(v[0] - u[0], v[1] - u[1]) || 1,
+        nx = -(v[1] - u[1]) / n,
+        nz = (v[0] - u[0]) / n;
+      return [a, b].map(o => [p[0] + nx * o, p[1] + nz * o]);
+    });
+    const at = (i: number, s: number, up: number) => [side[i][s][0], l[i][2 + up], side[i][s][1]],
+      paint = (c: string, n: number) => {
+        cc.set(c);
+        for (let k = 0; k < n; k++) col.push(cc.r, cc.g, cc.b);
+      };
+    for (let i = 0; i < l.length - 1; i++) {
+      const j = i + 1;
+      quad(pos, at(i, 0, 1), at(i, 1, 1), at(j, 1, 1), at(j, 0, 1));
+      paint(top ?? color(i), 6);
+      quad(pos, at(i, 0, 0), at(i, 0, 1), at(j, 0, 1), at(j, 0, 0));
+      quad(pos, at(j, 1, 0), at(j, 1, 1), at(i, 1, 1), at(i, 1, 0));
+      quad(pos, at(j, 0, 0), at(j, 1, 0), at(i, 1, 0), at(i, 0, 0)); // from below, seen under the bridges
+      paint(color(i), 18);
+    }
+    const e = l.length - 1;
+    quad(pos, at(0, 1, 0), at(0, 1, 1), at(0, 0, 1), at(0, 0, 0));
+    quad(pos, at(e, 0, 0), at(e, 0, 1), at(e, 1, 1), at(e, 1, 0));
+    paint(color(0), 12);
+  };
+  const line = (r: number[], h: number): P[] =>
+    Array.from({length: r.length / 2}, (_, i) => {
+      const y = groundY(r[2 * i], r[2 * i + 1]);
+      return [r[2 * i], r[2 * i + 1], y - 0.3, y + h];
+    });
+  /** Wire between posts along r, from h0 to h1 over the ground. */
+  const fence = (r: number[], h0: number, h1: number) => {
+    const l = line(r, h1).map(([x, z, , y1]): P => [x, z, y1 - h1 + h0, y1]);
+    l.forEach(([x, z, y0, y1]) =>
+      strip(
+        [
+          [x - 0.06, z, y0, y1 + 0.1],
+          [x + 0.06, z, y0, y1 + 0.1]
+        ],
+        -0.06,
+        0.06,
+        () => '#8d9296'
+      )
+    );
+    l.slice(1).forEach((q, i) => {
+      const p = l[i];
+      quad(wire, [p[0], p[2], p[1]], [p[0], p[3], p[1]], [q[0], q[3], q[1]], [q[0], q[2], q[1]]);
+    });
+  };
+  /** A box l long and w wide around (x, z), turned by h, between two heights over the ground there. */
+  const block = (x: number, z: number, h: number, l: number, w: number, y0: number, y1: number, c: string) => {
+    const y = groundY(x, z),
+      [dx, dz] = [(Math.cos(h) * l) / 2, (Math.sin(h) * l) / 2];
+    strip(
+      [
+        [x - dx, z - dz, y + y0, y + y1],
+        [x + dx, z + dz, y + y0, y + y1]
+      ],
+      -w / 2,
+      w / 2,
+      () => c
+    );
+  };
+  const each = (l: number[], f: (x: number, z: number, h: number, i: number) => void) => {
+    for (let i = 0; i < l.length; i += 3) f(l[i], l[i + 1], l[i + 2], i / 3);
+  };
+  const mesh = (p: number[], m: THREE.Material) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    if (p === pos) g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    return new THREE.Mesh(g, m);
+  };
+  /** Puts them on the circuit; returns the solid parts' material (m). */
+  const add = (
+    m: THREE.MeshLambertMaterial | THREE.MeshBasicMaterial = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      side: THREE.DoubleSide
+    })
+  ) => {
+    const solid = mesh(pos, m);
+    solid.castShadow = solid.receiveShadow = true;
+    track.add(
+      solid,
+      mesh(
+        wire,
+        new THREE.MeshLambertMaterial({
+          color: 0x9aa0a4,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.35,
+          depthWrite: false
+        })
+      )
+    );
+    return m;
+  };
+  return {M, wire, quad, strip, line, fence, block, each, add};
+}
+{
+  // walls, tyre stacks, fences and bridges
+  const {M, quad, strip, line, fence, block, each, add} = solids();
+  // 0 wall, 1 tyres, 2 fence, 3 wall with a catch fence on top
+  for (const [kind, r] of TER.barriers as [number, number[]][]) {
+    if (kind === 1) strip(line(r, 1.3 * M), -0.8 * M, 0.8 * M, i => (i % 4 === 3 ? '#e4e6e8' : '#2b5c97'), '#1d2026');
+    else if (kind === 2) fence(r, -0.3, 2 * M);
+    else strip(line(r, 1.1 * M), -0.25 * M, 0.25 * M, () => '#b9b7ae');
+    if (kind === 3) fence(r, 1.1 * M, 3.6 * M);
+  }
+  for (const [w, from, to, r] of TER.bridges as [number, number, number, number[]][]) {
+    const base = groundY(r[3 * from], r[3 * from + 1]), // the deck is level: both ends stand on the same height
+      foot = w < 3,
+      l: P[] = Array.from({length: r.length / 3}, (_, i) => {
+        const [x, z, h] = r.slice(3 * i, 3 * i + 3),
+          g = i < from || i > to ? groundY(x, z) : base;
+        return [x, z, g - 0.3, g + 0.05 + h];
+      }),
+      deck = l.slice(from, to + 1).map(([x, z, , y]): P => [x, z, y - (foot ? 0.5 : 0.9) * M, y]),
+      rail = l.map(([x, z, , y]): P => [x, z, y, y + (foot ? 1.3 : 0.9) * M]),
+      c = foot ? '#a9b4c0' : '#aeaca4',
+      road = foot ? '#8b9097' : '#3c3f45';
+    if (from) strip(l.slice(0, from + 1), -w / 2, w / 2, () => c, road);
+    strip(l.slice(to), -w / 2, w / 2, () => c, road);
+    strip(deck, -w / 2, w / 2, () => c, road);
+    for (const s of [-1, 1]) strip(rail, (s * w) / 2 - 0.12, (s * w) / 2 + 0.12, () => (foot ? '#2f5f9e' : '#c9c7be'));
+  }
+  each(TER.trucks, (x, z, h, i) => {
+    const at = (d: number): [number, number, number] => [x + Math.cos(h) * d * M, z + Math.sin(h) * d * M, h];
+    block(...at(-1.5), 13.5 * M, 2.6 * M, 1.1 * M, 4 * M, '#eceeee');
+    block(...at(-5.5), 3 * M, 2.2 * M, 0, 1.1 * M, '#1d2026'); // wheels
+    block(...at(7), 2.6 * M, 2.5 * M, 0.4 * M, 3.2 * M, ['#2f5f9e', '#a84a3c', '#e4e6e8', '#3a3d42'][i % 4]);
+  });
+  each(TER.planes, (x, z, h) => {
+    const at = (d: number): [number, number] => [x + Math.cos(h) * d * M, z + Math.sin(h) * d * M];
+    block(...at(0), h, 7.5 * M, 1.1 * M, 0.7 * M, 1.9 * M, '#eceeee');
+    block(...at(1), h, 1.5 * M, 10.5 * M, 2 * M, 2.2 * M, '#eceeee');
+    block(...at(-3.4), h, 0.9 * M, 3.4 * M, 1.5 * M, 1.65 * M, '#eceeee');
+    block(...at(-3.4), h, 1.1 * M, 0.2 * M, 1.6 * M, 3 * M, '#2f5f9e');
+    block(...at(1), h, 0.4 * M, 1.8 * M, 0, 0.7 * M, '#1d2026'); // wheels
+  });
+  // brake boards 300, 200 and 100 m before the corners with heavy braking, on the outside
+  const STEP = Math.hypot(PTS[1].x - PTS[0].x, PTS[1].z - PTS[0].z) * TER.scale, // metres a point
+    pace = PTS.map((_, i) => 1 / (ARC[i + 1] - ARC[i]));
+  for (let i = 0; i < N; i++) {
+    const w = 45, // ≈ 100 m each way
+      near = Array.from({length: 2 * w + 1}, (_, k) => pace[(i + k - w + N) % N]);
+    if (pace[i] > Math.min(...near) || pace[(i - 1 + N) % N] === pace[i]) continue; // the slowest point of a corner
+    if (pace[i] > 0.6 * pace[Math.round(i - 200 / STEP + N) % N]) continue;
+    const a = NOR[(i - 9 + N) % N],
+      b = NOR[(i + 9) % N],
+      out = a.hx * b.hz - a.hz * b.hx > 0 ? 0 : 1; // turning towards NOR: the outside is the other edge
+    for (const n of [3, 2, 1]) {
+      const k = Math.round(i - (n * 100) / STEP + N) % N,
+        o = NOR[k],
+        spot = (e: number, d: number, back = 0): [number, number] => [
+          PTS[k].x + o.x * (EDGE[k][e] + (e ? d : -d)) - o.hx * back,
+          PTS[k].z + o.z * (EDGE[k][e] + (e ? d : -d)) - o.hz * back
+        ],
+        [x, z] = spot(out, 2.2),
+        e = PITL.some(p => Math.hypot(p.x - x, p.z - z) < 8) ? 1 - out : out, // not in the pit lane
+        at = (d: number, back = 0) => spot(e, d, back),
+        h = Math.atan2(o.hz, o.hx);
+      block(...at(2.2), h, 0.06, 1, 0.5, 1.7, '#f2f2f2');
+      for (let j = 0; j < n; j++)
+        block(...at(2.2 + (j - (n - 1) / 2) * 0.28, 0.05), h, 0.04, 0.14, 0.6, 1.6, '#b8323a');
+      for (const d of [1.8, 2.6]) block(...at(d), h, 0.06, 0.06, 0, 0.5, '#8d9296');
+    }
+  }
+  add();
+
+  // palms, one by one where they stand
+  const n = TER.palms.length / 2,
+    leaf: number[] = [];
+  for (let k = 0; k < 8; k++) {
+    const at = (a: number, d: number, y: number) => [Math.cos(a) * d, y, Math.sin(a) * d],
+      a = (k * Math.PI) / 4;
+    quad(leaf, [0, 0, 0], at(a - 0.35, 1.1, 0.35), at(a, 2.1, -0.7), at(a + 0.35, 1.1, 0.35)); // a drooping frond
+  }
+  const fronds = new THREE.BufferGeometry();
+  fronds.setAttribute('position', new THREE.Float32BufferAttribute(leaf, 3));
+  fronds.computeVertexNormals();
+  const trunks = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.13, 0.2, 5, 5),
+      new THREE.MeshLambertMaterial({color: 0x7a6a55}),
+      n
+    ),
+    crowns = new THREE.InstancedMesh(
+      fronds,
+      new THREE.MeshPhongMaterial({color: 0x4f6b35, flatShading: true, shininess: 0, side: THREE.DoubleSide}),
+      n
+    ),
+    m4 = new THREE.Matrix4();
+  for (let i = 0; i < n; i++) {
+    const x = TER.palms[2 * i],
+      z = TER.palms[2 * i + 1],
+      s = 0.8 + rnd() * 0.4,
+      y = groundY(x, z);
+    trunks.setMatrixAt(i, m4.makeScale(1, s, 1).setPosition(x, y + 2.5 * s, z));
+    crowns.setMatrixAt(i, m4.makeRotationY(rnd() * 6.3).setPosition(x, y + 5 * s, z));
+  }
+  trunks.castShadow = crowns.castShadow = true;
+  track.add(trunks, crowns);
+}
+function pitPoint(t: number) {
+  // t 0..1 along the pit lane
+  let len = 0;
+  const seg = PITL.slice(1).map((q, k) => {
+    const l = Math.hypot(q.x - PITL[k].x, q.z - PITL[k].z);
+    len += l;
+    return l;
+  });
+  let d = t * len,
+    k = 0;
+  while (k < seg.length - 1 && d > seg[k]) d -= seg[k++];
+  const a = PITL[k],
+    b = PITL[k + 1],
+    u = d / seg[k];
+  return {x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u, h: Math.atan2(b.z - a.z, b.x - a.x)};
+}
 {
   // low-poly trees (faceted crown) where the ground is forest
-  const segD = (x: number, z: number, c: TV) => {
-    // plan distance from the tree to a TV camera's line of sight (those trees are skipped)
-    const vx = c.tx - c.x,
-      vz = c.tz - c.z,
-      u = Math.min(1, Math.max(0, ((x - c.x) * vx + (z - c.z) * vz) / (vx * vx + vz * vz)));
-    return Math.hypot(x - c.x - vx * u, z - c.z - vz * u);
-  };
   const T = TER.trees,
     n = T.length / 2,
     crown = new THREE.IcosahedronGeometry(4.2, 0),
@@ -560,7 +879,7 @@ export const TVS = (() => {
   for (let k = 0; k < n; k++) {
     const x = T[2 * k] + (rnd() - 0.5) * 5,
       z = T[2 * k + 1] + (rnd() - 0.5) * 5,
-      s = (0.8 + rnd() * 0.9) * +!TVS.some(c => segD(x, z, c) < 9),
+      s = (0.8 + rnd() * 0.9) * +!inShot(x, z),
       y = Math.max(Math.abs(x), Math.abs(z)) > TER.half ? -1 : groundY(x, z); // outside the elevation, the far ground is at −1
     q.setFromEuler(e.set(0, rnd() * 6.3, 0));
     m4.compose(tmpV0.set(x, y + 4 * s + 2.6 * s, z), q, tmpS.set(s * 1.1, s * 0.95, s * 1.1));
@@ -687,13 +1006,16 @@ export function buildCars() {
   paintPlayer();
 }
 let PSIDE = 0, // which side of the pit lane the garages are on: away from the track
-  PLINE = 0, // the start line along the pit lane (0..1): pit stops begin there, on the sim's lap count
-  PEXIT = 0, // the track point by the pit lane's exit
-  POUT = 0; // which side of the track the pit lane is on (NOR sign)
+  PLINE = 0, // the start line along the pit lane (0..1)
+  PLEN = 0; // the pit lane's length, units
+/** Where the pit lane leaves the track and joins it again: float track point, lateral place and share of the lap. */
+const ENDS = {in: {a: 0, lat: 0, f: 0}, out: {a: 0, lat: 0, f: 0}};
 const LANE_V = 10, // pit lane speed, units/s (≈ 58 km/h)
-  ROOM = 3.8, // the farthest a car's centre goes from the track's middle (asphalt ±5)
+  STALL = 4, // units from the middle of the lane to a car in its stall
+  SWING = 11, // units along the lane to turn into it
+  MERGE = 40, // units to steer off the track into the lane, and back
   SIDE = 2.1, // lateral gap to pass a car
-  NEAR = 3; // points ahead (≈ 20 m) a car looks for one in its way
+  NEAR = 9; // points ahead (≈ 20 m) a car looks for one in its way
 function pitSetup() {
   if (PSIDE) return;
   const m = pitPoint(0.5),
@@ -707,22 +1029,79 @@ function pitSetup() {
       d = Math.hypot(p.x - PTS[0].x, p.z - PTS[0].z);
     if (d < b) [b, PLINE] = [d, u];
   }
-  const e = pitPoint(1);
-  PEXIT = near(e.x, e.z);
-  POUT = (e.x - PTS[PEXIT].x) * NOR[PEXIT].x + (e.z - PTS[PEXIT].z) * NOR[PEXIT].z > 0 ? 1 : -1;
+  for (let k = 1; k < PITL.length; k++) PLEN += Math.hypot(PITL[k].x - PITL[k - 1].x, PITL[k].z - PITL[k - 1].z);
+  for (const [k, u] of [
+    ['in', 0],
+    ['out', 1]
+  ] as const) {
+    const p = pitPoint(u),
+      i = near(p.x, p.z),
+      n = NOR[i],
+      dx = p.x - PTS[i].x,
+      dz = p.z - PTS[i].z,
+      a = i + (dx * n.hx + dz * n.hz) / Math.hypot(PTS[(i + 1) % N].x - PTS[i].x, PTS[(i + 1) % N].z - PTS[i].z),
+      j = Math.floor(a);
+    ENDS[k] = {a, lat: dx * n.x + dz * n.z, f: ARC[j] + (ARC[j + 1] - ARC[j]) * (a - j)};
+  }
+  freeStalls();
 }
-function boxPoint(i: number, out = 1) {
-  // the team's garage: slots past the start line, so a stop never drives backwards; parked 4 units to the side
-  pitSetup();
-  const a = PLINE + 0.06,
-    p = pitPoint(a + ((0.95 - a) * (i + 0.5)) / carObjs.length);
-  return {x: p.x - Math.sin(p.h) * 4 * PSIDE * out, z: p.z + Math.cos(p.h) * 4 * PSIDE * out, h: p.h};
+const STALLS = Object.values(CLASSES).reduce((n, c) => n + c.cars, 0); // one a car
+const FREE: number[] = []; // where along the pit lane (0..1) a car can stop: no wall in the way
+/** Car i's garage along the pit lane (0..1): past the start line, up to where the wall ends, evenly over the free part. */
+const slot = (i: number) => FREE[Math.floor(((i + 0.5) / STALLS) * FREE.length)];
+/** The free part: the real wall bulges into the stalls around the stairs of a footbridge. */
+function freeStalls() {
+  const M = 1 / TER.scale,
+    walls = (TER.barriers as [number, number[]][]).flatMap(([, r]) => {
+      const o: number[][] = [];
+      for (let j = 0; j + 3 < r.length; j += 2)
+        for (let t = 0; t < 1; t += 0.1) o.push([r[j] + (r[j + 2] - r[j]) * t, r[j + 1] + (r[j + 3] - r[j + 1]) * t]);
+      return o;
+    });
+  for (let u = PLINE + 0.03; u < TER.garages[1]; u += 0.0005) {
+    const p = pitPoint(u),
+      c = Math.cos(p.h),
+      s = Math.sin(p.h);
+    if (
+      !walls.some(([x, z]) => {
+        const lat = ((z - p.z) * c - (x - p.x) * s) * PSIDE;
+        return Math.abs((x - p.x) * c + (z - p.z) * s) < 8 * M && lat > 0 && lat < STALL + 2.5 * M;
+      })
+    )
+      FREE.push(u);
+  }
 }
 const lerpP = (a: {x: number; z: number; h: number}, b: {x: number; z: number; h: number}, u: number) => {
   let dh = b.h - a.h;
   dh -= Math.round(dh / (2 * Math.PI)) * 2 * Math.PI;
   return {x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u, h: a.h + dh * u};
 };
+const smooth = (u: number) => u * u * (3 - 2 * u);
+/** A place u units along the pit lane for a car with its garage at `box`: it swings into its stall and out of it, and
+    between the track and the lane over MERGE units at each end. lat = where on the track it left the track. */
+function lanePoint(u: number, box: number, lat = ENDS.in.lat) {
+  const step = Math.hypot(PTS[1].x - PTS[0].x, PTS[1].z - PTS[0].z), // units between track points
+    at = (u: number) => {
+      const p = pitPoint(Math.max(0, Math.min(1, u / PLEN))),
+        l = STALL * PSIDE * smooth(Math.max(0, 1 - Math.abs(u - box) / SWING)),
+        w = {x: p.x - Math.sin(p.h) * l, z: p.z + Math.cos(p.h) * l, h: p.h};
+      if (u < MERGE) return lerpP(onTrack(ENDS.in.a + u / step, lat), w, smooth(Math.max(0, u / MERGE)));
+      if (u > PLEN - MERGE)
+        return lerpP(onTrack(ENDS.out.a - (PLEN - u) / step, ENDS.out.lat), w, smooth(Math.max(0, (PLEN - u) / MERGE)));
+      return w;
+    };
+  const w = at(u),
+    a = at(u - 0.5),
+    b = at(u + 0.5);
+  w.h = Math.atan2(b.z - a.z, b.x - a.x);
+  return w;
+}
+function boxPoint(i: number) {
+  pitSetup();
+  return lanePoint(slot(i) * PLEN, slot(i) * PLEN); // slots past the start line
+}
+/** Every car's place in the pits, in the order of the field, and which side of it the garages are on. */
+export const stalls = () => Array.from({length: STALLS}, (_, i) => ({...boxPoint(i), side: PSIDE}));
 /** A spot on track: float point index a, lateral offset lat (+ = NOR side). */
 function onTrack(a: number, lat: number) {
   const i0 = Math.floor(a) % N,
@@ -738,42 +1117,79 @@ function onTrack(a: number, lat: number) {
     h: Math.atan2(n0.hz + (n1.hz - n0.hz) * t, n0.hx + (n1.hx - n0.hx) * t)
   };
 }
-// what the eye keeps between frames: lateral place, pit stop length, the catch-up after a stop
-const VIS = new Map<Car, {lat: number; a: number; pit0: number; back: number}>();
+// what the eye keeps between frames: lateral place, track point, lap time in the pits, where it left the track
+type Seen = {lat: number; yaw: number; a: number; lap: number; off: number; lane: boolean};
+const VIS = new Map<Car, Seen>();
 (window as any).VIS = VIS;
-/** Car i in a stop of t seconds: its box along the pit lane (0..1), seconds to get there and from there to the exit. */
-function lane(i: number, t: number) {
+/** Units covered in the t seconds next to a point passed at speed v, changing to the lane's speed at a units/s². */
+const rolled = (t: number, v: number, a: number) => {
+  const s = Math.min(t, Math.abs(v - LANE_V) / a);
+  return v * s + (Math.sign(LANE_V - v) * a * s * s) / 2 + LANE_V * (t - s);
+};
+const BRAKE = 12, // units/s² (≈ 20 m/s²) into the pit lane
+  PULL = 4.4, // and on the way back to racing speed (≈ 7 m/s²)
+  CREEP = 3; // stopping in the stall and leaving it
+/** Car i in the pit lane, as a stop from the pit entry to the pit exit: `lap` = seconds of the lap it is on. */
+function lane(i: number, lap: number) {
   pitSetup();
-  let len = 0;
-  for (let k = 1; k < PITL.length; k++) len += Math.hypot(PITL[k].x - PITL[k - 1].x, PITL[k].z - PITL[k - 1].z);
-  const tb = PLINE + 0.06 + ((0.95 - PLINE - 0.06) * (i + 0.5)) / carObjs.length,
-    k = Math.max(1, ((1 - PLINE) * len) / LANE_V / (t * 0.7)); // a short stop drives faster
-  return {tb, tIn: ((tb - PLINE) * len) / LANE_V / k, tOut: ((1 - tb) * len) / LANE_V / k};
+  const box = slot(i) * PLEN,
+    speed = ({a}: {a: number}) => {
+      const k = Math.floor(a);
+      return Math.max(
+        LANE_V,
+        Math.hypot(PTS[(k + 1) % N].x - PTS[k].x, PTS[(k + 1) % N].z - PTS[k].z) / ((ARC[k + 1] - ARC[k]) * lap)
+      );
+    },
+    v0 = speed(ENDS.in),
+    v1 = Math.min(speed(ENDS.out), Math.sqrt(LANE_V ** 2 + 2 * PULL * (PLEN - box - 20))), // there is room for it from every stall
+    stop = LANE_V / CREEP, // seconds between standing still and the lane's speed
+    time = (d: number, v: number, a: number) => {
+      const t = Math.abs(v - LANE_V) / a;
+      return stop + t + (d - rolled(stop, 0, CREEP) - rolled(t, v, a)) / LANE_V;
+    },
+    tIn = time(box, v0, BRAKE), // seconds from the entry to the stall
+    tOut = time(PLEN - box, v1, PULL); // and from it to the exit
+  return {
+    box,
+    tIn,
+    tOut,
+    /** Units along the lane, e seconds after the entry and r before the exit. */
+    at: (e: number, r: number) =>
+      e < tIn
+        ? e < tIn - stop
+          ? rolled(e, v0, BRAKE)
+          : box - rolled(tIn - e, 0, CREEP)
+        : r < tOut
+          ? r < tOut - stop
+            ? PLEN - rolled(r, v1, PULL)
+            : box + rolled(tOut - r, 0, CREEP)
+          : box
+  };
+}
+/** Seconds since the pit entry and to the pit exit, for a car between them; null = on track. The sim stops the car's
+    clock at the finish line, so the way in before it and the way out after it are parts of its laps. */
+function pitClock(c: Car, i: number, v: Seen) {
+  pitSetup();
+  const f = c.dist,
+    out = (ENDS.out.f - f) * v.lap;
+  if (c.pit > 0) {
+    const t = c.stop?.t ?? c.pit,
+      pre = (1 - ENDS.in.f + f) * v.lap, // seconds from the entry to where the clock stopped
+      l = lane(i, v.lap),
+      k = Math.max(1, (l.tIn - pre + l.tOut - out) / Math.max(1, t - 3)); // a very short stop drives faster
+    return {e: pre + (t - c.pit) * k, r: out + c.pit * k, tIn: (l.tIn - pre) / k, tOut: (l.tOut - out) / k};
+  }
+  if (c.in && f >= ENDS.in.f) return {e: (f - ENDS.in.f) * v.lap, r: 1e9, tIn: 0, tOut: 0};
+  if (c.stop && c.laps === c.out && f < ENDS.out.f) return {e: 1e9, r: out, tIn: 0, tOut: 0};
+  return null;
 }
 /** How far the stop of a car is, as it is seen in 3D. */
 export function pitNow(c: Car) {
-  const i = carObjs.findIndex(o => o.c === c);
-  if (i < 0 || !c.stop) return null;
-  const {tIn, tOut} = lane(i, c.stop.t);
+  const i = carObjs.findIndex(o => o.c === c),
+    v = VIS.get(c);
+  if (i < 0 || !c.stop || !v || !(c.pit > 0)) return null;
+  const {tIn, tOut} = pitClock(c, i, v)!;
   return stopNow(c, tIn, tOut);
-}
-/** In the pit lane: in from the start line, stop in the garage, out to the exit; then on track by the exit. */
-function inPit(c: Car, i: number, v: {lat: number; pit0: number; back: number}) {
-  if (!v.pit0) v.pit0 = c.stop?.t ?? c.pit; // the whole stop, also when the page opens in the middle of it
-  const box = boxPoint(i, 0),
-    {tb, tIn, tOut} = lane(i, v.pit0),
-    e = v.pit0 - c.pit;
-  v.back = ARC[PEXIT]; // back on track by the exit, then the gap to the sim closes over the next 40 % of the lap
-  v.lat = POUT * ROOM;
-  if (e < tIn) {
-    const p = pitPoint(PLINE + (tb - PLINE) * (e / tIn));
-    return lerpP(onTrack(0, POUT * ROOM), p, Math.min(1, e / 2)); // turning off the track into the lane
-  }
-  if (c.pit < tOut) {
-    const p = pitPoint(1 - (1 - tb) * (c.pit / tOut));
-    return lerpP(onTrack(PEXIT, POUT * ROOM), p, Math.min(1, c.pit / 1.5)); // and back onto it
-  }
-  return lerpP(box, boxPoint(i), Math.min(1, (e - tIn) / 2, (c.pit - tOut) / 2)); // into the garage and out
 }
 /** Puts every car on track, in the pit lane or in its garage, wheels turning; returns the player's spot. */
 export function placeCars(dt: number) {
@@ -787,20 +1203,30 @@ export function placeCars(dt: number) {
 }
 function putCars(dt: number) {
   let me: {x: number; z: number; h: number} | null = null;
-  const run: {c: Car; g: THREE.Group; v: {lat: number; a: number; pit0: number; back: number}; i: number}[] = [];
+  const run: {c: Car; g: THREE.Group; v: Seen; i: number}[] = [];
   carObjs.forEach(({g, c}, i) => {
     let v = VIS.get(c);
-    if (!v) VIS.set(c, (v = {lat: LINE[0], a: 0, pit0: 0, back: 0}));
+    if (!v) VIS.set(c, (v = {lat: LINE[0], yaw: 0, a: 0, lap: 0, off: 0, lane: false}));
     let w;
     if (!R || R.done || c.dnf)
       w = boxPoint(i); // before the start, after the flag or retired: in its garage
-    else if (c.pit > 0) w = inPit(c, i, v);
     else {
-      v.pit0 = 0;
-      run.push({c, g, v, i});
-      return;
+      if (!v.lane || !v.lap) v.lap = yellowAt(R, R.t) ? SC_LAP : CLASSES[c.cls].base; // kept for the whole stop
+      const t = R.t < 0 ? null : pitClock(c, i, v);
+      if (!t) {
+        v.lane = false;
+        run.push({c, g, v, i});
+        return;
+      }
+      if (!v.lane) v.off = v.a ? v.lat : ENDS.in.lat; // no place yet when the page opens in the middle of a stop
+      v.lane = true;
+      const l = lane(i, v.lap);
+      w = lanePoint(l.at(t.e, t.r), l.box, v.off);
+      v.lat = ENDS.out.lat;
+      v.yaw *= 1 - Math.min(1, dt * 6); // straightens up from its last lane change
+      w.h += v.yaw;
     }
-    g.position.set(w.x, g.position.y * (1 - Math.min(1, dt * 3)), w.z); // the pit lane is on the ground, y 0
+    g.position.set(w.x, ROAD_Y, w.z);
     g.rotation.y = -w.h;
     if (c.me) me = w;
   });
@@ -811,11 +1237,6 @@ function putCars(dt: number) {
       v = r.v;
     let f = form ? c.dist - 1 + Math.max(0, 1 + R.t / FORM) : c.dist; // formation lap: a lap behind the grid slot
     f = ((f % 1) + 1) % 1;
-    if (v.back && !form) {
-      if (f < 0.4)
-        f += v.back * (1 - f / 0.4); // out of the pits ahead of the sim's line count: let it catch up
-      else v.back = 0;
-    }
     v.a = arcAt(f);
   }
   run.sort((p, q) => p.v.a - q.v.a);
@@ -823,22 +1244,24 @@ function putCars(dt: number) {
     const {c, v} = r,
       i0 = Math.floor(v.a) % N;
     let want = form ? (r.i % 2 ? 2.2 : -2.2) : LINE[i0] + (((c.num * 7) % 5) - 2) * 0.25; // grid two by two, else the line
+    if (c.in && !form) want = ENDS.in.lat; // over to the pit entry
     if (!form) {
       // cars just ahead or alongside: take the clear lateral spot nearest the line (and where it already is)
-      const by = run.filter(o => o !== r && (o.v.a - v.a + N + 1) % N < NEAR + 1).map(o => o.v.lat),
-        clear = (x: number) => Math.abs(x) <= ROOM && by.every(l => Math.abs(x - l) >= SIDE - 0.1),
+      const by = run.filter(o => o !== r && (o.v.a - v.a + N + 3) % N < NEAR + 3).map(o => o.v.lat),
+        clear = (x: number) => within(i0, x) === x && by.every(l => Math.abs(x - l) >= SIDE - 0.1),
         spots = [want, ...by.flatMap(l => [l - SIDE, l + SIDE])].filter(clear);
       if (spots.length)
         want = spots.reduce((b, x) =>
           Math.abs(x - want) + Math.abs(x - v.lat) < Math.abs(b - want) + Math.abs(b - v.lat) ? x : b
         );
     }
-    want = Math.max(-ROOM, Math.min(ROOM, want));
+    want = within(i0, want);
     const lat0 = v.lat;
-    v.lat += (want - v.lat) * Math.min(1, dt * 3);
+    v.lat += Math.max(-4 * dt, Math.min(4 * dt, (want - v.lat) * Math.min(1, dt * 3))); // 4 units/s at most
     const w = onTrack(v.a, v.lat),
-      ahead = onTrack(v.a + 0.5, v.lat);
-    w.h = Math.atan2(ahead.z - w.z, ahead.x - w.x) + Math.atan2(v.lat - lat0, 25 * dt + 1e-6); // yaw into a lane change (≈ 25 units/s ahead)
+      ahead = onTrack(v.a + 1.5, v.lat);
+    v.yaw += (Math.atan2(v.lat - lat0, 25 * dt + 1e-6) - v.yaw) * Math.min(1, dt * 6); // into a lane change (≈ 25 units/s ahead)
+    w.h = Math.atan2(ahead.z - w.z, ahead.x - w.x) + v.yaw;
     r.g.position.set(w.x, ROAD_Y, w.z); // tyres on the asphalt
     r.g.rotation.y = -w.h;
     if (c.me) me = w;

@@ -1449,9 +1449,9 @@ function renderWall() {
             : '') +
           (rows || '<div class="grp">No more stops: fuel to the flag.</div>') +
           `<div class="grp">Drivers · hours at the wheel</div>${crew}`
-    }</div><div class="ft"><button class="cta" id="bBox" ${c.dnf || c.pit > 0 || R.t < 0 ? 'disabled' : ''}>${
-      c.pit > 0 ? 'In the pits' : R.box ? 'Cancel the stop' : 'Box this lap'
-    }<small>${c.pit > 0 ? `back on track in ${Math.ceil(c.pit)} s` : R.box ? 'the car comes in at the end of the lap' : 'stop now, with the first stop’s orders'}</small></button></div>`;
+    }</div><div class="ft"><button class="cta" id="bBox" ${c.dnf || c.pit > 0 || c.in || R.t < 0 ? 'disabled' : ''}>${
+      c.pit > 0 ? 'In the pits' : c.in ? 'Coming in' : R.box ? 'Cancel the stop' : 'Box this lap'
+    }<small>${c.pit > 0 ? `back on track in ${Math.ceil(c.pit)} s` : c.in ? 'on the way to the pit entry' : R.box ? `the car comes in at the end of ${c.in === false ? 'the next' : 'this'} lap` : 'stop now, with the first stop’s orders'}</small></button></div>`;
   if (html === wallHTML && $('bBox')) return; // nothing new: rebuilding it would eat the clicks
   setSide((wallHTML = html));
   const on = (sel: string, f: (d: DOMStringMap) => void) =>

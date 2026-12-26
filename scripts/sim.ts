@@ -17,6 +17,7 @@ import {
   CLASSES,
   LEARN_H,
   PACES,
+  PIT_IN,
   PREP,
   PRESETS,
   RAT,
@@ -136,6 +137,12 @@ function checkOrders() {
   R.box = {};
   while (!c.pit && !R.done) stepRace(R, STEP, host);
   if (c.laps !== lap + 1 || c.dist > 0.2) throw new Error(`Pitted in the middle of a lap: ${c.laps - lap}, ${c.dist}`);
+  // and one asked for past the pit entry waits for the next lap
+  while (c.pit || c.dist < PIT_IN + 0.02) stepRace(R, STEP, host);
+  const late = c.laps;
+  R.box = {};
+  while (!c.pit && !R.done) stepRace(R, STEP, host);
+  if (c.laps !== late + 2) throw new Error(`Boxed past the pit entry: stopped ${c.laps - late} laps later, not 2`);
   const old = start();
   for (const x of old.cars as Partial<(typeof old.cars)[number]>[]) {
     delete x.comp;

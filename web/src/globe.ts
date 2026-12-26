@@ -824,7 +824,6 @@ export function frameGlobe(dt: number) {
   if (routeKey !== globeKey()) buildRoute(false);
   gGroup.updateMatrixWorld();
   renderer.setClearColor(0x03050a);
-  $('rain').style.opacity = 0;
   renderer.render(globe, gcam);
   globeTags();
   drawRoute();

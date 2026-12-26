@@ -246,6 +246,8 @@ export const pitJobs = (fuel: number, tyres: boolean, change: boolean, repair: b
 export type Jobs = ReturnType<typeof pitJobs>;
 /** Fuel, tyres and driver go on at the same time (IMSA allows it), repairs after them. */
 export const workTime = (j: Jobs) => Math.max(j.fuel, j.tyres, j.driver) + j.repair;
+/** Share of the lap where a car commits to its stop, just before the pit entry: a call after it waits for the next lap. */
+export const PIT_IN = 0.93;
 /** Seconds lost in a stop: the pit lane (cheaper under yellow) and the work. */
 export const pitTime = (yellow: boolean, j: Jobs) => 65 * (yellow ? 0.35 : 1) + workTime(j);
 /** [credits, licence points] for a class position. */
