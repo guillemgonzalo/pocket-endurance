@@ -10,7 +10,7 @@
     "build": "vite build",
     "sim": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/sim.ts",
     "data": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/data.ts",
-    "wheels": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/wheels.ts"
+    "cars": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/cars.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.7",

@@ -581,7 +581,7 @@ export const classMat: Record<string, THREE.MeshLambertMaterial> = {};
 for (const [k, c] of Object.entries(CLASSES))
   classMat[k] = new THREE.MeshLambertMaterial({color: c.col, emissive: 0x000000});
 export const playerMat = new THREE.MeshLambertMaterial({color: LIVERIES[0].c});
-export let carObjs: {g: THREE.Group; c: any; w?: Wheels}[] = [],
+export let carObjs: {g: THREE.Group; c: any; w?: Wheels; lod?: THREE.LOD}[] = [],
   preview: any[] = [];
 export function paintPlayer() {
   playerMat.color.set(LIVERIES[G.livery].c);
@@ -592,6 +592,18 @@ export function paintPlayer() {
 // The box stays as a fallback while a model loads
 const M_UNIT = 1.607; // metres per scene unit (the track fit onto OSM)
 export const MODEL: Record<string, THREE.Object3D> = {}; // by file, sized for the track (the garage resets that)
+export const FAR: typeof MODEL = {}, // the same cars in few triangles (the far_* meshes), drawn from FAR_D units away
+  FAR_D = 70;
+/** The dark lining lies a few mm under the bodywork and came through it as black patches: its depth counts as 3 cm
+ *  further from the camera (BACK in scripts/cars.ts), so the body in front of it always wins. */
+const lining = (sh: THREE.Shader) => {
+  sh.vertexShader = sh.vertexShader.replace(
+    '#include <project_vertex>',
+    `#include <project_vertex>
+    vec4 back = projectionMatrix * vec4(mvPosition.xy, mvPosition.z - 0.03 * length(modelViewMatrix[0].xyz), 1.0);
+    gl_Position.z = back.z / back.w * gl_Position.w;`
+  );
+};
 for (const file of new Set(Object.values(CHASSIS).flatMap(l => l.map(h => h.file))))
   new GLTFLoader().load(`models/vehicles/race/${file}.glb`, gl => {
     const m = gl.scene;
@@ -601,14 +613,20 @@ for (const file of new Set(Object.values(CHASSIS).flatMap(l => l.map(h => h.file
       if (t.name === 'body') o.userData.body = true;
       else if (!(t instanceof THREE.MeshBasicMaterial))
         o.material = new THREE.MeshLambertMaterial({color: t.color, side: t.side, vertexColors: t.vertexColors});
+      if (/^(far_)?dark$/.test(o.name)) (o.material as THREE.Material).onBeforeCompile = lining;
       o.castShadow = true;
     });
-    m.scale.setScalar(1 / (CAR_S * M_UNIT)); // the car group is scaled by CAR_S
-    m.rotation.y = Math.PI; // the group drives towards +x
+    const far = new THREE.Group();
+    far.add(...m.children.filter(o => o.name.startsWith('far_')));
+    for (const o of [m, far]) {
+      o.scale.setScalar(1 / (CAR_S * M_UNIT)); // the car group is scaled by CAR_S
+      o.rotation.y = Math.PI; // the group drives towards +x
+    }
     MODEL[file] = m;
+    FAR[file] = far;
     buildCars();
   });
-// the wheels of a model (nodes wheel_fl/fr/rl/rr, split by scripts/wheels.ts) and how the car last moved
+// the wheels of a model (nodes wheel_fl/fr/rl/rr, split by scripts/cars.ts) and how the car last moved
 type Wheels = {m: THREE.Object3D; x: number; z: number; h: number; steer: number};
 /** Rolls a model's wheels over some metres of road and points the front ones `steer` radians to the driver's right. */
 export function rollWheels(m: THREE.Object3D, metres: number, steer = 0) {
@@ -643,14 +661,17 @@ export function buildCars() {
   const list = R ? R.cars : makeCars();
   preview = list;
   for (const c of list) {
-    let w: Wheels | undefined;
+    let w: Wheels | undefined, lod: THREE.LOD | undefined;
     const g = new THREE.Group(),
       mat = c.me ? playerMat : classMat[c.cls],
       model = MODEL[chassisOf(c).file];
     if (model) {
       const m = model.clone();
-      m.traverse(o => o.userData.body && ((o as THREE.Mesh).material = mat));
-      g.add(m);
+      lod = new THREE.LOD();
+      lod.addLevel(m, 0);
+      lod.addLevel(FAR[chassisOf(c).file].clone(), FAR_D);
+      lod.traverse(o => o.userData.body && ((o as THREE.Mesh).material = mat));
+      g.add(lod);
       w = {m, x: 1e9, z: 0, h: 0, steer: 0};
     } else {
       const b = new THREE.Mesh(carGeo, mat),
@@ -661,7 +682,7 @@ export function buildCars() {
       g.add(b, cab);
     }
     track.add(g);
-    carObjs.push({g, c, w});
+    carObjs.push({g, c, w, lod});
   }
   paintPlayer();
 }
@@ -757,7 +778,11 @@ function inPit(c: Car, i: number, v: {lat: number; pit0: number; back: number}) 
 /** Puts every car on track, in the pit lane or in its garage, wheels turning; returns the player's spot. */
 export function placeCars(dt: number) {
   const me = putCars(dt);
-  for (const {g, w} of carObjs) if (w) turnWheels(g, w, dt);
+  const zoom = Math.tan((55 * Math.PI) / 360) / Math.tan((cam.fov * Math.PI) / 360); // the TV camera's zoom
+  for (const {g, w, lod} of carObjs) {
+    if (w) turnWheels(g, w, dt);
+    if (lod) lod.levels[1].distance = (FAR_D * zoom * g.scale.x) / CAR_S; // by its size on screen
+  }
   return me;
 }
 function putCars(dt: number) {
