@@ -5,6 +5,7 @@
    building with its footprint and height. Ground painted with its own palette (it does not try to match the globe).
    Lit by the city's real local time: at night, window, street and runway lights. Camera: an orbit like the
    circuit's AERIAL. */
+import {shower} from './rain';
 import * as THREE from 'three';
 import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -930,18 +931,9 @@ const SKY_KM = 50,
   CELLS = 27, // cells with clouds around the plane: out to where the fog hides them
   cloudMat = new THREE.MeshLambertMaterial({color: 0xf4f6f8}),
   clouds = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), cloudMat, 5000),
-  DROPS = 4000,
-  dropGeo = new THREE.BufferGeometry().setAttribute(
-    'position',
-    new THREE.Float32BufferAttribute(
-      Float32Array.from({length: DROPS * 6}, () => Math.random() * 1e4), // (spread: wrapped around the camera)
-      3
-    )
-  ),
-  drops = new THREE.LineSegments(dropGeo, new THREE.LineBasicMaterial({color: 0xaab4c0, transparent: true}));
+  wetSky = shower();
 clouds.castShadow = true;
 clouds.frustumCulled = false; // (spread over the whole map)
-drops.frustumCulled = false;
 let wxOn = false, // the first weather is in
   wx: Sky = {low: 0, mid: 0, wet: 0, snow: false},
   cloudY = 0, // the low layer's height, units
@@ -1000,30 +992,10 @@ function weather(v: View, dt: number) {
   clouds.count = n;
   clouds.instanceMatrix.needsUpdate = true;
 }
-/** Rain (or snow) around the camera: streaks in a box that moves with it, falling (slower and short for snow). */
+/** Rain (or snow) around the camera, under the clouds. */
 function rain(dt: number) {
   const on = wx.wet > 0.1 && cam.position.y < cloudY;
-  drops.visible = on;
-  if (!on) return;
-  const a = dropGeo.attributes.position as THREE.BufferAttribute,
-    B = clamp(O.d * 0.6, 4, 40),
-    L = wx.snow ? 0.01 * B : 0.03 * B, // streak length
-    vy = (wx.snow ? 0.1 : 1) * B * dt * 1.5,
-    c = cam.position,
-    n = Math.min(DROPS, Math.round(DROPS * clamp(wx.wet / 4, 0.25, 1)));
-  dropGeo.setDrawRange(0, n * 2);
-  (drops.material as THREE.LineBasicMaterial).color.set(wx.snow ? 0xffffff : 0xaab4c0);
-  for (let i = 0; i < n; i++) {
-    let x = a.getX(i * 2) - c.x,
-      y = a.getY(i * 2) - c.y - vy,
-      z = a.getZ(i * 2) - c.z;
-    // wrapped into the box around the camera
-    const w = (u: number) => ((((u + B) % (2 * B)) + 2 * B) % (2 * B)) - B;
-    [x, y, z] = [w(x), w(y), w(z)];
-    a.setXYZ(i * 2, c.x + x, c.y + y, c.z + z);
-    a.setXYZ(i * 2 + 1, c.x + x, c.y + y + L, c.z + z);
-  }
-  a.needsUpdate = true;
+  wetSky.fall(cam.position, clamp(O.d * 0.6, 4, 40), dt, on ? clamp(wx.wet / 4, 0.25, 1) : 0, {snow: wx.snow});
 }
 /** The way a plane at the end of `way` ([lat, lon]) faces: over its last 30 m, as along() (unit east, north). */
 function endHead(way: number[][]) {
@@ -1291,7 +1263,7 @@ const pickPlane = () => {
   const k = AIRLINES[G.co[1]]?.glb || 'cargo';
   for (const [m, g] of Object.entries(planes)) g.visible = m === k;
 };
-scene.add(plane, parked, clouds, drops);
+scene.add(plane, parked, clouds, wetSky.drops);
 // tyre smoke: grey puffs left on the runway where the main wheels touch down, growing and fading out in PUFF_S s
 const PUFF_S = 2,
   puffGeo = new THREE.IcosahedronGeometry(1, 0),

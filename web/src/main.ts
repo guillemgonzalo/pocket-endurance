@@ -45,6 +45,7 @@ import {
   tmpV0,
   track
 } from './track';
+import {crews, lightUp} from './crowd';
 import {AMAX, buildMap, clampN, drag, drawRoute, earthReady, frameGlobe, paintEarth, renderMapUI} from './globe';
 import {frameGarage, garageReady} from './garage'; // after track and globe: it uses their renderer
 import {
@@ -60,12 +61,16 @@ import {
   truck,
   wholes
 } from './site';
+import {shower} from './rain';
 import {frameRouteMap, routeMapOn, routeMapReady} from './routemap';
 /* ================= loop ================= */
 export const skyK = new THREE.Color(255 / 0x8f, 255 / 0xc3, 255 / 0xe8),
   skyDay = new THREE.Color(0x8fc3e8),
   skyDusk = new THREE.Color(0xf09a5a),
   skyNight = new THREE.Color(0x0c1330);
+const wetSky = shower(3000);
+track.add(wetSky.drops);
+let wet = 0; // how hard it rains on the circuit (0-1), easing in and out
 const skyRain = new THREE.Color(0x7b8794),
   tmpC = new THREE.Color();
 export const VC = {
@@ -116,7 +121,7 @@ function lighting(ms: number, rain: boolean) {
   sun.color.set(dusk > 0.2 && night < 0.8 ? 0xffc08a : 0xffffff);
   for (const m of Object.values(classMat)) m.emissive.set(m.color).multiplyScalar(night * 0.5);
   playerMat.emissive.set(playerMat.color).multiplyScalar(night * 0.5);
-  $('rain').style.opacity = rain ? 1 : 0;
+  lightUp(night);
 }
 function fitSun() {
   // the shadow covers what the camera sees: centred where the view hits the ground, sized by distance
@@ -203,6 +208,7 @@ function frame(now: number) {
     lighting(R ? raceMs(R.t) : wkNow(), R ? raining(R.t) : false);
     carObjs.forEach(({g, c}) => (g.visible = !c.me || (G.phase !== 'paddock' && G.phase !== 'trip')));
     const me: any = placeCars(dt);
+    crews();
     const carS = G.cam === 'aerial' ? CAR_S * Math.max(1, VC.ah / 400) : CAR_S;
     carObjs.forEach(({g}) => g.scale.setScalar(carS));
     if (G.cam === 'aerial' || !me) {
@@ -250,6 +256,10 @@ function frame(now: number) {
       cam.fov = G.cam === 'tv' ? VC.fov : 55;
       viewOffset(cam);
       fitSun();
+      wet = clampN(wet + (R && raining(R.t) ? dt : -dt) / 2, 0, 1);
+      wetSky.fall(cam.position, 14, dt, wet, {
+        dim: 1 - 0.55 * clampN(nightF(sebHour(R ? raceMs(R.t) : wkNow())), 0, 1)
+      });
       GROUND.update(cam.position);
       renderer.render(track, cam);
     }

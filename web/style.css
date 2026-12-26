@@ -495,13 +495,14 @@ button:focus-visible,
 #side:not([hidden]):not(.intro) ~ #fps {
   right: calc(min(440px, 46vw) + 10px);
 }
-/* race: under the HUD (its bottom in --hudB, set by renderRaceUI), clear of the clock at the top centre */
+/* race: under the HUD (its bottom in --hudB, set by renderRaceUI), clear of the clock at the top centre and of the
+   side panel's fold tab (22 px) */
 #hud:not([hidden]) ~ #fps {
   top: var(--hudB, 10px);
-  right: 10px;
+  right: 32px;
 }
 #side:not([hidden]):not(.intro) ~ #hud:not([hidden]) ~ #fps {
-  right: calc(min(440px, 46vw) + 10px);
+  right: calc(min(440px, 46vw) + 32px);
 }
 #hud[hidden],
 #race[hidden],
@@ -1165,16 +1166,6 @@ button:focus-visible,
   padding: 2px 6px;
   border-radius: 2px;
 }
-#rain {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-  opacity: 0;
-  transition: opacity 2s;
-  background: repeating-linear-gradient(105deg, transparent 0 22px, rgba(200, 220, 255, 0.18) 22px 23px);
-  background-size: 100% 100%;
-}
 @media (max-width: 760px) {
   #side {
     top: auto;
@@ -1242,11 +1233,6 @@ button:focus-visible,
   }
   .radio {
     display: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  #rain {
-    transition: none;
   }
 }
 #load {

@@ -505,6 +505,76 @@ function resample(pts: C[], n: number) {
   return out;
 }
 
+/** The measured circuit (scripts/sebring.json) as n evenly spaced points [x, y, left edge, right edge] in metres:
+    a Catmull-Rom curve through its points, so corners are round, and its length. */
+function measured(n: number) {
+  const {line, ...rest} = JSON.parse(readFileSync(join(ROOT, 'scripts/sebring.json'), 'utf8')) as {
+      line: number[][];
+      kerbs: ['L' | 'R', number, number][];
+      tires: C[][];
+      surface: ['C' | 'D', number, number, number, number][];
+      structures: [number, number, number, number, number, number, number, string][];
+      trucks: [number, number, number][];
+      planes: [number, number, number][];
+      stands: [number, number, number, number][];
+      camps: C[][];
+      heights: Record<string, number>;
+      fenced: string[];
+    },
+    m = line.length,
+    fine: number[][] = [];
+  for (let i = 0; i < m; i++) {
+    const [a, b, c, d] = [-1, 0, 1, 2].map(k => line[(i + k + m) % m]);
+    for (let u = 0; u < 1; u += 0.125)
+      fine.push(
+        b.map(
+          (_, k) =>
+            b[k] +
+            0.5 *
+              u *
+              (c[k] - a[k] + u * (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k] + u * (3 * (b[k] - c[k]) + d[k] - a[k])))
+        )
+      );
+  }
+  const at = [0];
+  fine.forEach((p, i) => at.push(at[i] + Math.hypot(...[0, 1].map(k => fine[(i + 1) % fine.length][k] - p[k]))));
+  const length = at[fine.length],
+    pts: number[][] = [];
+  for (let j = 0, k = 0; j < n; j++) {
+    const s = (j * length) / n;
+    while (at[k + 1] < s) k++;
+    const u = (s - at[k]) / (at[k + 1] - at[k]),
+      q = fine[(k + 1) % fine.length];
+    pts.push(fine[k].map((v, i) => v + (q[i] - v) * u));
+  }
+  return {pts, ...rest, length};
+}
+
+/** Points as circles [x, y, radius]. */
+const round = (l: C[], r: number) => l.map((p): [number, number, number] => [...p, r]);
+/** Whether p is inside the ring. */
+const hit = (p: C, ring: C[]) =>
+  ring.reduce((o, a, i) => {
+    const b = ring[(i + ring.length - 1) % ring.length];
+    return a[1] > p[1] !== b[1] > p[1] && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0] ? !o : o;
+  }, false);
+
+/** n evenly spaced points along an open line, both ends included. */
+function open(pts: C[], n: number) {
+  const at = [0];
+  pts.slice(1).forEach((q, i) => at.push(at[i] + dist(q, pts[i])));
+  return Array.from({length: n}, (_, j): C => {
+    const s = (j * at[at.length - 1]) / (n - 1);
+    let k = 0;
+    while (k < pts.length - 2 && at[k + 1] < s) k++;
+    const u = (s - at[k]) / (at[k + 1] - at[k]);
+    return [pts[k][0] + (pts[k + 1][0] - pts[k][0]) * u, pts[k][1] + (pts[k + 1][1] - pts[k][1]) * u];
+  });
+}
+
+/** The points of a flat list with `n` numbers each. */
+const pairs = (l: number[], n: number) => Array.from({length: l.length / n}, (_, i): C => [l[i * n], l[i * n + 1]]);
+
 /** Finds c, t, mirror such that b ≈ c·a + t (complex: rotation + scale), trying start and direction. */
 function fitSimilarity(a: C[], b: C[]) {
   const n = a.length;
@@ -542,15 +612,18 @@ function parseOsm(file: string) {
       ),
     nodes = new Map<string, {lat: number; lon: number}>(),
     ways = new Map<string, Way>(),
-    rels = new Map<string, Way>();
-  let cur: Way | null = null;
+    rels = new Map<string, Way>(),
+    trees: string[] = []; // single trees (nodes)
+  let node = '',
+    cur: Way | null = null;
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     const m = line.match(/^\s*<(\/?)(\w+)\s*(.*?)\/?>\s*$/);
     if (!m) continue;
     const [, close, tag, rest] = m,
       a = attrs(rest);
     if (close) cur = tag === 'way' || tag === 'relation' ? null : cur;
-    else if (tag === 'node') nodes.set(a.id, {lat: +a.lat, lon: +a.lon});
+    else if (tag === 'node') nodes.set((node = a.id), {lat: +a.lat, lon: +a.lon});
+    else if (!cur && tag === 'tag' && a.k === 'natural' && a.v === 'tree') trees.push(node);
     else if (tag === 'way' || tag === 'relation') {
       cur = {id: a.id, nds: [], tags: {}, members: []};
       (tag === 'way' ? ways : rels).set(a.id, cur);
@@ -559,11 +632,12 @@ function parseOsm(file: string) {
     else if (cur && tag === 'member') cur.members.push(a.ref);
     else if (cur && tag === 'tag') cur.tags[a.k ?? ''] = a.v ?? '';
   }
-  return {nodes, ways, rels};
+  return {nodes, ways, rels, trees};
 }
 
 async function buildTerrain() {
   const osm = parseOsm(join(RAW, 'osm/sebring.osm')),
+    main = new Set(osm.rels.get(CIRCUIT_REL)!.members),
     nodes = new Map<string, C>(),
     ways = [...osm.ways.values()];
   for (const [id, {lat, lon}] of osm.nodes) nodes.set(id, [(lon - LON0) * MX, -(lat - LAT0) * MY]); // metres
@@ -592,7 +666,34 @@ async function buildTerrain() {
     toMetres = (s: C) => add(mul(c, mirror ? conj(s) : s), t),
     lonLat = (m: C) => [LON0 + m[0] / MX, LAT0 - m[1] / MY];
 
-  // 2) Terrarium elevation: mosaic of the downloaded tiles
+  // 2) real layout in scene coordinates, measured on the aerial photo, from the start line in race direction
+  const N = 2700,
+    {pts, kerbs, tires, surface, structures, trucks, planes, stands, camps, heights, fenced, length: lap} = measured(N),
+    real = pts.map(p => toScene([p[0], p[1]])),
+    dir0 = sub(a[Math.floor(a.length / 20)], a[0]),
+    dir1 = sub(real[Math.floor(N / 20)], real[0]);
+  // the game's TRACK starts at the same place and runs the same way round (else left and right would swap)
+  if (mirror || dist(real[0], a[0]) > 40 || dir0[0] * dir1[0] + dir0[1] * dir1[1] < 0)
+    throw new Error('scripts/sebring.json does not match TRACK');
+  console.log(
+    `Measured circuit ${lap.toFixed(0)} m, ${Math.min(...pts.map(p => p[3] - p[2])).toFixed(1)}-${Math.max(...pts.map(p => p[3] - p[2])).toFixed(1)} m wide`
+  );
+  // pit lane: way in off the last corner, the lane between the walls and way out along turn 1
+  const pitWays = ['1041893718', '1041888710', '1041893719'].map(id => wayPts(osm.ways.get(id)!)),
+    long = (l: C[]) => l.slice(1).reduce((s, q, i) => s + dist(q, l[i]), 0),
+    chain = pitWays.flatMap((w, i) => (i ? w.slice(1) : w)),
+    pitLen = long(chain),
+    PN = 180, // ~5 m apart
+    step5 = open(chain, PN),
+    pit = step5.map((_, i) => {
+      const w = Math.min(5, i, PN - 1 - i); // rounded over ±25 m, ends kept
+      return toScene(mean(step5.slice(i - w, i + w + 1)));
+    }),
+    garages = [long(pitWays[0]) / pitLen, 1 - long(pitWays[2]) / pitLen], // the part between the walls (0..1)
+    near = [...real.filter((_, i) => i % 4 === 0), ...pit],
+    flat = (pts: C[], d = 1) => pts.flatMap(p => [rd(p[0], d), rd(p[1], d)]);
+
+  // 3) Terrarium elevation: mosaic of the downloaded tiles
   const xs = X1 - X0 + 1,
     mosaic = img(256 * xs, 256 * (Y1 - Y0 + 1));
   for (const [x, y] of TERRAIN_TILES)
@@ -614,53 +715,46 @@ async function buildTerrain() {
       };
     return (h(x0, y0) * (1 - u) + h(x0 + 1, y0) * u) * (1 - v) + (h(x0, y0 + 1) * (1 - u) + h(x0 + 1, y0 + 1) * u) * v;
   };
-  const base = a.map(p => elev(toMetres(p))).sort((p, q) => p - q)[a.length >> 1],
-    trackDense = a.filter((_, i) => i % 2 === 0),
+  const base = real.map(p => elev(toMetres(p))).sort((p, q) => p - q)[N >> 1],
     hs: number[] = [];
   for (let j = 0; j < GRID; j++)
     for (let i = 0; i < GRID; i++) {
       const s: C = [-HALF + (2 * HALF * i) / (GRID - 1), -HALF + (2 * HALF * j) / (GRID - 1)],
-        d = nearest(s, trackDense),
+        d = nearest(s, near),
         edge = Math.min(HALF - Math.abs(s[0]), HALF - Math.abs(s[1])),
         k = Math.min(Math.max((d - 30) / 60, 0), 1) * Math.min(edge / 150, 1); // flat next to the track and at the edge
       hs.push(rd((elev(toMetres(s)) - base) * k, 1));
     }
 
-  // 3) real layout in scene coordinates, with the start and direction of the game's TRACK
-  let ls = resample(loop.map(toScene), 3600);
-  const closest = (p: C) => ls.reduce((b, q, k) => (dist(q, p) < dist(ls[b], p) ? k : b), 0),
-    k0 = closest(a[0]);
-  ls = [...ls.slice(k0), ...ls.slice(0, k0)];
-  if (closest(a[Math.floor(a.length / 20)]) > ls.length / 2) ls = [ls[0], ...ls.slice(1).reverse()];
-  const real = resample(ls, 900),
-    pit = ways.find(w => Object.values(w.tags).includes('Pit Lane'))!,
-    flat = (pts: C[]) => pts.flatMap(p => [rd(p[0], 1), rd(p[1], 1)]);
-
   // 4) aerial photo (USGS NAIP) warped to the scene. Never shown: it only says where there is forest, dry grass or sand
+  // (web mercator, the photo's own projection: asked in degrees the server stretches it ~12 % north-south)
   async function ortho(name: string, half: number, pxOut: number, mPerPx: number) {
     const corners = [-half, half].flatMap(x => [-half, half].map(y => lonLat(toMetres([x, y])))),
       lo0 = Math.min(...corners.map(p => p[0])),
       lo1 = Math.max(...corners.map(p => p[0])),
       la0 = Math.min(...corners.map(p => p[1])),
       la1 = Math.max(...corners.map(p => p[1])),
+      merc = ([lo, la]: number[]) => [(lo * 20037508.34) / 180, Math.asinh(Math.tan(rad(la))) * 6378137],
+      [mx0, my0] = merc([lo0, la0]),
+      [mx1, my1] = merc([lo1, la1]),
       w = Math.round(((lo1 - lo0) * MX) / mPerPx),
       h = Math.round(((la1 - la0) * MY) / mPerPx),
       n = Math.ceil(Math.max(w, h) / 2048), // the server gives at most ~2048 px per request: n×n tiles
       tw = Math.ceil(w / n),
       th = Math.ceil(h / n),
       url = (b: number[], w: number, h: number) =>
-        `${ORTHO}?bbox=${b.join(',')}&bboxSR=4326&imageSR=4326&size=${w},${h}&format=jpg&f=image`,
+        `${ORTHO}?bbox=${b.join(',')}&bboxSR=3857&imageSR=3857&size=${w},${h}&format=jpg&f=image`,
       photo = img(tw * n, th * n),
-      ref = join(RAW, `ortho/${name}_ref.jpg`); // whole photo at lower resolution: each tile is matched to it
+      ref = join(RAW, `ortho/${name}_m_ref.jpg`); // whole photo at lower resolution: each tile is matched to it
     // (the server stretches the colour on each request)
-    if (n > 1 && !(await download(url([lo0, la0, lo1, la1], Math.floor(w / n), Math.floor(h / n)), ref)))
+    if (n > 1 && !(await download(url([mx0, my0, mx1, my1], Math.floor(w / n), Math.floor(h / n)), ref)))
       throw new Error('No aerial photo: run it again');
     const R = n > 1 ? await read(ref) : null;
     for (let i = 0; i < n; i++)
       for (let j = 0; j < n; j++) {
-        const src = join(RAW, `ortho/${name}_${mPerPx.toFixed(2)}_${i}_${j}.jpg`),
-          b = [lo0 + ((lo1 - lo0) * i) / n, la1 - ((la1 - la0) * (j + 1)) / n, lo0 + ((lo1 - lo0) * (i + 1)) / n];
-        if (!(await download(url([...b, la1 - ((la1 - la0) * j) / n], tw, th), src)))
+        const src = join(RAW, `ortho/${name}_m_${mPerPx.toFixed(2)}_${i}_${j}.jpg`),
+          b = [mx0 + ((mx1 - mx0) * i) / n, my1 - ((my1 - my0) * (j + 1)) / n, mx0 + ((mx1 - mx0) * (i + 1)) / n];
+        if (!(await download(url([...b, my1 - ((my1 - my0) * j) / n], tw, th), src)))
           throw new Error('No aerial photo: run it again');
         const tl = await load(sharp(src).resize(tw, th, {fit: 'fill'}));
         if (R) {
@@ -678,7 +772,8 @@ async function buildTerrain() {
     // output pixel -> photo pixel (affine: three points are enough), sampled bilinearly
     const f = (u: number, v: number) => {
         const [lon, lat] = lonLat(toMetres([-half + (2 * half * u) / pxOut, -half + (2 * half * v) / pxOut]));
-        return [((lon - lo0) / (lo1 - lo0)) * photo.w, ((la1 - lat) / (la1 - la0)) * photo.h];
+        const [x, y] = merc([lon, lat]);
+        return [((x - mx0) / (mx1 - mx0)) * photo.w, ((my1 - y) / (my1 - my0)) * photo.h];
       },
       o = f(0, 0),
       ex = f(1, 0),
@@ -713,11 +808,13 @@ async function buildTerrain() {
       small = box(ph, m, m),
       dry = img(m, m, 1),
       wood = img(m, m, 1),
-      sand = img(m, m, 1);
+      sand = img(m, m, 1),
+      slab = img(m, m, 1); // the old airfield's concrete: paddock, pit straight
     for (let p = 0; p < m * m; p++) {
       const [r, g, b] = small.d.subarray(p * 3, p * 3 + 3);
       wood.d[p] = 255 * +isWood(r, g, b);
       sand.d[p] = 255 * +(r > g + 6 && r + g + b > 450);
+      slab.d[p] = 255 * +(r + g + b > 530 && r - b < 30);
       dry.d[p] = Math.max(0, Math.min(255, Math.trunc(((r + g + b) / 3 - 95) * 3.5)));
     }
     const up = (im: Img) =>
@@ -727,13 +824,17 @@ async function buildTerrain() {
             .blur((px / m) * 0.9),
           1
         ),
-      [D, S, W] = await Promise.all([up(dry), up(sand), up(wood)]),
+      [D, S, W, C] = await Promise.all([up(dry), up(sand), up(wood), up(slab)]),
       grass = GRASS.map(c => tint(c)), // 4 grass tones, from bright green to dry grass
       sandC = tint(SAND, Array(3).fill(gain.reduce((s, v) => s + v) / 3)),
+      slabC = tint(CONCRETE, Array(3).fill(gain.reduce((s, v) => s + v) / 3)),
       forest = tint(FOREST),
       out = img(px, px);
     for (let p = 0; p < px * px; p++)
-      out.d.set(W.d[p] > 100 ? forest : S.d[p] > 120 ? sandC : grass[Math.min(3, D.d[p] >> 6)], p * 3);
+      out.d.set(
+        W.d[p] > 100 ? forest : C.d[p] > 128 ? slabC : S.d[p] > 120 ? sandC : grass[Math.min(3, D.d[p] >> 6)],
+        p * 3
+      );
     return out;
   }
 
@@ -769,16 +870,7 @@ async function buildTerrain() {
       else if ((tg.aeroway === 'runway' || tg.aeroway === 'taxiway') && !closed) {
         const rw = tg.aeroway === 'runway';
         lines.push([rw ? 3 : 2, rw ? RUNWAY : ASPHALT, wm ?? (rw ? 45 : 18), pts, rw]);
-      } else if (
-        tg.highway === 'raceway' &&
-        pts.every(
-          q =>
-            nearest(
-              toScene(q),
-              real.filter((_, i) => i % 4 === 0)
-            ) < 9
-        )
-      )
+      } else if (tg.highway === 'raceway' && main.has(w.id))
         continue; // the main track is already drawn by the game in 3D
       else if (tg.highway in ROAD_W)
         lines.push([2, tg.highway === 'track' ? DIRT : ASPHALT, wm ?? ROAD_W[tg.highway], pts, false]);
@@ -832,27 +924,142 @@ async function buildTerrain() {
 
   // 6) extruded OSM buildings, colours from a short palette (light grey hangars)
   const inside = (pts: C[]) => pts.map(toScene).some(s => Math.abs(s[0]) < EXT && Math.abs(s[1]) < EXT),
-    real3 = real.filter((_, i) => i % 3 === 0),
-    nearTrack = (pts: C[]) => pts.some(p => nearest(toScene(p), real3) < 10),
+    half = (i: number) => (pts[i][3] - pts[i][2]) / 2 / scale, // units
+    nearTrack = (pts: C[]) => pts.some(p => real.some((q, i) => dist(toScene(p), q) < half(i) + 1)),
     num = (s = '') => (/^\d+(\.\d*)?$/.test(s) ? +s : null),
-    buildings: [number, string, number[]][] = [];
+    buildings: [number, string, number[], number][] = []; // top, colour, outline, bottom (over 0 = open, on posts)
   for (const w of ways) {
     const tg = w.tags,
       pts = wayPts(w);
-    if (!('building' in tg || tg.aeroway === 'hangar') || pts.length < 4 || !inside(pts)) continue;
+    if (
+      !('building' in tg || tg.aeroway === 'hangar' || /^(tower|storage_tank)$/.test(tg.man_made)) ||
+      pts.length < 4 ||
+      !inside(pts)
+    )
+      continue;
     if (pts[0] !== pts[pts.length - 1] || nearTrack(pts)) continue;
     const hm =
+        heights[w.id] ??
         num(tg.height?.split(/\s+/)[0]) ??
         (/^\d+$/.test(tg['building:levels'] ?? '') ? 3.2 * +tg['building:levels'] : tg.aeroway === 'hangar' ? 9 : 5),
       col = tg.aeroway === 'hangar' ? '#c4c9d0' : BUILD_COLS[+w.id % BUILD_COLS.length];
-    buildings.push([rd(hm / scale, 1), col, flat(pts.map(toScene))]);
+    buildings.push([
+      rd(hm / scale, 1),
+      col,
+      flat(pts.map(toScene)),
+      tg.building === 'roof' ? rd((hm - 0.5) / scale, 1) : 0
+    ]);
   }
+  /** A place turned by `deg` clockwise from (x, y), u metres along it and v to its right. */
+  const turned = (x: number, y: number, deg: number, u: number, v: number): C => {
+    const [c, s] = [Math.cos(rad(deg)), Math.sin(rad(deg))];
+    return toScene([x + c * u - s * v, y + s * u + c * v]);
+  };
+  for (const [x, y, l, w, deg, from, to, col] of structures) {
+    const ring = [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+      [-1, -1]
+    ].map(([u, v]) => turned(x, y, deg, (u * l) / 2, (v * w) / 2));
+    buildings.push([rd(to / scale, 2), col, flat(ring, 2), rd(from / scale, 2)]);
+  }
+  /** Parked things as [x, z, heading, ...] in the scene. */
+  const parked = (l: [number, number, number][]) =>
+    l.flatMap(([x, y, deg]) => {
+      const p = turned(x, y, deg, 0, 0),
+        d = sub(turned(x, y, deg, 9, 0), p);
+      return [rd(p[0], 2), rd(p[1], 2), rd(Math.atan2(d[1], d[0]), 3)];
+    });
 
-  // 7) trees where the photo is dark green (crowns), on an 8-unit grid over the whole ground
+  // 7) walls, tyre stacks and fences: OSM, plus the stacks measured on the photo. Kept just off the asphalt
+  const offTrack = (s: C): C => {
+      let k = 0;
+      for (let i = 0; i < N; i++) if (dist(s, real[i]) < dist(s, real[k])) k = i;
+      const h = sub(real[(k + 1) % N], real[(k - 1 + N) % N]),
+        n: C = [-h[1] / abs(h), h[0] / abs(h)],
+        lat = (s[0] - real[k][0]) * n[0] + (s[1] - real[k][1]) * n[1],
+        want = lat < 0 ? Math.min(lat, pts[k][2] / scale - 0.5) : Math.max(lat, pts[k][3] / scale + 0.5);
+      return dist(s, real[k]) > 20 || want === lat ? s : add(s, [n[0] * (want - lat), n[1] * (want - lat)]);
+    },
+    dense = (p: C[], step: number) => [
+      p[0],
+      ...p.slice(1).flatMap((q, i) => {
+        const n = Math.ceil(dist(p[i], q) / step);
+        return Array.from({length: n}, (_, j) =>
+          add(p[i], [((q[0] - p[i][0]) * (j + 1)) / n, ((q[1] - p[i][1]) * (j + 1)) / n])
+        );
+      })
+    ],
+    KIND: Record<string, number> = {wall: 0, guard_rail: 1, fence: 2},
+    barriers: [number, number[]][] = [
+      ...ways
+        .filter(w => w.tags.barrier in KIND)
+        .map(w => [fenced.includes(w.id) ? 3 : KIND[w.tags.barrier], wayPts(w)] as [number, C[]]),
+      ...tires.map(l => [1, l] as [number, C[]])
+    ].flatMap(([k, l]) => {
+      const runs: C[][] = [[]]; // cut where they leave the terrain
+      for (const p of dense(l, k === 2 ? 10 : 5).map(toScene))
+        if (Math.max(...p.map(Math.abs)) > HALF) runs.push([]);
+        else runs[runs.length - 1].push(k === 2 ? p : offTrack(p));
+      return runs.filter(r => r.length > 1).map(r => [k, flat(r, 2)] as [number, number[]]);
+    });
+
+  // 8) bridges over the track: [width, span start, span end, [x, z, height, ...]] (units), the ways in climb from the ground
+  const way = (id: string) => wayPts(osm.ways.get(id)!),
+    ramp = (p: C[], len: number, top: number): [C, number][] => {
+      // from the bridge end down to the ground in len metres
+      const o: [C, number][] = [];
+      let d = 0;
+      for (const [i, q] of dense(p, 5).entries()) {
+        if (i) d += dist(q, o[i - 1][0]);
+        o.push([q, Math.max(0, top * (1 - d / len))]);
+        if (d >= len) break;
+      }
+      return o;
+    },
+    bridges = (
+      [
+        ['426154255', '426154253', '426154254', 9, 54, 6.2], // to the camping, over Sunset Bend's way in
+        ['10957887', '426154261', '426154260', 9, 60, 6.2], // Golden Eagle Drive
+        ['820306615', '685701799', '820306614', 3, 8, 5.8], // footbridges with their steps
+        ['820306618', '820306617', '820306616', 3, 5, 5.8],
+        ['1041893774', '1041893773', '1041893772', 3, 5, 5.8]
+      ] as [string, string, string, number, number, number][]
+    ).map(([a, b, c, w, len, top]) => {
+      const span = way(b),
+        from = (id: string, end: C) => {
+          const p = way(id);
+          return dist(p[0], end) < 1 ? p : p.reverse();
+        },
+        up = ramp(from(a, span[0]), len, top).reverse(),
+        all = [...up, [span[1], top] as [C, number], ...ramp(from(c, span[1]), len, top).slice(1)];
+      return [
+        rd(w / scale, 2),
+        up.length - 1,
+        up.length,
+        all.flatMap(([p, h]) => [...toScene(p).map(v => rd(v, 2)), rd(h / scale, 2)])
+      ] as [number, number, number, number[]];
+    }),
+    palms = flat(
+      osm.trees.map(id => toScene(nodes.get(id)!)).filter(s => Math.max(...s.map(Math.abs)) < HALF),
+      1
+    ),
+    rows = stands.flatMap(([x, y, l, deg]) =>
+      Array.from({length: Math.ceil(l / 5) + 1}, (_, i) => turned(x, y, deg, i * 5 - l / 2, 0))
+    ),
+    built = [
+      ...rows,
+      ...barriers.map(b => b[1]).flatMap(l => pairs(l, 2)),
+      ...bridges.flatMap(b => pairs(b[3], 3)),
+      ...[...structures, ...trucks, ...planes].map(([x, y]) => toScene([x, y]))
+    ];
+
+  // 9) trees where the photo is dark green (crowns), on an 8-unit grid over the whole ground
   const step = 8,
     m = (2 * EXT) / step,
     small = box(ph, m, m),
-    real6 = real.filter((_, i) => i % 6 === 0),
     trees: number[] = [];
   for (let j = 0; j < m; j++)
     for (let i = 0; i < m; i++) {
@@ -861,10 +1068,43 @@ async function buildTerrain() {
         p = (j * m + i) * 3;
       if (
         isWood(small.d[p], small.d[p + 1], small.d[p + 2]) &&
-        (Math.max(Math.abs(x), Math.abs(y)) > HALF + 50 || nearest([x, y], real6) > 16)
+        (Math.max(Math.abs(x), Math.abs(y)) > HALF + 50 || (nearest([x, y], near) > 12 && nearest([x, y], built) > 5))
       )
         trees.push(Math.round(x), Math.round(y));
     }
+
+  // 10) campers: rows of pitches over their areas, off the roads, buildings, walls, stands and trees. [x, z, heading, ...]
+  const taken = [
+      ...ways
+        .filter(w => w.tags.highway && !w.tags.area)
+        .flatMap(w => round(dense(wayPts(w), 4).map(toScene), 6.5 / scale)),
+      ...barriers.flatMap(([, r]) => round(pairs(r, 2), 7 / scale)),
+      ...bridges.flatMap(b => round(pairs(b[3], 3), 9 / scale)),
+      ...buildings.flatMap(b => round(dense(pairs(b[2], 2), 2), 8 / scale)),
+      ...round(rows, 14 / scale),
+      ...round(real, 22 / scale),
+      ...round(
+        pairs(trees, 2).filter(p => Math.max(...p.map(Math.abs)) < HALF),
+        6
+      ),
+      ...round(pairs(palms, 2), 3),
+      ...round(
+        [...trucks, ...planes].map(([x, y]) => toScene([x, y])),
+        12 / scale
+      )
+    ],
+    camped = camps.flatMap(ring => {
+      const [xs, ys] = [0, 1].map(j => ring.map(p => p[j])),
+        o: [number, number, number][] = [];
+      for (let y = Math.min(...ys), row = 0; y < Math.max(...ys); y += row++ % 2 ? 16 : 11)
+        // two rows, then a lane
+        for (let x = Math.min(...xs); x < Math.max(...xs); x += 10) {
+          const p = toScene([x, y]);
+          if (hit([x, y], ring) && taken.every(([a, b, r]) => Math.hypot(a - p[0], b - p[1]) > r))
+            o.push([x, y, row % 2 ? 90 : 270]);
+        }
+      return o;
+    });
 
   const out = join(WEB, 'terrain.js'),
     geo = (s: C) => {
@@ -881,15 +1121,32 @@ async function buildTerrain() {
     tile: [LEVELS, TILE],
     grid: GRID,
     h: hs,
-    loop: flat(real),
+    loop: flat(real, 2),
+    edge: pts.flatMap(p => [rd(p[2] / scale, 2), rd(p[3] / scale, 2)]), // left (−) and right (+) of the loop
+    kerbs: kerbs.map(([d, ...at]) => [d === 'L' ? -1 : 1, ...at.map(s => Math.round((s / lap) * N) % N)]),
+    surface: surface.map(([k, a, b, ...at]) => [
+      k === 'C' ? 0 : 1,
+      a,
+      b,
+      ...at.map(s => Math.round((s / lap) * N) % N)
+    ]), // concrete | fresh asphalt, quarters of the width, points
     tint: gain.map(g => rd(g, 3)),
     geo: [...g0, gx[0] - g0[0], gx[1] - g0[1], gz[0] - g0[0], gz[1] - g0[1]].map(v => rd(v, 9)),
-    pit: flat(wayPts(pit).map(toScene)),
+    pit: flat(pit, 2),
+    garages: garages.map(v => rd(v, 4)),
     buildings,
+    trucks: parked(trucks),
+    planes: parked(planes),
+    stands: parked(stands.map(([x, y, , deg]) => [x, y, deg])),
+    rows: stands.map(s => rd(s[2] / scale, 2)), // the stands' length
+    camps: parked(camped),
+    barriers,
+    bridges,
+    palms,
     trees
   });
   console.log(
-    `${buildings.length} buildings, ${trees.length / 2} trees, elevation ` +
+    `${buildings.length} buildings, ${barriers.length} barriers, ${bridges.length} bridges, ${trees.length / 2} trees, ${camped.length} pitches, elevation ` +
       `${Math.min(...hs).toFixed(1)}/${Math.max(...hs).toFixed(1)} m -> ${out} (${kb(out)} KB)`
   );
 }
