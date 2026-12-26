@@ -340,8 +340,46 @@ const HEADS: Record<string, [number, number, number][]> = {
     [z1, y1],
     [z0, y1]
   ],
-  TAILS: Record<string, {dark?: [number, number][][]; red: [number, number][][]; wide?: boolean}> = {
-    gt3_2: {dark: [bar(0, 0.79, 0.612, 0.702)], red: [bar(0, 0.775, 0.664, 0.69), bar(0.48, 0.77, 0.624, 0.644)]},
+  TAILS: Record<string, {dark?: [number, number][][]; red: [number, number][][]; wide?: boolean; snug?: boolean}> = {
+    // as on the full model: a thin strip all the way across, a hook under each end of it, and the rain light
+    gt3_2: {
+      dark: [
+        [
+          [0, 0.652],
+          [0.45, 0.65],
+          [0.715, 0.64],
+          [0.715, 0.683],
+          [0.42, 0.7],
+          [0, 0.704]
+        ],
+        [
+          [0.44, 0.604],
+          [0.775, 0.604],
+          [0.796, 0.676],
+          [0.7, 0.684],
+          [0.44, 0.652]
+        ],
+        bar(0, 0.062, 0.4, 0.48)
+      ],
+      red: [
+        [
+          [0, 0.665],
+          [0.7, 0.655],
+          [0.7, 0.676],
+          [0.42, 0.69],
+          [0, 0.694]
+        ],
+        bar(0.46, 0.725, 0.612, 0.636),
+        [
+          [0.725, 0.612],
+          [0.768, 0.612],
+          [0.785, 0.668],
+          [0.725, 0.673]
+        ],
+        bar(0, 0.05, 0.412, 0.468)
+      ],
+      snug: true
+    },
     gt3_5: {
       red: [
         [
@@ -359,18 +397,37 @@ const HEADS: Record<string, [number, number, number][]> = {
 
 // What is wrong in one car only. move: triangles wholly inside a box [x0, x1, y0, y1, z0, z1] (z on both sides) go from
 // one mesh to another, or away. plates: a side view [[x, y], ...] made `t` metres thick each way around z, on both sides.
+// tail: a tail that came too broken, measured on the full model: how far back it is (x) at each height y and distance z
+// from the middle; the last z meets the sides as they are. Whatever was there goes.
 // screen: a windscreen the model came without, as [z, bottom x, y, top x, y] from the middle to one side.
 type Box = [number, number, number, number, number, number];
 type Plate = {to: string; z: number; t: number; shape: [number, number][]};
+type Tail = {y: number[]; z: number[]; x: number[][]};
 const EVERY: Box = [-9, 9, -9, 9, 0, 9],
-  FIXES: Record<string, {move?: [string, string, Box][]; plates?: Plate[]; screen?: number[][]}> = {
+  FIXES: Record<string, {move?: [string, string, Box][]; plates?: Plate[]; screen?: number[][]; tail?: Tail}> = {
     gt3: {
       move: [
         ['dark', 'body', [2.05, 2.3, 0.6, 0.715, 0.5, 0.67]], // black triangles under the tail lights
         ['glass', 'taillight', [1.8, 2.2, 0.68, 0.815, 0.6, 0.84]] // their outer corner
       ]
     },
-    gt3_2: {move: [['taillight', '', EVERY]]},
+    gt3_2: {
+      move: [['taillight', '', EVERY]],
+      tail: {
+        y: [0.705, 0.6, 0.56, 0.5, 0.48, 0.462, 0.41, 0.36],
+        z: [0, 0.25, 0.45, 0.6, 0.7, 0.78, 0.84, 0.9],
+        x: [
+          [2.089, 2.072, 2.019, 1.911, 1.781, 1.658, 1.559, 1.44],
+          [2.179, 2.165, 2.123, 2.042, 1.936, 1.819, 1.718, 1.595],
+          [2.213, 2.201, 2.162, 2.093, 1.998, 1.882, 1.773, 1.625],
+          [2.212, 2.201, 2.165, 2.111, 2.047, 1.946, 1.822, 1.655],
+          [2.203, 2.192, 2.158, 2.112, 2.062, 1.985, 1.882, 1.665],
+          [2.176, 2.165, 2.126, 2.062, 2.012, 1.977, 1.886, 1.69],
+          [2.18, 2.174, 2.135, 2.067, 1.984, 1.909, 1.892, 1.735],
+          [2.19, 2.185, 2.143, 2.075, 1.984, 1.903, 1.882, 1.73]
+        ]
+      }
+    },
     gt3_3: {move: [['taillight', '', [2.1, 2.3, 0.45, 0.75, 0, 0.08]]]},
     gt3_4: {
       move: [
@@ -446,6 +503,34 @@ function plate({z, t, shape}: Plate): Tri[] {
       ...(i > 1 ? [-1, 1].map(k => flat([at(0, k), at(i - 1, k), at(i, k)])) : [])
     ]);
   });
+}
+
+/** What is left of a triangle outside a box (behind x0, between the heights, up to z1 on both sides). */
+function cutOut(t: Tri, [x0, , y0, y1, , z1]: Box): Tri[] {
+  const out: Tri[] = [],
+    fan = (p: V3[]) => p.slice(2).map((v, i): Tri => ({p: [p[0], p[i + 1], v], n: t.n}));
+  let p = t.p;
+  for (const [a, s, at] of [
+    [0, 1, x0],
+    [1, 1, y0],
+    [1, -1, y1],
+    [2, 1, -z1],
+    [2, -1, z1]
+  ]) {
+    const part = (k: number) =>
+      p.flatMap((v, i) => {
+        const w = p[(i + 1) % p.length],
+          d = k * s * (v[a] - at),
+          e = k * s * (w[a] - at),
+          mid = v.map((c, j) => c + ((w[j] - c) * d) / (d - e)) as V3;
+        return [...(d >= 0 ? [v] : []), ...(d * e < 0 ? [mid] : [])];
+      });
+    const inside = part(1);
+    if (inside.length < 3) return [...out, ...fan(p)];
+    out.push(...fan(part(-1)));
+    p = inside;
+  }
+  return out;
 }
 
 /** A dark block of cubes inside the car: a cube is inside when there is car ahead, behind, on both sides and above it
@@ -610,8 +695,8 @@ function lamp(l: Tri[], z: number, y: number, r: number): [Tri[], Tri[]] {
   return [lit, side];
 }
 
-/** A convex shape laid on the tail of the car, `up` metres off it, in slices so that it follows the curve. */
-function patch(l: Tri[], shape: [number, number][], s: number, up: number, wide = false): Tri[] {
+/** A convex shape laid on the tail of the car, `up` metres off it, in slices so that it follows the curve; `snug`: its slope too. */
+function patch(l: Tri[], shape: [number, number][], s: number, up: number, wide = false, snug = false): Tri[] {
   const [z0, z1] = range(shape.map(v => v[0])),
     N = Math.ceil((z1 - z0) / 0.05),
     cuts = [...Array.from({length: N + 1}, (_, i) => z0 + ((z1 - z0) * i) / N), ...shape.map(v => v[0])]
@@ -632,14 +717,16 @@ function patch(l: Tri[], shape: [number, number][], s: number, up: number, wide 
               : [];
         })
       ),
-      x = (wide ? [-0.06, -0.03, 0, 0.03, 0.06] : [-0.012, 0, 0.012]).flatMap(dz =>
-        [0, 0.25, 0.5, 0.75, 1].map(k => edgeX(l, 1, y0 + (y1 - y0) * k, s * (z + dz)) ?? -9)
-      );
-    return {y0, y1, z: s * z, x: Math.max(...x) + up};
+      at = (y: number) => (edgeX(l, 1, y, s * z) ?? -9) + up;
+    if (snug) return {y0, y1, z: s * z, x0: at(y0), x1: at(y1)};
+    const x = (wide ? [-0.06, -0.03, 0, 0.03, 0.06] : [-0.012, 0, 0.012]).flatMap(dz =>
+      [0, 0.25, 0.5, 0.75, 1].map(k => edgeX(l, 1, y0 + (y1 - y0) * k, s * (z + dz)) ?? -9)
+    );
+    return {y0, y1, z: s * z, x0: Math.max(...x) + up, x1: Math.max(...x) + up};
   });
   return cols.slice(1).flatMap((b, i) => {
     const a = cols[i],
-      p = (c: typeof a, top: boolean): V3 => [c.x, top ? c.y1 : c.y0, c.z];
+      p = (c: typeof a, top: boolean): V3 => [top ? c.x1 : c.x0, top ? c.y1 : c.y0, c.z];
     return [flat([p(a, false), p(b, false), p(b, true)]), flat([p(a, false), p(b, true), p(a, true)])];
   });
 }
@@ -852,6 +939,19 @@ function clean(file: string) {
     if (to) set[to].push(...l);
   }
   for (const p of fix.plates || []) set[p.to].push(...plate(p));
+  if (fix.tail) {
+    const {y, z, x} = fix.tail,
+      hole: Box = [1.4, 9, Math.min(...y), Math.max(...y), 0, Math.max(...z)];
+    for (const n of ['body', 'glass', 'dark']) set[n] = set[n].flatMap(t => cutOut(t, hole));
+    for (const s of [1, -1])
+      for (let i = 1; i < y.length; i++)
+        for (let j = 1; j < z.length; j++) {
+          const v = (a: number, b: number): V3 => [x[a][b], y[a], s * z[b]],
+            q = [v(i, j - 1), v(i - 1, j - 1), v(i - 1, j), v(i, j)];
+          if (s < 0) q.reverse();
+          set.body.push(flat([q[0], q[1], q[2]]), flat([q[0], q[2], q[3]]));
+        }
+  }
   (fix.screen || []).slice(1).forEach(([z, ...b], i) => {
     const [y, ...a] = fix.screen![i];
     for (const s of [1, -1]) {
@@ -877,7 +977,7 @@ function clean(file: string) {
   if (tail) {
     const draw = (to: string, shapes: [number, number][][]) => {
       const l = all().map(x => x.t);
-      for (const s of [1, -1]) for (const p of shapes) set[to].push(...patch(l, p, s, 0.008, tail.wide));
+      for (const s of [1, -1]) for (const p of shapes) set[to].push(...patch(l, p, s, 0.008, tail.wide, tail.snug));
     };
     draw('glass', tail.dark || []);
     draw('taillight', tail.red); // over the dark ones
