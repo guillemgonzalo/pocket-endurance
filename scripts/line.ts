@@ -3,12 +3,14 @@
    change to the line that makes the lap faster stays. Its grip is then set so the lap takes the game's time. */
 import {readFileSync, writeFileSync} from 'node:fs';
 import {Worker, isMainThread, parentPort, workerData} from 'node:worker_threads';
+import {kerbRoom} from '../web/src/drive.ts';
 import {CLASSES} from '../web/src/rules.ts';
 
 const T = new Function('window', readFileSync('web/public/terrain.js', 'utf8') + ';return window.TERRAIN')({}),
   M: number = T.scale, // metres a unit
   N: number = T.loop.length / 2,
   MARGIN = 0.85, // units from the asphalt's edge to the middle of the car: the same as within() in track.ts
+  KERB: number[][] = kerbRoom(T.kerbs, N), // and how much further out where there is a kerb to ride
   X = new Float64Array(N),
   Z = new Float64Array(N),
   NX = new Float64Array(N),
@@ -21,7 +23,7 @@ for (let i = 0; i < N; i++) {
     l = Math.hypot(bx - ax, bz - az);
   [X[i], Z[i]] = [T.loop[2 * i], T.loop[2 * i + 1]];
   [NX[i], NZ[i]] = [-(bz - az) / l, (bx - ax) / l];
-  [lo[i], hi[i]] = [T.edge[2 * i] + MARGIN, T.edge[2 * i + 1] - MARGIN];
+  [lo[i], hi[i]] = [T.edge[2 * i] + MARGIN - KERB[0][i], T.edge[2 * i + 1] - MARGIN + KERB[1][i]];
 }
 /** Metres a second squared: tyre grip × (weight + downforce·v²), power (W/kg) / v, drag·v². Typical of each kind of car. */
 type Kind = {cls: string; mu: number; down: number; power: number; drag: number; brake: number};
