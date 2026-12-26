@@ -6,9 +6,10 @@
 
    1. split(): the tyres are loose pieces of the "dark" mesh and the rims of the "rim" mesh. Each wheel becomes one mesh
       (tyre + rim, their colours per vertex: one draw call), node wheel_fl/fr/rl/rr with its origin on the axle.
-   2. clean(): headlights get round lamps in a dark housing; cars whose tail lights can't be seen get
-      strips; what no one can see from outside goes; and the far_* meshes are the same car in few triangles, for cars
-      far away. The dark lining just under the bodywork comes through it as black patches: the game draws it BACK
+   2. clean(): headlights get round lamps (HEADS); tail lights are drawn where they were broken (TAILS, strips());
+      FIXES mends what is wrong in one car only; core() is a dark block inside the body, so that no hole shows the
+      other side; what no one can see from outside goes; and the far_* meshes are the same car in few triangles, for
+      cars far away. The dark lining just under the bodywork comes through it as black patches: the game draws it BACK
       metres further away (track.ts), and so does this when it looks at what can be seen.
       It also builds new wheels where the old ones were (wheel(): the simplified models had lost their spokes), with a
       brake disc behind the spokes; the calipers don't turn, they are the "brakes" mesh.
@@ -205,11 +206,11 @@ function split(file: string) {
 }
 
 const BACK = 0.03, // m: the dark lining counts as this much further away, in the game too (track.ts)
+  POKE = 0.09, // m: dark bits that vanish when pushed this far in are lining that comes through
   CELL = 0.15; // m: detail of the far version
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
   dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
-  mix = (a: V3, b: V3, k: number) => a.map((x, i) => x + (b[i] - x) * k) as V3,
   cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
   norm = (a: V3) => a.map(x => x / (Math.hypot(...a) || 1)) as V3,
   face = (p: V3[]) => cross(sub(p[1], p[0]), sub(p[2], p[0])), // normal, twice the area long
@@ -269,78 +270,378 @@ function look(tris: Tri[], back: (t: number) => number) {
   return {seen, out: fn.map((n, t) => (side[t] < 0 ? (n.map(x => -x) as V3) : n))};
 }
 
-/** Cuts a triangle by a plane: [the part with n·x <= d, the rest]. */
-function clip(p: V3[], n: V3, d: number): [V3[][], V3[][]] {
-  const h = p.map(v => dot(v, n) - d);
-  if (h.every(x => x <= 1e-6)) return [[p], []];
-  if (h.every(x => x >= -1e-6)) return [[], [p]];
-  const a: V3[] = [],
-    b: V3[] = [];
-  for (let i = 0; i < 3; i++) {
-    const j = (i + 1) % 3;
-    (h[i] <= 0 ? a : b).push(p[i]);
-    if (h[i] <= 0 !== h[j] <= 0) {
-      const m = mix(p[i], p[j], h[i] / (h[i] - h[j]));
-      a.push(m);
-      b.push(m);
+// Lamps and tail lights measured on each car (driver's left, mirrored to the right; metres: z out from the middle, y up).
+// HEADS: round lamps [z, y, radius] on the headlight's glass. TAILS: convex shapes [[z, y], ...] on the tail, red, or
+// dark for the housing under them; cars not in it keep the ones they came with.
+const HEADS: Record<string, [number, number, number][]> = {
+    gt3: [
+      [0.555, 0.535, 0.03],
+      [0.665, 0.545, 0.04],
+      [0.79, 0.555, 0.04],
+      [0.75, 0.385, 0.033]
+    ],
+    gt3_2: [
+      [0.67, 0.667, 0.033],
+      [0.755, 0.667, 0.033],
+      [0.67, 0.58, 0.033],
+      [0.755, 0.58, 0.033]
+    ],
+    gt3_3: [
+      [0.603, 0.57, 0.031],
+      [0.692, 0.578, 0.031],
+      [0.78, 0.588, 0.028],
+      [0.425, 0.538, 0.031]
+    ],
+    gt3_4: [
+      [0.665, 0.555, 0.046],
+      [0.785, 0.61, 0.046]
+    ],
+    gt3_5: [
+      [0.6, 0.527, 0.022],
+      [0.75, 0.54, 0.038],
+      [0.84, 0.555, 0.034],
+      [0.165, 0.4, 0.045],
+      [0.628, 0.265, 0.04]
+    ],
+    gtp: [
+      [0.905, 0.58, 0.036],
+      [0.91, 0.48, 0.036],
+      [0.905, 0.36, 0.036]
+    ],
+    gtp_2: [
+      [0.905, 0.5, 0.038],
+      [0.87, 0.385, 0.042],
+      [0.81, 0.27, 0.042]
+    ],
+    gtp_3: [
+      [0.81, 0.54, 0.028],
+      [0.74, 0.46, 0.028],
+      [0.72, 0.31, 0.032]
+    ],
+    gtp_4: [
+      [0.88, 0.56, 0.044],
+      [0.775, 0.52, 0.044],
+      [0.72, 0.44, 0.024]
+    ],
+    gtp_5: [
+      [0.48, 0.325, 0.034],
+      [0.59, 0.328, 0.034],
+      [0.7, 0.332, 0.034],
+      [0.805, 0.335, 0.034]
+    ],
+    lmp2: [
+      [0.61, 0.57, 0.045],
+      [0.745, 0.57, 0.045]
+    ]
+  },
+  bar = (z0: number, z1: number, y0: number, y1: number): [number, number][] => [
+    [z0, y0],
+    [z1, y0],
+    [z1, y1],
+    [z0, y1]
+  ],
+  TAILS: Record<string, {dark?: [number, number][][]; red: [number, number][][]; wide?: boolean}> = {
+    gt3_2: {dark: [bar(0, 0.79, 0.612, 0.702)], red: [bar(0, 0.775, 0.664, 0.69), bar(0.48, 0.77, 0.624, 0.644)]},
+    gt3_5: {
+      red: [
+        [
+          [0.5, 0.742],
+          [0.56, 0.702],
+          [0.8, 0.702],
+          [0.815, 0.752],
+          [0.5, 0.772]
+        ]
+      ],
+      wide: true
+    },
+    gt3_3: {dark: [bar(0, 0.13, 0.49, 0.61)], red: [bar(0, 0.05, 0.515, 0.585)]}
+  };
+
+// What is wrong in one car only. move: triangles wholly inside a box [x0, x1, y0, y1, z0, z1] (z on both sides) go from
+// one mesh to another, or away. plates: a side view [[x, y], ...] made `t` metres thick each way around z, on both sides.
+// screen: a windscreen the model came without, as [z, bottom x, y, top x, y] from the middle to one side.
+type Box = [number, number, number, number, number, number];
+type Plate = {to: string; z: number; t: number; shape: [number, number][]};
+const EVERY: Box = [-9, 9, -9, 9, 0, 9],
+  FIXES: Record<string, {move?: [string, string, Box][]; plates?: Plate[]; screen?: number[][]}> = {
+    gt3: {
+      move: [
+        ['dark', 'body', [2.05, 2.3, 0.6, 0.715, 0.5, 0.67]], // black triangles under the tail lights
+        ['glass', 'taillight', [1.8, 2.2, 0.68, 0.815, 0.6, 0.84]] // their outer corner
+      ]
+    },
+    gt3_2: {move: [['taillight', '', EVERY]]},
+    gt3_3: {move: [['taillight', '', [2.1, 2.3, 0.45, 0.75, 0, 0.08]]]},
+    gt3_4: {
+      move: [
+        ['dark', '', [1.55, 2.3, 0.74, 1.25, 0.36, 0.5]], // what was left of the wing's supports
+        ['body', '', [1.9, 2.2, 1.15, 1.23, 0.36, 0.42]],
+        ['dark', '', [1.35, 2.35, 0, 0.42, 0, 0.7]] // bits of suspension under the tail
+      ],
+      plates: [
+        {
+          to: 'dark',
+          z: 0.4,
+          t: 0.012,
+          shape: [
+            [1.78, 0.84],
+            [1.98, 0.84],
+            [2.12, 1.2],
+            [1.96, 1.2]
+          ]
+        },
+        {
+          to: 'dark',
+          z: 0,
+          t: 0.62,
+          shape: [
+            [1.5, 0.1],
+            [2.2, 0.22],
+            [2.2, 0.25],
+            [1.5, 0.38]
+          ]
+        }
+      ]
+    },
+    gt3_5: {move: [['taillight', '', EVERY]]},
+    gtp: {move: [['taillight', '', EVERY]]},
+    gtp_3: {move: [['taillight', '', EVERY]]},
+    gtp_4: {
+      screen: [
+        [0, -1.38, 0.6, -1.03, 0.855],
+        [0.1, -1.37, 0.6, -0.99, 0.86],
+        [0.2, -1.32, 0.6, -0.94, 0.86],
+        [0.3, -1.22, 0.59, -0.85, 0.86],
+        [0.37, -1.1, 0.59, -0.79, 0.84],
+        [0.43, -0.9, 0.62, -0.72, 0.76]
+      ]
+    },
+    gtp_5: {
+      move: [
+        ['body', '', [1.4, 2.45, 0.2, 0.43, 0, 0.62]], // debris under the tail
+        ['taillight', '', [2.4, 2.6, 0.8, 1.2, 0.9, 1]]
+      ],
+      plates: [
+        {
+          to: 'taillight',
+          z: 0.94,
+          t: 0.008,
+          shape: [
+            [2.47, 0.83],
+            [2.502, 0.83],
+            [2.485, 1.13],
+            [2.453, 1.13]
+          ]
+        }
+      ]
     }
-  }
-  const fan = (q: V3[]) => q.slice(2).map((v, i) => [q[0], q[i + 1], v]);
-  return [fan(a), fan(b)];
+  };
+
+function plate({z, t, shape}: Plate): Tri[] {
+  return (z ? [z, -z] : [0]).flatMap(c => {
+    const at = (i: number, k: number): V3 => [...shape[i % shape.length], c + k * t] as V3;
+    return shape.flatMap((_, i) => [
+      flat([at(i, -1), at(i + 1, -1), at(i + 1, 1)]),
+      flat([at(i, -1), at(i + 1, 1), at(i, 1)]),
+      ...(i > 1 ? [-1, 1].map(k => flat([at(0, k), at(i - 1, k), at(i, k)])) : [])
+    ]);
+  });
 }
 
-/** One to three round lamps along a headlight: [what shines, the housing around them]. */
-function lamps(l: Tri[], outs: V3[]): [Tri[], Tri[]] {
-  const n = norm(
-      l
-        .map((t, i) => outs[i].map(x => x * Math.hypot(...face(t.p))) as V3)
-        .reduce((s, v) => [s[0] + v[0], s[1] + v[1], s[2] + v[2]])
-    ),
+/** A dark block of cubes inside the car: a cube is inside when there is car ahead, behind, on both sides and above it
+ *  (for most of 9 lines each way, so that a hole doesn't matter), and so are all the cubes around it. */
+function core(l: Tri[], wheels: {at: V3; r: number}[]): Tri[] {
+  const D = 0.08,
+    H = D / 2, // lines every 4 cm
+    // for each axis, first and last car along each line
+    ends = [0, 1, 2].map(a => {
+      const m = new Map<number, [number, number]>(),
+        [b, c] = [(a + 1) % 3, (a + 2) % 3];
+      for (const {p} of l) {
+        const [A, B, C] = p,
+          d = (B[b] - A[b]) * (C[c] - A[c]) - (B[c] - A[c]) * (C[b] - A[b]);
+        if (Math.abs(d) < 1e-9) continue;
+        const [b0, b1] = range(p.map(v => v[b])),
+          [c0, c1] = range(p.map(v => v[c]));
+        for (let i = Math.ceil(b0 / H); i <= b1 / H; i++)
+          for (let j = Math.ceil(c0 / H); j <= c1 / H; j++) {
+            const u = ((i * H - A[b]) * (C[c] - A[c]) - (j * H - A[c]) * (C[b] - A[b])) / d,
+              v = ((B[b] - A[b]) * (j * H - A[c]) - (B[c] - A[c]) * (i * H - A[b])) / d;
+            if (u < 0 || v < 0 || u + v > 1) continue;
+            const x = A[a] + u * (B[a] - A[a]) + v * (C[a] - A[a]),
+              k = i * 1000 + j,
+              e = m.get(k);
+            if (!e) m.set(k, [x, x]);
+            else m.set(k, [Math.min(e[0], x), Math.max(e[1], x)]);
+          }
+      }
+      return m;
+    }),
+    {lo, hi} = box(l),
+    key = (v: V3) => v.join(),
+    ids = [0, 1, 2].map(a => {
+      const from = Math.floor(lo[a] / D);
+      return Array.from({length: Math.ceil(hi[a] / D) - from + 1}, (_, i) => from + i);
+    }),
+    inside = new Set<string>();
+  for (const x of ids[0])
+    for (const y of ids[1])
+      for (const z of ids[2]) {
+        const g: V3 = [x, y, z],
+          o = g.map(q => q * D);
+        if (
+          o[1] < 0.1 ||
+          wheels.some(w => Math.hypot(o[0] - w.at[0], o[1] - w.at[1]) < w.r * 1.15 + H && Math.abs(o[2]) > 0.5)
+        )
+          continue;
+        const hits = (a: number, s: number) => {
+          let n = 0;
+          for (const i of [-2, 0, 2])
+            for (const j of [-2, 0, 2]) {
+              const e = ends[a].get((g[(a + 1) % 3] * 2 + i) * 1000 + g[(a + 2) % 3] * 2 + j);
+              if (e && (s > 0 ? e[1] > o[a] : e[0] < o[a])) n++;
+            }
+          return n > 4;
+        };
+        // a recess: the outside of the car lies just behind the cube
+        const proud = [0, 1, 2].some(a =>
+          (a === 1 ? [1] : [1, -1]).some(s => {
+            const e = ends[a].get(g[(a + 1) % 3] * 2000 + g[(a + 2) % 3] * 2),
+              gap = e ? s * (o[a] - e[s > 0 ? 1 : 0]) : 0;
+            return gap > 0 && gap < 0.2;
+          })
+        );
+        if (proud) continue;
+        if (hits(0, 1) && hits(0, -1) && hits(2, 1) && hits(2, -1) && hits(1, 1)) inside.add(key(g));
+      }
+  const near = [-1, 0, 1],
+    solid = new Set(
+      [...inside].filter(k => {
+        const [x, y, z] = k.split(',').map(Number);
+        return near.every(i =>
+          near.every(j => near.every(h => (y + j) * D < 0.1 || inside.has(key([x + i, y + j, z + h]))))
+        );
+      })
+    );
+  return [...solid].flatMap(k => {
+    const g = k.split(',').map(Number) as V3;
+    return [0, 1, 2].flatMap(a =>
+      [1, -1].flatMap(s => {
+        const next = [...g] as V3;
+        next[a] += s;
+        if (solid.has(key(next))) return [];
+        const at = (i: number, j: number) => {
+            const v = g.map(q => q * D) as V3;
+            v[a] += s * H;
+            v[(a + 1) % 3] += i * s * H;
+            v[(a + 2) % 3] += j * H;
+            return v;
+          },
+          q = [at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)];
+        return [flat([q[0], q[1], q[2]]), flat([q[0], q[2], q[3]])];
+      })
+    );
+  });
+}
+
+/** The x of the outermost triangle at that height and side: the foremost (dir −1) or the rearmost one (1). */
+function edgeX(l: Tri[], dir: number, y: number, z: number): number | undefined {
+  let x: number | undefined;
+  for (const {p} of l) {
+    const [a, b, c] = p,
+      d = (b[2] - a[2]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[2] - a[2]),
+      u = ((z - a[2]) * (c[1] - a[1]) - (y - a[1]) * (c[2] - a[2])) / d,
+      v = ((b[2] - a[2]) * (y - a[1]) - (b[1] - a[1]) * (z - a[2])) / d;
+    if (!(u >= 0 && v >= 0 && u + v <= 1)) continue;
+    const at = a[0] + u * (b[0] - a[0]) + v * (c[0] - a[0]);
+    if (x === undefined || at * dir > x * dir) x = at;
+  }
+  return x;
+}
+
+/** A round lamp lying on the glass `l` around that spot: [what shines, its rim down to the glass]. */
+function lamp(l: Tri[], z: number, y: number, r: number): [Tri[], Tri[]] {
+  let q: V3[] = [];
+  for (const k of [0, 0.5, 1])
+    for (let i = 0; i < (k ? 12 : 1); i++) {
+      const a = (i * Math.PI) / 6,
+        [Y, Z] = [y + k * r * Math.sin(a), z + k * r * Math.cos(a)],
+        x = edgeX(l, -1, Y, Z);
+      if (x !== undefined) q.push([x, Y, Z]);
+    }
+  if (q.length < 6) throw new Error(`no glass under the lamp at ${z}, ${y}`);
+  // the plane x = f + g·dy + h·dz through them, twice: the second time without what lies deeper than the rest
+  let f = 0,
+    g = 0,
+    h = 0;
+  const off = (v: V3) => v[0] - f - g * (v[1] - y) - h * (v[2] - z);
+  for (let turn = 0; turn < 3; turn++) {
+    if (turn) {
+      const near = q.filter(v => off(v) < 0.012);
+      if (near.length > 5) q = near;
+    }
+    const rows = q.map((v): V3 => [1, v[1] - y, v[2] - z]),
+      sum = (fn: (row: V3, i: number) => number) => rows.reduce((s, row, i) => s + fn(row, i), 0),
+      m = [0, 1, 2].map(i => [0, 1, 2].map(j => sum(row => row[i] * row[j]) + (i && i === j ? 1e-5 : 0)) as V3),
+      b = [0, 1, 2].map(i => sum((row, k) => row[i] * q[k][0])) as V3,
+      det = dot(m[0], cross(m[1], m[2]));
+    [f, g, h] = [cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1])]
+      .reduce((s, v, i) => s.map((x, a) => x + v[a] * b[i]) as V3, [0, 0, 0] as V3)
+      .map(x => x / det);
+  }
+  const n = norm([-1, g, h]),
+    up = Math.min(0.025, Math.max(0, ...q.map(v => -off(v)))) * -n[0] + 0.005,
+    c: V3 = [f + n[0] * up, y + n[1] * up, z + n[2] * up],
     a = norm(cross([0, 1, 0], n)),
     b = cross(n, a),
-    pts = l.flatMap(t => t.p.map(v => [dot(v, a), dot(v, b)]));
-  // the long axis: the turn that makes the box around it thinnest
-  let turn = 0,
-    thin = 1e9;
-  for (let i = 0; i < 36; i++) {
-    const k = (i * Math.PI) / 36,
-      [lo, hi] = range(pts.map(([x, y]) => y * Math.cos(k) - x * Math.sin(k)));
-    if (hi - lo < thin) [thin, turn] = [hi - lo, k];
+    rim = (i: number, deep: number) =>
+      c.map(
+        (x, j) => x + r * (a[j] * Math.cos((i * Math.PI) / 6) + b[j] * Math.sin((i * Math.PI) / 6)) - n[j] * deep
+      ) as V3,
+    lit: Tri[] = [],
+    side: Tri[] = [];
+  for (let i = 0; i < 12; i++) {
+    lit.push(flat([c, rim(i, 0), rim(i + 1, 0)]));
+    side.push(
+      flat([rim(i, 0), rim(i, up + 0.01), rim(i + 1, 0)]),
+      flat([rim(i + 1, 0), rim(i, up + 0.01), rim(i + 1, up + 0.01)])
+    );
   }
-  if (thin < 0.05) return [l, []]; // a thin strip shines whole
-  const [c, s] = [Math.cos(turn), Math.sin(turn)],
-    U = a.map((x, i) => x * c + b[i] * s) as V3,
-    V = b.map((x, i) => x * c - a[i] * s) as V3,
-    [u0, u1] = range(l.flatMap(t => t.p.map(v => dot(v, U)))),
-    count = Math.max(1, Math.min(3, Math.round((u1 - u0) / thin))),
-    lit: V3[][] = [];
-  let rest = l.map(t => t.p);
-  for (let i = 0; i < count; i++) {
-    const u = u0 + ((u1 - u0) * (i + 0.5)) / count,
-      // how high the headlight starts and ends there
-      at = rest.flatMap(p =>
-        p.flatMap((v, j) => {
-          const q = p[(j + 1) % 3],
-            [f, g] = [dot(v, U) - u, dot(q, U) - u];
-          return f <= 0 !== g <= 0 ? [dot(mix(v, q, f / (f - g)), V)] : [];
+  return [lit, side];
+}
+
+/** A convex shape laid on the tail of the car, `up` metres off it, in slices so that it follows the curve. */
+function patch(l: Tri[], shape: [number, number][], s: number, up: number, wide = false): Tri[] {
+  const [z0, z1] = range(shape.map(v => v[0])),
+    N = Math.ceil((z1 - z0) / 0.05),
+    cuts = [...Array.from({length: N + 1}, (_, i) => z0 + ((z1 - z0) * i) / N), ...shape.map(v => v[0])]
+      .sort((a, b) => a - b)
+      .filter((z, i, all) => !i || z - all[i - 1] > 1e-4);
+  // at each cut: the lowest and highest point of the shape, and the rearmost thing between them
+  const cols = cuts.map(z => {
+    const [y0, y1] = range(
+        shape.flatMap((a, i) => {
+          const b = shape[(i + 1) % shape.length],
+            k = (z - a[0]) / (b[0] - a[0]);
+          return Math.abs(b[0] - a[0]) < 1e-9
+            ? Math.abs(z - a[0]) < 1e-4
+              ? [a[1], b[1]]
+              : []
+            : k >= -1e-6 && k <= 1 + 1e-6
+              ? [a[1] + (b[1] - a[1]) * k]
+              : [];
         })
       ),
-      [lo, hi] = range(at);
-    if (!(hi - lo > 0.03)) continue;
-    const m = (lo + hi) / 2,
-      r = Math.min((hi - lo) * 0.37, ((u1 - u0) / count) * 0.42),
-      around: V3[][] = [];
-    let inside = rest;
-    for (let k = 0; k < 10; k++) {
-      const [x, y] = [Math.cos((k * Math.PI) / 5), Math.sin((k * Math.PI) / 5)],
-        cuts = inside.map(p => clip(p, U.map((q, j) => q * x + V[j] * y) as V3, u * x + m * y + r));
-      inside = cuts.flatMap(q => q[0]);
-      around.push(...cuts.flatMap(q => q[1]));
-    }
-    lit.push(...inside);
-    rest = around;
-  }
-  return lit.length ? [lit.map(flat), rest.map(flat)] : [l, []];
+      x = (wide ? [-0.06, -0.03, 0, 0.03, 0.06] : [-0.012, 0, 0.012]).flatMap(dz =>
+        [0, 0.25, 0.5, 0.75, 1].map(k => edgeX(l, 1, y0 + (y1 - y0) * k, s * (z + dz)) ?? -9)
+      );
+    return {y0, y1, z: s * z, x: Math.max(...x) + up};
+  });
+  return cols.slice(1).flatMap((b, i) => {
+    const a = cols[i],
+      p = (c: typeof a, top: boolean): V3 => [c.x, top ? c.y1 : c.y0, c.z];
+    return [flat([p(a, false), p(b, false), p(b, true)]), flat([p(a, false), p(b, true), p(a, true)])];
+  });
 }
 
 /** Pieces that touch or nearly do (boxes less than 2 cm apart), as one. */
@@ -357,30 +658,22 @@ function groups(l: Tri[]): Tri[][] {
   return g.map(q => q.tris);
 }
 
-/** A red strip up each rear corner, 1 cm behind whatever is there. */
-function strips(l: Tri[]): Tri[] {
+/** Three red lights up each rear corner on a dark plate, 1 cm behind whatever is there. */
+function strips(l: Tri[]): [Tri[], Tri[]] {
   const {hi} = box(l),
-    /** The rearmost point of the car at that height and side. */
-    rear = (y: number, z: number) => {
-      let x = -9;
-      for (const {p} of l) {
-        const [a, b, c] = p,
-          d = (b[2] - a[2]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[2] - a[2]),
-          u = ((z - a[2]) * (c[1] - a[1]) - (y - a[1]) * (c[2] - a[2])) / d,
-          v = ((b[2] - a[2]) * (y - a[1]) - (b[1] - a[1]) * (z - a[2])) / d;
-        if (u >= 0 && v >= 0 && u + v <= 1) x = Math.max(x, a[0] + u * (b[0] - a[0]) + v * (c[0] - a[0]));
-      }
-      return x + 0.01;
+    Z = hi[2] - 0.095,
+    ys = [0.4, 0.5, 0.6],
+    x =
+      Math.max(...[-1, 1].flatMap(s => ys.flatMap(y => [0, 0.04, 0.08].map(h => edgeX(l, 1, y + h, s * Z) ?? -9)))) +
+      0.01,
+    plate = (s: number, dx: number, y0: number, y1: number, w: number) => {
+      const at = (y: number, k: number): V3 => [x + dx, y, s * Z + k * w];
+      return [flat([at(y0, -1), at(y0, 1), at(y1, 1)]), flat([at(y0, -1), at(y1, 1), at(y1, -1)])];
     };
-  return [-1, 1].flatMap(s =>
-    [0.4, 0.5, 0.6].flatMap(y => {
-      const z = s * (hi[2] - 0.12),
-        x = Math.max(...[0, 0.04, 0.08].map(h => rear(y + h, z)));
-      if (x < hi[0] - 0.6) return [];
-      const at = (a: number, b: number): V3 => [x, y + a * 0.08, z + s * b * 0.05];
-      return [flat([at(0, 0), at(0, 1), at(1, 1)]), flat([at(0, 0), at(1, 1), at(1, 0)])];
-    })
-  );
+  return [
+    [-1, 1].flatMap(s => ys.flatMap(y => plate(s, 0.004, y, y + 0.08, 0.025))),
+    [-1, 1].flatMap(s => plate(s, 0, 0.385, 0.695, 0.035))
+  ];
 }
 
 // spokes of each car, counted on the real one: how many, and whether they fork towards the rim
@@ -520,10 +813,10 @@ function clean(file: string) {
           t.p.every(v => Math.hypot(v[0] - x, v[1] - y) < 0.9 * r && Math.abs(v[2] - z) < w)
         )
     );
-  const see = (l: {n: string; t: Tri}[]) =>
+  const see = (l: {n: string; t: Tri}[], back = BACK) =>
     look(
       l.map(x => x.t),
-      t => (l[t].n === 'dark' ? BACK : 0)
+      t => (l[t].n === 'dark' ? back : 0)
     );
   /** The triangles of those meshes that can be seen, with their outward normals. */
   const skin = (of: string[]) => {
@@ -535,24 +828,78 @@ function clean(file: string) {
   // headlights: the glass over them if they have one, else the light itself
   const front = skin(['glass', 'light']).filter(s => s.n === 'light' || Math.max(...s.p.map(v => v[0])) < -1.5),
     outs = new Map(front.map(s => [s.t, s.out]));
+  const car = file.replace('.glb', ''),
+    glass = groups(front.map(s => s.t)).flat();
+  set.glass = [...set.glass.filter(t => !outs.has(t)), ...glass];
   set.light = [];
-  set.glass = set.glass.filter(t => !outs.has(t));
-  let heads = 0;
-  for (const g of groups(front.map(s => s.t))) {
-    const [lit, rest] = lamps(
-      g,
-      g.map(t => outs.get(t)!)
-    );
-    if (rest.length) heads++;
-    set.light.push(...lit);
-    set.glass.push(...rest);
+  for (const [z, y, r] of HEADS[car])
+    for (const s of [1, -1]) {
+      const [lit, side] = lamp(glass, s * z, y, r);
+      set.light.push(...lit);
+      set.glass.push(...side);
+    }
+
+  // tail lights: the dark glass over them goes, and the ones in the tables are drawn new
+  set.glass = set.glass.filter(t => Math.min(...t.p.map(v => v[0])) < 1.95);
+  set.taillight = (set.taillight || []).filter(t => Math.max(...t.p.map(v => v[0])) > 1.7); // red specks on a flank
+  const fix = FIXES[car] || {};
+  for (const [from, to, [x0, x1, y0, y1, z0, z1]] of fix.move || []) {
+    const hit = (t: Tri) =>
+        t.p.every(([x, y, z]) => x > x0 && x < x1 && y > y0 && y < y1 && Math.abs(z) >= z0 && Math.abs(z) < z1),
+      l = set[from].filter(hit);
+    if (!l.length) throw new Error(`${file}: nothing to mend in ${from}`);
+    set[from] = set[from].filter(t => !hit(t));
+    if (to) set[to].push(...l);
+  }
+  for (const p of fix.plates || []) set[p.to].push(...plate(p));
+  (fix.screen || []).slice(1).forEach(([z, ...b], i) => {
+    const [y, ...a] = fix.screen![i];
+    for (const s of [1, -1]) {
+      const q: V3[] = [
+        [a[0], a[1], s * y],
+        [b[0], b[1], s * z],
+        [b[2], b[3], s * z],
+        [a[2], a[3], s * y]
+      ];
+      if (s < 0) q.reverse();
+      set.glass.push(flat([q[0], q[1], q[2]]), flat([q[0], q[2], q[3]]));
+    }
+  });
+  // red lines that run on along the wing's end plates: cut where the tail ends
+  if (car === 'gtp_2')
+    for (const t of set.taillight) for (const v of t.p) v[2] = Math.max(-0.945, Math.min(0.945, v[2]));
+  if (car === 'gtp' || car === 'gtp_3') {
+    const [red, plate] = strips(all().map(x => x.t));
+    set.taillight.push(...red);
+    set.dark.push(...plate);
+  }
+  const tail = TAILS[car];
+  if (tail) {
+    const draw = (to: string, shapes: [number, number][][]) => {
+      const l = all().map(x => x.t);
+      for (const s of [1, -1]) for (const p of shapes) set[to].push(...patch(l, p, s, 0.008, tail.wide));
+    };
+    draw('glass', tail.dark || []);
+    draw('taillight', tail.red); // over the dark ones
   }
 
-  // tail lights hidden behind dark glass, or none to speak of: a strip up each corner of the tail
-  set.glass = set.glass.filter(t => Math.min(...t.p.map(v => v[0])) < 1.95);
-  if (/^gtp(_3)?\.glb$/.test(file)) set.taillight = [...(set.taillight || []), ...strips(all().map(x => x.t))];
+  // the dark lining comes through the bodywork in small shards: dark bits with something else right behind them go
+  const lay = all(),
+    near = see(lay).seen,
+    deep = see(lay, POKE).seen,
+    shards = new Set(
+      pieces(lay.filter((x, i) => x.n === 'dark' && near[i] > 1 && deep[i] < near[i] * 0.25).map(x => x.t))
+        .filter(({lo, hi}) => Math.hypot(...sub(hi, lo)) < 0.3)
+        .flatMap(q => q.tris)
+    );
+  set.dark = set.dark.filter(t => !shards.has(t));
 
-  if (set.taillight) set.taillight = set.taillight.filter(t => Math.max(...t.p.map(v => v[0])) > 1.7); // red specks on a flank
+  set.dark.push(
+    ...core(
+      all().map(x => x.t),
+      sizes
+    )
+  );
 
   // what no one can see from outside goes
   const l = all(),
@@ -563,7 +910,7 @@ function clean(file: string) {
   for (const n of names) add(n, mat(n), set[n]);
   const brakes: [Tri, V3][] = [];
   for (const {name, at: o, r, w} of sizes) {
-    const {turn, caliper} = wheel(r, w, Math.sign(o[2]), o[0] < 0, SPOKES[file.replace('.glb', '')] || [10, false]),
+    const {turn, caliper} = wheel(r, w, Math.sign(o[2]), o[0] < 0, SPOKES[car]),
       place = (t: Tri): Tri => ({...t, p: t.p.map(v => v.map((x, a) => x + o[a]) as V3)});
     add(
       name,
@@ -659,7 +1006,7 @@ function clean(file: string) {
     size = [0, 2, 1].map(a => (hi[a] - lo[a]).toFixed(2)).join(' x '),
     light = far.body.length + [...grey, ...shine].reduce((s, x) => s + x[0].length, 0);
   console.log(
-    `${file}: ${heads} headlights with lamps, ${before} -> ${count()} triangles without ` +
+    `${file}: ${shards.size} dark shards off, ${before} -> ${count()} triangles without ` +
       `wheels, far ${light}; body ${size} m`
   );
 }
