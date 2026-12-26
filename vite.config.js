@@ -2,6 +2,6 @@
 export default {
   root: 'web',
   base: './',
-  server: {port: 8000, open: true},
+  server: {port: 8000},
   build: {outDir: '../dist', emptyOutDir: true, chunkSizeWarningLimit: 1000} // three.js alone is ≈ 600 kB
 };

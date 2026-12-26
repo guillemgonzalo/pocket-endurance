@@ -11,7 +11,7 @@ You need [Node.js](https://nodejs.org/) 22 (`brew install node`).
 ```bash
 cd ~/Documents/pocket_endurance
 npm ci               # three.js and the game tools
-npm run serve        # starts the game at http://localhost:8000 (Vite, reloads on save) and opens the browser
+npm run serve        # starts the game at http://localhost:8000 (Vite, reloads on save)
 ```
 
 The game (money, transport, race) is saved in that browser and keeps advancing with the page closed. To test without waiting hours: Menu → "Time ×60".
