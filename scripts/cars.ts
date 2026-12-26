@@ -10,6 +10,8 @@
       strips; what no one can see from outside goes; and the far_* meshes are the same car in few triangles, for cars
       far away. The dark lining just under the bodywork comes through it as black patches: the game draws it BACK
       metres further away (track.ts), and so does this when it looks at what can be seen.
+      It also builds new wheels where the old ones were (wheel(): the simplified models had lost their spokes), with a
+      brake disc behind the spokes; the calipers don't turn, they are the "brakes" mesh.
    Front = −x, the driver's right = −z, metres. */
 import {readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -381,6 +383,119 @@ function strips(l: Tri[]): Tri[] {
   );
 }
 
+// spokes of each car, counted on the real one: how many, and whether they fork towards the rim
+const SPOKES: Record<string, [number, boolean]> = {
+  gt3: [10, false],
+  gt3_2: [6, true],
+  gt3_3: [5, true],
+  gt3_4: [6, true],
+  gt3_5: [7, false],
+  gtp: [10, false],
+  gtp_2: [10, false],
+  gtp_3: [7, true],
+  gtp_4: [10, false],
+  gtp_5: [5, true],
+  lmp2: [7, true]
+};
+const TYRE: V3 = [0.08, 0.09, 0.11], // linear colours, like the materials
+  WELL: V3 = [0.03, 0.03, 0.04],
+  DISC: V3 = [0.2, 0.2, 0.21],
+  ALLOY: V3 = [0.6, 0.63, 0.67],
+  CALIPER: V3 = [0.75, 0.05, 0.03];
+
+/** One wheel around its axle: `r` its radius, `w` half its width, `s` the side it looks to (+1 = the driver's left).
+ *  Returns what turns and the caliper, which doesn't: behind the front axle, ahead of the rear one. */
+function wheel(r: number, w: number, s: number, front: boolean, [n, fork]: [number, boolean]) {
+  const SEG = 20,
+    turn: [Tri, V3][] = [],
+    caliper: [Tri, V3][] = [],
+    // a corner by angle, radius (1 = the tyre) and depth (1 = the outer face, -1 = the inner one)
+    at = (a: number, q: number, z: number): V3 => [r * q * Math.cos(a), r * q * Math.sin(a), s * w * z],
+    face = (to: [Tri, V3][], c: V3, dir: V3, ...p: V3[]) => {
+      for (let i = 2; i < p.length; i++) {
+        const t = flat([p[0], p[i - 1], p[i]]);
+        to.push([t.n[0].reduce((d, x, a) => d + x * dir[a], 0) < 0 ? flat([p[0], p[i], p[i - 1]]) : t, c]);
+      }
+    },
+    // a band all around, from one radius and depth to another; `out` = where it looks: away from the axle and outwards
+    band = (c: V3, q0: number, z0: number, q1: number, z1: number, out: [number, number]) => {
+      for (let i = 0; i < SEG; i++) {
+        const a = (i * 2 * Math.PI) / SEG,
+          b = ((i + 1) * 2 * Math.PI) / SEG,
+          m = (a + b) / 2,
+          p = [at(a, q0, z0), at(b, q0, z0), at(b, q1, z1), at(a, q1, z1)];
+        face(turn, c, [out[0] * Math.cos(m), out[0] * Math.sin(m), out[1] * s], ...(q1 ? p : p.slice(0, 3)));
+      }
+    };
+  band(TYRE, 1, -0.8, 1, 0.8, [1, 0]); // tread, shoulders, walls
+  band(TYRE, 1, 0.8, 0.94, 1, [1, 1]);
+  band(TYRE, 1, -0.8, 0.94, -1, [1, -1]);
+  band(TYRE, 0.94, 1, 0.71, 0.96, [0, 1]);
+  band(TYRE, 0.94, -1, 0, -1, [0, -1]);
+  band(ALLOY, 0.71, 0.96, 0.65, 0.9, [0, 1]); // rim
+  band(WELL, 0.65, 0.9, 0.65, 0.1, [-1, 0]);
+  band(WELL, 0.65, 0.1, 0, 0.1, [0, 1]);
+  band(DISC, 0.52, 0.25, 0.2, 0.25, [0, 1]);
+  band(ALLOY, 0.13, 0.82, 0, 0.82, [0, 1]); // hub
+  band(ALLOY, 0.13, 0.82, 0.13, 0.3, [1, 0]);
+  // a spoke from one spot to another (angle, radius, depth): its front and both flanks
+  const spoke = (a0: number, q0: number, z0: number, a1: number, q1: number, z1: number) => {
+    const A = at(a0, q0, z0),
+      B = at(a1, q1, z1),
+      l = Math.hypot(B[0] - A[0], B[1] - A[1]),
+      side: V3 = [-(B[1] - A[1]) / l, (B[0] - A[0]) / l, 0],
+      edge = (v: V3, k: number, deep: number): V3 => [
+        v[0] + side[0] * k * 0.034 * r,
+        v[1] + side[1] * k * 0.034 * r,
+        v[2] - s * w * deep
+      ];
+    face(turn, ALLOY, [0, 0, s], edge(A, 1, 0), edge(A, -1, 0), edge(B, -1, 0), edge(B, 1, 0));
+    for (const k of [1, -1])
+      face(
+        turn,
+        ALLOY,
+        [side[0] * k, side[1] * k, 0],
+        edge(A, k, 0),
+        edge(B, k, 0),
+        edge(B, k, 0.15),
+        edge(A, k, 0.15)
+      );
+  };
+  for (let i = 0; i < n; i++) {
+    const a = (i * 2 * Math.PI) / n,
+      b = Math.PI / n / 2;
+    if (!fork) spoke(a, 0.1, 0.82, a, 0.67, 0.92);
+    else {
+      spoke(a, 0.1, 0.82, a, 0.32, 0.86);
+      for (const k of [b, -b]) spoke(a, 0.31, 0.86, a + k, 0.67, 0.92);
+    }
+  }
+  const mid = front ? 0 : Math.PI, // front = −x
+    A = 0.45,
+    c = [-A, 0, A].map(x => mid + x);
+  for (const [a, b] of [c.slice(0, 2), c.slice(1)]) {
+    const m = (a + b) / 2,
+      up: V3 = [Math.cos(m), Math.sin(m), 0];
+    face(caliper, CALIPER, [0, 0, s], at(a, 0.34, 0.6), at(b, 0.34, 0.6), at(b, 0.58, 0.6), at(a, 0.58, 0.6));
+    face(caliper, CALIPER, up, at(a, 0.58, 0.6), at(b, 0.58, 0.6), at(b, 0.58, 0.2), at(a, 0.58, 0.2));
+    face(caliper, CALIPER, [-up[0], -up[1], 0], at(a, 0.34, 0.6), at(b, 0.34, 0.6), at(b, 0.34, 0.2), at(a, 0.34, 0.2));
+  }
+  for (const [a, k] of [
+    [c[0], 1],
+    [c[2], -1]
+  ])
+    face(
+      caliper,
+      CALIPER,
+      [Math.sin(a) * k, -Math.cos(a) * k, 0],
+      at(a, 0.34, 0.6),
+      at(a, 0.58, 0.6),
+      at(a, 0.58, 0.2),
+      at(a, 0.34, 0.2)
+    );
+  return {turn, caliper};
+}
+
 function clean(file: string) {
   const {json, tris, vec} = read(DIR + file),
     mat = (name: string) => json.materials.findIndex((m: any) => m.name === name),
@@ -389,10 +504,22 @@ function clean(file: string) {
     set: Record<string, Tri[]> = {};
   for (const m of json.meshes) set[m.name] = tris(m);
   const wheels = json.meshes.filter((m: any) => m.name.startsWith('wheel_')),
+    sizes = wheels.map((m: any) => {
+      const [x, y, z] = at(m);
+      return {name: m.name as string, at: [x, y, z] as V3, r: y, w: box(tris(m)).hi[2]};
+    }),
     names = ['body', 'glass', 'light', 'taillight', 'dark', 'rim'].filter(n => set[n]),
     all = () => names.flatMap(n => set[n].map(t => ({n, t}))),
     count = () => names.reduce((s, n) => s + set[n].length, 0),
     before = count();
+  // what is left of the old hubs and brakes inside the wheels goes
+  for (const n of names)
+    set[n] = set[n].filter(
+      t =>
+        !sizes.some(({at: [x, y, z], r, w}: (typeof sizes)[0]) =>
+          t.p.every(v => Math.hypot(v[0] - x, v[1] - y) < 0.9 * r && Math.abs(v[2] - z) < w)
+        )
+    );
   const see = (l: {n: string; t: Tri}[]) =>
     look(
       l.map(x => x.t),
@@ -434,20 +561,28 @@ function clean(file: string) {
 
   const {out, add, save} = writer(json, DIR + file);
   for (const n of names) add(n, mat(n), set[n]);
-  for (const m of wheels) {
-    const o = at(m),
-      c = m.primitives[0].attributes.COLOR_0,
-      placed = tris(m).map(t => ({...t, p: t.p.map(v => v.map((x, a) => x + o[a]) as V3)}));
+  const brakes: [Tri, V3][] = [];
+  for (const {name, at: o, r, w} of sizes) {
+    const {turn, caliper} = wheel(r, w, Math.sign(o[2]), o[0] < 0, SPOKES[file.replace('.glb', '')] || [10, false]),
+      place = (t: Tri): Tri => ({...t, p: t.p.map(v => v.map((x, a) => x + o[a]) as V3)});
     add(
-      m.name,
+      name,
       mat('wheel'),
-      placed,
+      turn.map(x => place(x[0])),
       o,
-      placed.flatMap((_, i) => [0, 1, 2].map(k => vec(c, 3 * i + k)))
+      turn.flatMap(x => [x[1], x[1], x[1]])
     );
+    brakes.push(...caliper.map(([t, c]): [Tri, V3] => [place(t), c]));
   }
+  add(
+    'brakes',
+    mat('wheel'),
+    brakes.map(x => x[0]),
+    undefined,
+    brakes.flatMap(x => [x[1], x[1], x[1]])
+  );
 
-  // the far version: all corners in the same CELL become one, and plain drums for wheels
+  // the far version: all corners in the same CELL become one, and drums with five spokes for wheels
   const cell = new Map<string, V3[]>(),
     key = (v: V3) => v.map(x => Math.round(x / CELL)).join();
   for (const v of names.flatMap(n => set[n]).flatMap(t => t.p)) {
@@ -485,7 +620,12 @@ function clean(file: string) {
     for (let k = 0; k < 10; k++) {
       drum.push(flat([p(k, 1, w), p(k + 1, 1, w), p(k, 1, -w)]), flat([p(k + 1, 1, w), p(k + 1, 1, -w), p(k, 1, -w)]));
       drum.push(flat([p(k, 1, w), p(k + 1, 1, w), p(0, 0, w)]));
-      hub.push(flat([p(k, 0.62, w + 0.01), p(k + 1, 0.62, w + 0.01), p(0, 0, w + 0.01)]));
+      const o = w + 0.01;
+      hub.push(
+        flat([p(k, 0.7, o), p(k + 1, 0.7, o), p(k, 0.6, o)]),
+        flat([p(k + 1, 0.7, o), p(k + 1, 0.6, o), p(k, 0.6, o)])
+      );
+      if (k % 2) hub.push(flat([p(k - 0.3, 0.63, o), p(k + 0.3, 0.63, o), p(0, 0, o)]));
     }
   }
   const grey: [Tri[], V3][] = [
