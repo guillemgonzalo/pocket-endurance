@@ -37,12 +37,107 @@ function checkUpdates() {
 /** The racing lines (npm run line) belong to this track and stay on its asphalt, a car's half width inside. */
 function checkLines() {
   const read = f => readFileSync(new URL(f, import.meta.url), 'utf8'),
-    {edge} = new Function('window', read('../web/public/terrain.js') + ';return window.TERRAIN')({});
+    {edge, kerbs} = new Function('window', read('../web/public/terrain.js') + ';return window.TERRAIN')({}),
+    n = edge.length / 2,
+    // half a car inside the asphalt; on a kerb, its middle over the edge at most
+    room = (side, i) => (kerbs.some(([d, a, b]) => d === side && (i - a + n) % n < (b - a + n) % n) ? -0.01 : 0.84);
   for (const [kind, {lat, v}] of Object.entries(JSON.parse(read('../web/src/line.json')))) {
-    const off = lat.filter((x, i) => !(x >= edge[2 * i] + 0.84 && x <= edge[2 * i + 1] - 0.84)).length;
+    const off = lat.filter((x, i) => !(x >= edge[2 * i] + room(-1, i) && x <= edge[2 * i + 1] - room(1, i))).length;
     if (off || 2 * lat.length !== edge.length || v.length !== lat.length || !v.every(x => x > 10 && x < 100))
       errs.push(`line.json: ${kind} leaves the track at ${off} points or is not for it: npm run line`);
   }
+}
+
+/** Every car once round the track in one go, at its class's pace: no jumps in place or heading, on the asphalt, on time.
+    The classes start mixed up, so they lap each other all the way, and no car may go through another. */
+function lapOf() {
+  const {cars, R, placeCars, VIS, lineOf, arcAt} = window.PE,
+    base = {GTP: 108.5, LMP2: 111.5, 'GTD PRO': 121.5, GTD: 122},
+    worst = {jump: 0, turn: 0, off: 0, late: 0, through: 0},
+    // units, degrees a second from one frame to the next, units, seconds, units inside another car (they are 1.2 wide)
+    limit = {jump: 0.1, turn: 8, off: 2, late: 4, through: 0.35},
+    // how deep two cars as drawn, 2.9 × 1.2, are into each other
+    deep = (a, b) => {
+      const d = [b.position.x - a.position.x, b.position.z - a.position.z];
+      if (Math.hypot(...d) > 3.2) return 0;
+      const axes = [a, b].flatMap(({rotation: {y}}) => [
+          [Math.cos(y), -Math.sin(y), 1.45],
+          [Math.sin(y), Math.cos(y), 0.6]
+        ]),
+        on = (u, w) => Math.abs(u[0] * w[0] + u[1] * w[1]);
+      return Math.min(...axes.map(u => axes.reduce((m, w) => m + on(u, w) * w[2], -on(u, d))));
+    },
+    kept = cars.map(({c}) => ({...c})),
+    wrap = (x, n) => x - Math.round(x / n) * n,
+    was = new Map(),
+    t = R.t,
+    dt = 1 / 60,
+    n = TERRAIN.loop.length / 2;
+  R.t = 100;
+  cars.forEach(({c}, i) =>
+    Object.assign(c, {pit: 0, stop: null, in: false, dnf: false, dist: ((i * 7919) % cars.length) / cars.length})
+  );
+  VIS.clear();
+  for (let s = 0; s < 125 * 60; s++) {
+    for (const {c} of cars) c.dist = (c.dist + dt / base[c.cls] + 1) % 1;
+    placeCars(dt);
+    for (const {c, g} of cars) {
+      const {x, z} = g.position,
+        h = -g.rotation.y,
+        v = VIS.get(c),
+        m = was.get(c),
+        rate = m ? (wrap(h - m.h, 2 * Math.PI) / dt) * 57.3 : 0;
+      was.set(c, {x, z, h, rate});
+      if (s < 300) continue; // they settle down first
+      const i = Math.floor(v.a),
+        see = (k, y) => (worst[k] = Math.max(worst[k], y || 0));
+      if (!isFinite(x + z + h)) return ['a car is nowhere'];
+      see('jump', Math.abs(Math.hypot(x - m.x, z - m.z) - v.v * dt));
+      see('turn', Math.abs(rate - m.rate));
+      see('off', Math.max(TERRAIN.edge[2 * i] - v.lat, v.lat - TERRAIN.edge[2 * i + 1]));
+      for (const {g: o} of s % 3 ? [] : cars) if (o !== g) see('through', deep(g, o));
+      see('late', Math.abs(wrap((v.a - arcAt(lineOf(c.cls), c.dist)) / n, 1)) * base[c.cls]);
+    }
+  }
+  cars.forEach(({c}, i) => Object.assign(c, kept[i]));
+  R.t = t;
+  VIS.clear();
+  return Object.keys(limit)
+    .filter(k => worst[k] > limit[k])
+    .map(k => `${k} ${worst[k].toFixed(2)}, over ${limit[k]}`);
+}
+
+/* Yellow flag: a mixed pack running two by two falls in line within 25 s, then does a lap with nobody beside anybody. */
+function yellow() {
+  const {cars, R, placeCars, VIS} = window.PE,
+    kept = cars.map(({c}) => ({...c})),
+    {t, caut} = R,
+    dt = 1 / 60,
+    n = TERRAIN.loop.length / 2,
+    unit = 5917 / 1.607 / n; // units a point
+  let beside = 0;
+  VIS.clear();
+  R.t = 100;
+  for (let s = 0; s < 255 * 60; s++) {
+    const green = s < 600;
+    R.caut = green ? [] : [[0, 1000]];
+    cars.forEach(({c}, i) => {
+      const k = (i * 23) % cars.length, // place in the queue
+        dist =
+          0.6 - (green ? k - (k % 2) : k) * 0.0025 + Math.min(s, 600) * (dt / 120) + Math.max(0, s - 600) * (dt / 220);
+      Object.assign(c, {pit: 0, stop: null, in: false, dnf: false, wave: false, dist: dist % 1});
+    });
+    placeCars(dt);
+    if (s < 35 * 60 || s % 6) continue;
+    const at = cars.map(({c}) => VIS.get(c).a);
+    at.forEach((a, i) =>
+      at.slice(i + 1).forEach(b => (beside += Math.abs(a - b - Math.round((a - b) / n) * n) * unit < 2.5))
+    );
+  }
+  cars.forEach(({c}, i) => Object.assign(c, kept[i]));
+  Object.assign(R, {t, caut});
+  VIS.clear();
+  return beside ? [`${beside} times side by side under yellow`] : [];
 }
 
 // via JS: without a GPU each frame takes ~1 s and Playwright's click times out
@@ -136,6 +231,8 @@ try {
   }
   await shot(pg, '4-tv');
   if ((await pg.evaluate('PE.G.phase')) !== 'race') errs.push('startRace did not start the race');
+  for (const e of await pg.evaluate(lapOf)) errs.push(`cars: ${e}`);
+  for (const e of await pg.evaluate(yellow)) errs.push(`cars: ${e}`);
 } finally {
   await b.close();
   await server.close();

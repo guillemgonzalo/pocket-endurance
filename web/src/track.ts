@@ -1,5 +1,5 @@
 import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import {stopNow, yellowAt} from './race';
+import {rainAt, stopNow, yellowAt} from './race';
 import {SC_LAP} from './rules';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -7,6 +7,7 @@ import {$, CHASSIS, CLASSES, LIVERIES, chassisOf} from './data';
 import {G, R} from './save';
 import {FORM, makeCars, type Car} from './sim';
 import LINE_DATA from './line.json';
+import {drive, kerbRoom, put, wrap, type Body, type Driver, type Way} from './drive';
 /* ================= 3D: circuit ================= */
 export const TRACK =
   'M335 497L545 500Q610 498 628 465Q640 440 636 400L632 285Q630 215 618 205Q600 198 585 195Q560 175 530 172Q505 175 490 200Q450 290 380 320Q330 335 250 336L90 338Q62 340 58 325Q56 305 70 290L90 245Q110 205 140 192Q200 165 250 148Q270 135 345 65Q380 30 400 18Q412 15 425 35Q445 60 470 62Q500 75 540 70Q580 55 610 42L680 40Q692 45 690 70L688 280Q688 310 700 330L790 450Q805 475 790 500L770 600Q760 630 730 632L210 632Q140 632 112 600Q95 575 108 530Q120 505 170 500Z';
@@ -38,29 +39,55 @@ export const N: number = TERRAIN.loop.length / 2, // points round the lap, ≈ 2
   }
   svg.remove();
 }
-/** A lateral place kept on the asphalt at point i: a car's half width plus `gap` units inside the edges. */
-const within = (i: number, lat: number, gap = 0.2) =>
-  Math.max(EDGE[i][0] + 0.65 + gap, Math.min(EDGE[i][1] - 0.65 - gap, lat));
+const RIDE = kerbRoom((TERRAIN as any).kerbs, N);
+/** A lateral place kept on the track at point i: a car's half width and a bit inside the asphalt, or out over the kerbs. */
+const within = (i: number, lat: number, kerbs: boolean) =>
+  Math.max(EDGE[i][0] + 0.85 - (kerbs ? RIDE[0][i] : 0), Math.min(EDGE[i][1] - 0.85 + (kerbs ? RIDE[1][i] : 0), lat));
 /* Racing lines and speeds of each kind of car, test-driven by scripts/line.ts: lat = lateral place at each point (units,
    + = NOR side), arc[k] = share of a lap's time to reach point k (arc[N] = 1), so the sim's lap share maps to a place on
    track with the same lap time. */
-type Line = {lat: number[]; arc: number[]};
+type Line = {lat: number[]; arc: number[]} & Way;
+const STEP = PTS.reduce((l, p, i) => l + Math.hypot(PTS[(i + 1) % N].x - p.x, PTS[(i + 1) % N].z - p.z), 0) / N, // units between points
+  // tyre grip and downforce (scripts/line.ts tunes them), and how far the body leans, rad per g
+  FEEL = {GTP: [1.4, 0.0021, 0.009], LMP2: [1.35, 0.002, 0.01], GT3: [1.32, 0.0009, 0.018]};
 const LINES = Object.fromEntries(
   Object.entries(LINE_DATA).map(([k, {lat, v}]) => {
-    const arc = [0];
+    const arc = [0],
+      seg: number[] = [],
+      dir: number[] = [];
     for (let i = 0; i < N; i++) {
       const j = (i + 1) % N,
+        q = (i + 4) % N,
+        p = (i - 4 + N) % N,
         d = Math.hypot(
           PTS[j].x + NOR[j].x * lat[j] - PTS[i].x - NOR[i].x * lat[i],
           PTS[j].z + NOR[j].z * lat[j] - PTS[i].z - NOR[i].z * lat[i]
         );
       arc.push(arc[i] + d / (v[i] + v[j]));
+      seg.push(d);
+      dir.push(
+        Math.atan2(
+          PTS[q].z + NOR[q].z * lat[q] - PTS[p].z - NOR[p].z * lat[p],
+          PTS[q].x + NOR[q].x * lat[q] - PTS[p].x - NOR[p].x * lat[p]
+        )
+      );
     }
-    return [k, {lat, arc: arc.map(t => t / arc[N])}];
+    const [mu, down, soft] = FEEL[k as keyof typeof FEEL],
+      way: Way = {
+        lat,
+        k: dir.map(
+          (_, i) => wrap(dir[(i + 1) % N] - dir[(i - 1 + N) % N], 2 * Math.PI) / (seg[i] + seg[(i - 1 + N) % N])
+        ),
+        v: seg.map((d, i) => (d * arc[N]) / (arc[i + 1] - arc[i])),
+        mu,
+        down,
+        soft
+      };
+    return [k, {...way, arc: arc.map(t => t / arc[N])}];
   })
 ) as Record<keyof typeof LINE_DATA, Line>;
 /** The racing line of a car of this class. */
-const lineOf = (cls: string) => (cls === 'GTP' || cls === 'LMP2' ? LINES[cls] : LINES.GT3);
+export const lineOf = (cls: string) => (cls === 'GTP' || cls === 'LMP2' ? LINES[cls] : LINES.GT3);
 /** Value of a list at a float track point. */
 const mix = (l: number[], a: number) => {
   const i = Math.floor(a),
@@ -69,7 +96,7 @@ const mix = (l: number[], a: number) => {
 };
 /** Share of the lap's time at a float track point, and the point at a share. */
 const fAt = ({arc}: Line, a: number) => arc[Math.floor(a)] + (arc[Math.floor(a) + 1] - arc[Math.floor(a)]) * (a % 1);
-function arcAt({arc}: Line, f: number) {
+export function arcAt({arc}: Line, f: number) {
   let lo = 0,
     hi = N;
   while (hi - lo > 1) {
@@ -940,6 +967,10 @@ for (const file of new Set(Object.values(CHASSIS).flatMap(l => l.map(h => h.file
   });
 // the wheels of a model (nodes wheel_fl/fr/rl/rr, split by scripts/cars.ts) and how the car last moved
 type Wheels = {m: THREE.Object3D; x: number; z: number; h: number; steer: number};
+/** Leans the bodywork on its springs, wheels on the ground: nose up and to the left, rad. */
+function lean(m: THREE.Object3D, [nose, roll]: number[]) {
+  for (const o of m.children) if (!o.name.startsWith('wheel_')) o.rotation.set(-roll, 0, -nose);
+}
 /** Rolls a model's wheels over some metres of road and points the front ones `steer` radians to the driver's right. */
 export function rollWheels(m: THREE.Object3D, metres: number, steer = 0) {
   for (const w of m.children) {
@@ -963,7 +994,7 @@ function turnWheels(g: THREE.Group, w: Wheels, dt: number) {
       const want = Math.max(-LOCK, Math.min(LOCK, Math.atan((WHEELBASE * dh) / ds)));
       w.steer += (want - w.steer) * Math.min(1, dt * 6);
     }
-    rollWheels(w.m, (ds * CAR_S) / g.scale.x, w.steer); // AERIAL draws the cars bigger: bigger wheels, fewer turns
+    rollWheels(w.m, ds, w.steer);
   }
   Object.assign(w, {x: g.position.x, z: g.position.z, h});
 }
@@ -993,10 +1024,51 @@ export function buildCars() {
       b.castShadow = cab.castShadow = true;
       g.add(b, cab);
     }
+    g.scale.setScalar(CAR_S);
     track.add(g);
     carObjs.push({g, c, w, lod});
   }
   paintPlayer();
+}
+/** From far away (AERIAL) each car is a dot of its colour, yours bigger and on top: the cars keep their real size. */
+const dots = [5, 9].map((size, k) => {
+  const p = new THREE.Points(
+    new THREE.BufferGeometry(),
+    new THREE.PointsMaterial({
+      size,
+      sizeAttenuation: false,
+      vertexColors: true,
+      depthTest: false,
+      transparent: true,
+      fog: false
+    })
+  );
+  p.frustumCulled = p.visible = false;
+  p.renderOrder = 10 + k;
+  track.add(p);
+  return p;
+});
+export function showDots(on: boolean) {
+  dots.forEach((p, k) => {
+    p.visible = on;
+    if (!on) return;
+    const cars = carObjs.filter(o => o.g.visible && !!o.c.me === !!k),
+      col = cars.map(o => (k ? playerMat : classMat[o.c.cls]).color);
+    p.geometry.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(
+        cars.flatMap(({g}) => [g.position.x, g.position.y + 1, g.position.z]),
+        3
+      )
+    );
+    p.geometry.setAttribute(
+      'color',
+      new THREE.Float32BufferAttribute(
+        col.flatMap(c => [c.r, c.g, c.b]),
+        3
+      )
+    );
+  });
 }
 let PSIDE = 0, // which side of the pit lane the garages are on: away from the track
   PLINE = 0, // the start line along the pit lane (0..1)
@@ -1005,10 +1077,8 @@ let PSIDE = 0, // which side of the pit lane the garages are on: away from the t
 const ENDS = {in: {a: 0, lat: 0}, out: {a: 0, lat: 0}};
 const LANE_V = 10, // pit lane speed, units/s (≈ 58 km/h)
   STALL = 4, // units from the middle of the lane to a car in its stall
-  SWING = 11, // units along the lane to turn into it
-  MERGE = 40, // units to steer off the track into the lane, and back
-  SIDE = 2.1, // lateral gap to pass a car
-  NEAR = 9; // points ahead (≈ 20 m) a car looks for one in its way
+  SWING = 8, // units along the lane to turn into it
+  MERGE = 40; // units to steer off the track into the lane, and back
 function pitSetup() {
   if (PSIDE) return;
   const m = pitPoint(0.5),
@@ -1083,8 +1153,8 @@ function lanePoint(u: number, box: number, lat = ENDS.in.lat) {
       return w;
     };
   const w = at(u),
-    a = at(u - 0.5),
-    b = at(u + 0.5);
+    a = at(u - 2),
+    b = at(u + 2);
   w.h = Math.atan2(b.z - a.z, b.x - a.x);
   return w;
 }
@@ -1110,9 +1180,15 @@ function onTrack(a: number, lat: number) {
   };
 }
 // what the eye keeps between frames: lateral place, track point, lap time in the pits, where it left the track
-type Seen = {lat: number; yaw: number; a: number; lap: number; off: number; lane: boolean};
-const VIS = new Map<Car, Seen>();
-(window as any).VIS = VIS;
+type Seen = Body & {
+  lap: number; // lap time when it came into the pits
+  lane: boolean; // in the pit lane: u units along it at du units/s, coming from lateral place `from`
+  u: number;
+  du: number;
+  from: number;
+  ease: number[]; // from the lane to where it was on track, (x, z, heading): fades out
+};
+export const VIS = new Map<Car, Seen>();
 /** Units covered in the t seconds next to a point passed at speed v, changing to the lane's speed at a units/s². */
 const rolled = (t: number, v: number, a: number) => {
   const s = Math.min(t, Math.abs(v - LANE_V) / a);
@@ -1189,80 +1265,137 @@ export function pitNow(c: Car) {
 export function placeCars(dt: number) {
   const me = putCars(dt);
   const zoom = Math.tan((55 * Math.PI) / 360) / Math.tan((cam.fov * Math.PI) / 360); // the TV camera's zoom
-  for (const {g, w, lod} of carObjs) {
-    if (w) turnWheels(g, w, dt);
-    if (lod) lod.levels[1].distance = (FAR_D * zoom * g.scale.x) / CAR_S; // by its size on screen
+  for (const {g, c, w, lod} of carObjs) {
+    if (w) {
+      turnWheels(g, w, dt);
+      lean(w.m, VIS.get(c)?.tilt ?? [0, 0]);
+    }
+    if (lod) lod.levels[1].distance = FAR_D * zoom; // by its size on screen
   }
   return me;
 }
+const COURSE = {
+  n: N,
+  step: STEP,
+  bend: (a: number) => onTrack((a + N) % N, 0).h,
+  within: (a: number, lat: number, kerbs: boolean) => within(Math.floor(a + N) % N, lat, kerbs)
+};
+const PIT_GAP = 3.5; // units between two cars in the pit lane
+/** How far a car u units along the lane is into its stall, 0..1. */
+const inStall = (v: Seen, box: number) => smooth(Math.max(0, 1 - Math.abs(v.u - box) / SWING));
 function putCars(dt: number) {
   let me: {x: number; z: number; h: number} | null = null;
-  const run: {c: Car; g: THREE.Group; v: Seen; i: number}[] = [];
+  const run: (Driver & {g: THREE.Group; b: Seen; c: Car})[] = [],
+    pits: {c: Car; g: THREE.Group; v: Seen; box: number; to: number}[] = [],
+    form = !!R && R.t < 0,
+    yellow = !!R && !form && yellowAt(R, R.t),
+    dry = !!R && !form && !yellow && !rainAt(R, R.t),
+    show = (c: Car, g: THREE.Group, w: {x: number; z: number; h: number}) => {
+      g.position.set(w.x, ROAD_Y, w.z); // tyres on the asphalt
+      g.rotation.y = -w.h;
+      if (c.me) me = w;
+    };
   carObjs.forEach(({g, c}, i) => {
     let v = VIS.get(c);
-    if (!v) VIS.set(c, (v = {lat: lineOf(c.cls).lat[0], yaw: 0, a: 0, lap: 0, off: 0, lane: false}));
-    let w;
-    if (!R || R.done || c.dnf)
-      w = boxPoint(i); // before the start, after the flag or retired: in its garage
-    else {
-      if (!v.lane || !v.lap) v.lap = yellowAt(R, R.t) ? SC_LAP : CLASSES[c.cls].base; // kept for the whole stop
-      const t = R.t < 0 ? null : pitClock(c, i, v);
-      if (!t) {
-        v.lane = false;
-        run.push({c, g, v, i});
-        return;
-      }
-      if (!v.lane) v.off = v.a ? v.lat : ENDS.in.lat; // no place yet when the page opens in the middle of a stop
-      v.lane = true;
-      const l = lane(i, v.lap, lineOf(c.cls));
-      w = lanePoint(l.at(t.e, t.r), l.box, v.off);
-      [v.lat, v.a] = [ENDS.out.lat, ENDS.out.a];
-      v.yaw *= 1 - Math.min(1, dt * 6); // straightens up from its last lane change
-      w.h += v.yaw;
+    if (!R || R.done || c.dnf) {
+      VIS.delete(c);
+      return show(c, g, boxPoint(i)); // before the start, after the flag or retired: in its garage
     }
-    g.position.set(w.x, ROAD_Y, w.z);
-    g.rotation.y = -w.h;
-    if (c.me) me = w;
-  });
-  if (!R) return me;
-  const form = R.t < 0;
-  for (const r of run) {
-    const c = r.c,
-      v = r.v;
+    const fresh = !v;
+    if (!v)
+      VIS.set(
+        c,
+        (v = {a: 0, lat: 0, h: 0, v: 0, k: 0, off: 0, dOff: 0, rate: 1 / 120, f: 0, tilt: [0, 0, 0, 0]} as any as Seen)
+      );
+    if (fresh) Object.assign(v, {lap: 0, lane: false, u: 0, du: 0, from: 0, ease: [0, 0, 0]});
+    if (!v.lane || !v.lap) v.lap = yellowAt(R, R.t) ? SC_LAP : CLASSES[c.cls].base; // kept for the whole stop
+    const t = form ? null : pitClock(c, i, v),
+      l = lane(i, v.lap, lineOf(c.cls));
+    // it turns in where it really is, not where the timetable has it
+    const past = wrap(v.a - ENDS.in.a, N) * STEP;
+    if (t && !v.lane && (fresh || past >= 0 || past < -400)) {
+      const u = !fresh && past >= 0 && past < 30 ? past : l.at(t.e, t.r);
+      // no place yet when the page opens in the middle of a stop
+      Object.assign(v, {lane: true, u, du: u < 30 ? v.v : 0, from: fresh ? ENDS.in.lat : v.lat, ease: [0, 0, 0]});
+      if (!fresh && u < 30) {
+        const p = onTrack(v.a, v.lat),
+          w = lanePoint(u, l.box, v.from);
+        if (Math.hypot(p.x - w.x, p.z - w.z) < 15) v.ease = [p.x - w.x, p.z - w.z, wrap(v.h - w.h, 2 * Math.PI)];
+      }
+    }
+    // held up by others on the way out, it still drives to the end of the lane
+    if ((t && v.lane) || (v.lane && v.u < PLEN - 0.2 && PLEN - v.u < 250)) {
+      pits.push({c, g, v, box: l.box, to: t ? l.at(t.e, t.r) : PLEN});
+      return;
+    }
     let f = form ? c.dist - 1 + Math.max(0, 1 + R.t / FORM) : c.dist; // formation lap: a lap behind the grid slot
     f = ((f % 1) + 1) % 1;
-    const {lat} = lineOf(c.cls),
-      a = arcAt(lineOf(c.cls), f);
-    if (!form) v.lat += mix(lat, a) - mix(lat, v.a); // follows its line; what is left is how far off it the car is
-    v.a = a;
-  }
-  run.sort((p, q) => p.v.a - q.v.a);
-  for (const r of run) {
-    const {c, v} = r,
-      i0 = Math.floor(v.a) % N;
-    let want = form ? (r.i % 2 ? 2.2 : -2.2) : mix(lineOf(c.cls).lat, v.a); // grid two by two, else the line
-    if (c.in && !form) want = ENDS.in.lat; // over to the pit entry
-    if (!form) {
-      // cars just ahead or alongside: take the clear lateral spot nearest the line (and where it already is)
-      const by = run.filter(o => o !== r && (o.v.a - v.a + N + 3) % N < NEAR + 3).map(o => o.v.lat),
-        clear = (x: number) => within(i0, x) === x && by.every(l => Math.abs(x - l) >= SIDE - 0.1),
-        spots = [want, ...by.flatMap(l => [l - SIDE, l + SIDE])].filter(clear);
-      if (spots.length)
-        want = spots.reduce((b, x) =>
-          Math.abs(x - want) + Math.abs(x - v.lat) < Math.abs(b - want) + Math.abs(b - v.lat) ? x : b
+    // behind the safety car they all go round alike, one after the other
+    const way = lineOf(yellow ? 'GTD' : c.cls);
+    const d = {
+      ...{c, g, b: v, way, f, a: arcAt(way, f)},
+      ...{num: c.num, lap: c.laps, bold: c.bold, cls: c.cls, file: yellow && !c.wave && !c.in, kerbs: dry},
+      place: form ? (i % 2 ? 2.2 : -2.2) : c.in ? ENDS.in.lat : undefined // grid two by two; over to the pit entry
+    };
+    if (v.lane) {
+      const line = mix(d.way.lat, ENDS.out.a);
+      Object.assign(v, {lane: false, a: ENDS.out.a, lat: ENDS.out.lat, off: ENDS.out.lat - line, dOff: 0, v: v.du, f});
+      v.h = -g.rotation.y;
+      // it leaves the lane at an angle to the racing line: it goes on that way and closes on it from there
+      v.dOff = v.v * (Math.sin(v.h - onTrack(v.a, 0).h) - (mix(d.way.lat, v.a + 1) - line) / STEP);
+      v.rate = 1 / v.lap;
+    } else if (fresh) put(d, COURSE, form ? (R.t < -FORM ? 0 : 1 / FORM) : 1 / v.lap);
+    if (fresh) v.f = f;
+    run.push(d);
+  });
+  for (const p of pits) {
+    const {c, g, v, box, to} = p,
+      far = to - v.u,
+      mine = inStall(v, box);
+    if (Math.abs(far) > 250) v.u = to; // a skip
+    // the timetable's speed, or a bit over the lane's to make up for a wait
+    let want = Math.max(
+      0,
+      Math.min(far / Math.max(dt, 1e-3), Math.max(far * 1.5, v.u < 30 || v.u > PLEN - 60 ? 60 : LANE_V))
+    );
+    if (to < PLEN && far < LANE_V * 0.4) want = Math.min(want, Math.max(0.3, far * 4));
+    for (const o of pits) {
+      if (o === p) continue;
+      const gap = o.v.u - v.u,
+        room = PIT_GAP + o.v.du * 0.12,
+        his = inStall(o.v, o.box),
+        apart = Math.abs(his - mine) * STALL,
+        parked = his > 0.9 && o.v.du < 1; // the way in and out of a stall clears the cars beside it
+      if (gap > 0 && gap < 60 && apart < 1.4 && !parked)
+        want = Math.min(
+          want,
+          gap < room ? o.v.du * 0.8 : Math.sqrt(o.v.du ** 2 + 30 * (gap - room)) // it can still stop behind it
         );
+      // out of its stall only when nobody is coming; after a wait, into the first gap
+      if (mine > 0.9 && v.u >= box - 0.3 && gap < 2 && gap > (far > 12 ? -5 : -16) && o.v.du > 3 && his < 0.4) want = 0;
     }
-    want = within(i0, want);
-    const lat0 = v.lat;
-    v.lat += Math.max(-4 * dt, Math.min(4 * dt, (want - v.lat) * Math.min(1, dt * 3))); // 4 units/s at most
-    const w = onTrack(v.a, v.lat),
-      {lat} = lineOf(c.cls),
-      ahead = onTrack(v.a + 1.5, v.lat + mix(lat, v.a + 1.5) - mix(lat, v.a));
-    v.yaw += (Math.atan2(v.lat - lat0, 25 * dt + 1e-6) - v.yaw) * Math.min(1, dt * 6); // into a lane change (≈ 25 units/s ahead)
-    w.h = Math.atan2(ahead.z - w.z, ahead.x - w.x) + v.yaw;
-    r.g.position.set(w.x, ROAD_Y, w.z); // tyres on the asphalt
-    r.g.rotation.y = -w.h;
-    if (c.me) me = w;
+    v.du += Math.max(-26 * dt, Math.min(9 * dt, want - v.du));
+    v.u = Math.min(PLEN, v.u + Math.max(0, v.du) * dt);
+    const w = lanePoint(v.u, box, v.from);
+    v.ease = v.ease.map(x => x * Math.exp(-dt * 2));
+    w.x += v.ease[0];
+    w.z += v.ease[1];
+    w.h += v.ease[2];
+    v.tilt = v.tilt.map(x => x * Math.exp(-dt * 4));
+    if (v.du > 1 && dt > 0) v.k = wrap(w.h + g.rotation.y, 2 * Math.PI) / (v.du * dt); // the wheel, for when it is back on track
+    show(c, g, w);
+  }
+  drive(run, COURSE, R ? R.t : 0, dt);
+  for (const {b, c, g} of run) {
+    show(c, g, {...onTrack(b.a, b.lat), h: b.h});
+    // wheels on a kerb: up on it, and its ribs shake the car
+    const i = Math.floor(b.a) % N,
+      s = b.lat < (EDGE[i][0] + EDGE[i][1]) / 2 ? 0 : 1,
+      over = KERB[s].has(i) ? Math.min(1, Math.max(0, (Math.abs(b.lat - EDGE[i][s]) - 0.6) * -4)) : 0;
+    if (over && dt > 0) {
+      g.position.y += over * (0.02 + 0.02 * Math.sin(b.a * 9));
+      b.tilt[3] += over * (s ? -1 : 1) * Math.sin(b.a * 7) * Math.min(1, b.v / 20) * 9 * dt;
+    }
   }
   return me;
 }

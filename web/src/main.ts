@@ -21,7 +21,6 @@ import {
 import {markBase, miniSVG, ringSVG, renderIcons, renderRaceUI, renderSide, renderTL, setBase} from './ui';
 import {raining, startRace, step, tickPrompt, tickTrip, tickWeekend} from './sim';
 import {
-  CAR_S,
   GROUND,
   N,
   PTS,
@@ -31,6 +30,7 @@ import {
   cam,
   carObjs,
   placeCars,
+  showDots,
   classMat,
   fog,
   GFX,
@@ -43,7 +43,10 @@ import {
   sky,
   sun,
   tmpV0,
-  track
+  track,
+  VIS,
+  lineOf,
+  arcAt
 } from './track';
 import {crews, lightUp} from './crowd';
 import {AMAX, buildMap, clampN, drag, drawRoute, earthReady, frameGlobe, paintEarth, renderMapUI} from './globe';
@@ -209,8 +212,7 @@ function frame(now: number) {
     carObjs.forEach(({g, c}) => (g.visible = !c.me || (G.phase !== 'paddock' && G.phase !== 'trip')));
     const me: any = placeCars(dt);
     crews();
-    const carS = G.cam === 'aerial' ? CAR_S * Math.max(1, VC.ah / 400) : CAR_S;
-    carObjs.forEach(({g}) => g.scale.setScalar(carS));
+    showDots(G.cam === 'aerial' && VC.ah > 300);
     if (G.cam === 'aerial' || !me) {
       // orbit around the circuit centre: left = rotate, right = pan, wheel = distance
       const a = VC.ayaw,
@@ -507,6 +509,10 @@ window.PE = {
   save,
   VC,
   TVS,
+  placeCars,
+  VIS,
+  lineOf,
+  arcAt,
   startRace,
   tickWeekend,
   renderAll,
