@@ -455,7 +455,7 @@ function zoomBy(f: number, x: number, y: number) {
   } else if (G.cam === 'aerial') {
     VC.ah = clampN(VC.ah / f, 60, AMAX);
   } else if (G.cam === 'tv') VC.fov = clampN(VC.fov / f, 8, 60);
-  else VC.dist = clampN(VC.dist / f, 8, 400);
+  else VC.dist = clampN(VC.dist / f, 3, 400);
 }
 $('gl').addEventListener('pointerdown', (e: PointerEvent) => {
   if (intro()) return; // New team: the garage car turns by itself
