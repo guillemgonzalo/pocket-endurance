@@ -330,8 +330,8 @@ const HEADS: Record<string, [number, number, number][]> = {
       [0.805, 0.335, 0.034]
     ],
     lmp2: [
-      [0.61, 0.57, 0.045],
-      [0.745, 0.57, 0.045]
+      [0.665, 0.555, 0.045],
+      [0.79, 0.555, 0.045]
     ]
   },
   bar = (z0: number, z1: number, y0: number, y1: number): [number, number][] => [
@@ -382,32 +382,65 @@ const HEADS: Record<string, [number, number, number][]> = {
     },
     gt3_5: {
       red: [
+        // a bar over two rings
         [
-          [0.5, 0.742],
-          [0.56, 0.702],
-          [0.8, 0.702],
-          [0.815, 0.752],
-          [0.5, 0.772]
-        ]
+          [0.5, 0.747],
+          [0.81, 0.738],
+          [0.815, 0.755],
+          [0.5, 0.774]
+        ],
+        bar(0.57, 0.655, 0.703, 0.73),
+        bar(0.7, 0.785, 0.703, 0.728)
       ],
       wide: true
     },
-    gt3_3: {dark: [bar(0, 0.13, 0.49, 0.61)], red: [bar(0, 0.05, 0.515, 0.585)]}
+    gt3_3: {red: [bar(0, 0.025, 0.49, 0.55)]},
+    // a short bar by the middle, a lying Y along the struts, and the rain light
+    gtp_3: {
+      red: [
+        bar(0.04, 0.2, 0.46, 0.49),
+        bar(0.37, 0.65, 0.462, 0.482),
+        [
+          [0.65, 0.462],
+          [0.65, 0.49],
+          [0.94, 0.706],
+          [0.94, 0.684]
+        ],
+        [
+          [0.65, 0.482],
+          [0.65, 0.454],
+          [0.9, 0.299],
+          [0.9, 0.321]
+        ],
+        bar(0, 0.05, 0.325, 0.405)
+      ]
+    }
   };
 
 // What is wrong in one car only. move: triangles wholly inside a box [x0, x1, y0, y1, z0, z1] (z on both sides) go from
 // one mesh to another, or away. plates: a side view [[x, y], ...] made `t` metres thick each way around z, on both sides.
 // tail: a tail that came too broken, measured on the full model: how far back it is (x) at each height y and distance z
 // from the middle; the last z meets the sides as they are. Whatever was there goes.
+// paint: what lies inside a convex shape [[z, y], ...] beyond x (behind it, or ahead if negative) changes mesh, cut to shape.
 // screen: a windscreen the model came without, as [z, bottom x, y, top x, y] from the middle to one side.
 type Box = [number, number, number, number, number, number];
 type Plate = {to: string; z: number; t: number; shape: [number, number][]};
 type Tail = {y: number[]; z: number[]; x: number[][]};
 const EVERY: Box = [-9, 9, -9, 9, 0, 9],
-  FIXES: Record<string, {move?: [string, string, Box][]; plates?: Plate[]; screen?: number[][]; tail?: Tail}> = {
+  FIXES: Record<
+    string,
+    {
+      move?: [string, string, Box][];
+      paint?: [string, string, number, [number, number][]][];
+      plates?: Plate[];
+      screen?: number[][];
+      tail?: Tail;
+    }
+  > = {
     gt3: {
       move: [
-        ['dark', 'body', [2.05, 2.3, 0.6, 0.715, 0.5, 0.67]], // black triangles under the tail lights
+        ['dark', 'body', [1.9, 2.35, 0.4, 0.715, 0.3, 0.75]], // black triangles under the tail lights
+        ['dark', 'body', [2.3, 2.45, 0.375, 0.47, 0.3, 0.65]], // and one at a corner of the bumper
         ['glass', 'taillight', [1.8, 2.2, 0.68, 0.815, 0.6, 0.84]] // their outer corner
       ]
     },
@@ -428,7 +461,76 @@ const EVERY: Box = [-9, 9, -9, 9, 0, 9],
         ]
       }
     },
-    gt3_3: {move: [['taillight', '', [2.1, 2.3, 0.45, 0.75, 0, 0.08]]]},
+    gt3_3: {
+      move: [['taillight', '', [2.1, 2.3, 0.45, 0.75, 0, 0.08]]],
+      paint: [
+        // the grille from lamp to lamp, and the whole lower intake
+        [
+          'body',
+          'glass',
+          -1.6,
+          [
+            [0, 0.48],
+            [0.42, 0.455],
+            [0.5, 0.46],
+            [0.57, 0.52],
+            [0.52, 0.6],
+            [0, 0.605]
+          ]
+        ],
+        [
+          'body',
+          'glass',
+          -1.6,
+          [
+            [0, 0],
+            [0.86, 0],
+            [0.84, 0.15],
+            [0.7, 0.3],
+            [0.6, 0.39],
+            [0, 0.395]
+          ]
+        ],
+        // the panel between the tail lights, the bumper's lower half, and the bars across the lights
+        [
+          'body',
+          'glass',
+          1.7,
+          [
+            [0, 0.62],
+            [0.28, 0.62],
+            [0.45, 0.655],
+            [0.435, 0.745],
+            [0, 0.745]
+          ]
+        ],
+        [
+          'body',
+          'glass',
+          1.7,
+          [
+            [0, 0.3],
+            [0.38, 0.3],
+            [0.38, 0.44],
+            [0.26, 0.56],
+            [0, 0.56]
+          ]
+        ],
+        [
+          'body',
+          'glass',
+          1.7,
+          [
+            [0.38, 0.1],
+            [0.86, 0.1],
+            [0.74, 0.43],
+            [0.38, 0.44]
+          ]
+        ],
+        ['taillight', 'glass', 1.7, bar(0.515, 0.53, 0.6, 0.85)],
+        ['taillight', 'glass', 1.7, bar(0.6, 0.615, 0.6, 0.85)]
+      ]
+    },
     gt3_4: {
       move: [
         ['dark', '', [1.55, 2.3, 0.74, 1.25, 0.36, 0.5]], // what was left of the wing's supports
@@ -457,11 +559,66 @@ const EVERY: Box = [-9, 9, -9, 9, 0, 9],
             [2.2, 0.25],
             [1.5, 0.38]
           ]
-        }
+        },
+        // the diffuser's fins
+        ...[0.16, 0.325, 0.46, 0.6].map((z): Plate => ({
+          to: 'dark',
+          z,
+          t: 0.006,
+          shape: [
+            [1.7, 0.08],
+            [2.24, 0.08],
+            [2.24, 0.3],
+            [1.7, 0.2]
+          ]
+        }))
       ]
     },
-    gt3_5: {move: [['taillight', '', EVERY]]},
-    gtp: {move: [['taillight', '', EVERY]]},
+    gt3_5: {
+      move: [['taillight', '', EVERY]],
+      paint: [
+        ['body', 'glass', 0.9, bar(0, 0.75, 0, 0.2)],
+        ['body', 'glass', 1.6, bar(0, 0.8, 0, 0.45)], // the diffuser and the bumper over it
+        [
+          'body',
+          'glass',
+          1.6,
+          [
+            [0.49, 0.742],
+            [0.55, 0.697],
+            [0.81, 0.697],
+            [0.825, 0.755],
+            [0.49, 0.78]
+          ]
+        ]
+      ]
+    },
+    gtp: {
+      move: [
+        ['taillight', '', EVERY],
+        ['body', '', [1.9, 2.6, 0.28, 0.73, 0.84, 0.89]] // the bare frame of the lights
+      ]
+    },
+    gtp_2: {
+      paint: [
+        ['body', 'glass', 1.5, bar(0, 0.62, 0.27, 0.5)],
+        // inside the grille
+        [
+          'body',
+          'glass',
+          -1.2,
+          [
+            [0.04, 0.26],
+            [0.1, 0.195],
+            [0.57, 0.22],
+            [0.66, 0.42],
+            [0.53, 0.445],
+            [0.12, 0.39],
+            [0.035, 0.32]
+          ]
+        ]
+      ]
+    },
     gtp_3: {move: [['taillight', '', EVERY]]},
     gtp_4: {
       screen: [
@@ -478,6 +635,10 @@ const EVERY: Box = [-9, 9, -9, 9, 0, 9],
         ['body', '', [1.4, 2.45, 0.2, 0.43, 0, 0.62]], // debris under the tail
         ['taillight', '', [2.4, 2.6, 0.8, 1.2, 0.9, 1]]
       ],
+      paint: [
+        ['body', 'glass', 1.3, bar(0, 0.62, 0.19, 0.42)],
+        ['body', 'glass', 1.9, bar(0.58, 0.94, 0.14, 0.235)]
+      ],
       plates: [
         {
           to: 'taillight',
@@ -490,6 +651,41 @@ const EVERY: Box = [-9, 9, -9, 9, 0, 9],
             [2.453, 1.13]
           ]
         }
+      ]
+    },
+    lmp2: {
+      // a wall under the tail: the inside of the nose showed through
+      plates: [
+        {
+          to: 'dark',
+          z: 0,
+          t: 0.6,
+          shape: [
+            [1.6, 0.05],
+            [1.62, 0.05],
+            [1.62, 0.42],
+            [1.6, 0.42]
+          ]
+        }
+      ],
+      paint: [
+        ['light', 'body', -1.5, bar(0.5, 0.95, 0.4, 0.66)],
+        // the cover of the headlight
+        [
+          'body',
+          'glass',
+          -1.5,
+          [
+            [0.63, 0.43],
+            [0.66, 0.402],
+            [0.8, 0.405],
+            [0.83, 0.44],
+            [0.885, 0.6],
+            [0.85, 0.628],
+            [0.6, 0.628],
+            [0.565, 0.61]
+          ]
+        ]
       ]
     }
   };
@@ -505,32 +701,51 @@ function plate({z, t, shape}: Plate): Tri[] {
   });
 }
 
-/** What is left of a triangle outside a box (behind x0, between the heights, up to z1 on both sides). */
-function cutOut(t: Tri, [x0, , y0, y1, , z1]: Box): Tri[] {
-  const out: Tri[] = [],
+/** A triangle cut by planes [axis a, axis b, na, nb, d] (inside: na·v[a] + nb·v[b] ≥ d): what falls inside all, and the rest. */
+function carve(t: Tri, planes: [number, number, number, number, number][]): {inside: Tri[]; rest: Tri[]} {
+  const rest: Tri[] = [],
     fan = (p: V3[]) => p.slice(2).map((v, i): Tri => ({p: [p[0], p[i + 1], v], n: t.n}));
   let p = t.p;
-  for (const [a, s, at] of [
-    [0, 1, x0],
-    [1, 1, y0],
-    [1, -1, y1],
-    [2, 1, -z1],
-    [2, -1, z1]
-  ]) {
-    const part = (k: number) =>
-      p.flatMap((v, i) => {
-        const w = p[(i + 1) % p.length],
-          d = k * s * (v[a] - at),
-          e = k * s * (w[a] - at),
-          mid = v.map((c, j) => c + ((w[j] - c) * d) / (d - e)) as V3;
-        return [...(d >= 0 ? [v] : []), ...(d * e < 0 ? [mid] : [])];
-      });
-    const inside = part(1);
-    if (inside.length < 3) return [...out, ...fan(p)];
-    out.push(...fan(part(-1)));
+  for (const [a, b, na, nb, at] of planes) {
+    const far = (v: V3) => na * v[a] + nb * v[b] - at,
+      part = (k: number) =>
+        p.flatMap((v, i) => {
+          const w = p[(i + 1) % p.length],
+            d = k * far(v),
+            e = k * far(w),
+            mid = v.map((c, j) => c + ((w[j] - c) * d) / (d - e)) as V3;
+          return [...(d >= 0 ? [v] : []), ...(d * e < 0 ? [mid] : [])];
+        }),
+      inside = part(1);
+    if (inside.length < 3) return {inside: [], rest: [t]};
+    rest.push(...fan(part(-1)));
     p = inside;
   }
-  return out;
+  return {inside: fan(p), rest};
+}
+
+/** What is left of a triangle outside a box (behind x0, between the heights, up to z1 on both sides). */
+const cutOut = (t: Tri, [x0, , y0, y1, , z1]: Box) =>
+  carve(t, [
+    [0, 0, 1, 0, x0],
+    [1, 1, 1, 0, y0],
+    [1, 1, -1, 0, -y1],
+    [2, 2, 1, 0, -z1],
+    [2, 2, -1, 0, -z1]
+  ]).rest;
+
+/** The part of the triangles beyond x (dir 1: behind it, −1: ahead) and inside a convex shape [[z, y], ...] on side s, and the rest. */
+function stencil(l: Tri[], dir: number, x: number, shape: [number, number][], s: number) {
+  const turn = Math.sign(
+      shape.reduce((k, [z, y], i) => k + z * shape[(i + 1) % shape.length][1] - shape[(i + 1) % shape.length][0] * y, 0)
+    ),
+    planes = shape.map(([z, y], i): [number, number, number, number, number] => {
+      const [z1, y1] = shape[(i + 1) % shape.length],
+        [nz, ny] = [-(y1 - y) * turn, (z1 - z) * turn];
+      return [2, 1, nz * s, ny, nz * z + ny * y];
+    }),
+    cut = l.map(t => carve(t, [[0, 0, dir, 0, dir * x], ...planes]));
+  return {inside: cut.flatMap(c => c.inside), rest: cut.flatMap(c => c.rest)};
 }
 
 /** A dark block of cubes inside the car: a cube is inside when there is car ahead, behind, on both sides and above it
@@ -745,11 +960,11 @@ function groups(l: Tri[]): Tri[][] {
   return g.map(q => q.tris);
 }
 
-/** Three red lights up each rear corner on a dark plate, 1 cm behind whatever is there. */
+/** Four red lights up each rear corner on a dark plate, 1 cm behind whatever is there. */
 function strips(l: Tri[]): [Tri[], Tri[]] {
   const {hi} = box(l),
     Z = hi[2] - 0.095,
-    ys = [0.4, 0.5, 0.6],
+    ys = [0.3, 0.4, 0.5, 0.6],
     x =
       Math.max(...[-1, 1].flatMap(s => ys.flatMap(y => [0, 0.04, 0.08].map(h => edgeX(l, 1, y + h, s * Z) ?? -9)))) +
       0.01,
@@ -759,7 +974,7 @@ function strips(l: Tri[]): [Tri[], Tri[]] {
     };
   return [
     [-1, 1].flatMap(s => ys.flatMap(y => plate(s, 0.004, y, y + 0.08, 0.025))),
-    [-1, 1].flatMap(s => plate(s, 0, 0.385, 0.695, 0.035))
+    [-1, 1].flatMap(s => plate(s, 0, 0.285, 0.695, 0.035))
   ];
 }
 
@@ -912,11 +1127,23 @@ function clean(file: string) {
     return l.flatMap(({n, t}, i) => (of.includes(n) && seen[i] > 3 ? [{n, t, p: t.p, out: out[i]}] : []));
   };
 
+  const car = file.replace('.glb', ''),
+    fix = FIXES[car] || {},
+    paint = (dir: number) => {
+      for (const [from, to, x, shape] of (fix.paint || []).filter(p => p[2] * dir > 0))
+        for (const s of [1, -1]) {
+          const {inside, rest} = stencil(set[from], dir, x, shape, s);
+          if (!inside.length) throw new Error(`${file}: nothing to paint in ${from}`);
+          set[from] = rest;
+          set[to].push(...inside);
+        }
+    };
+  paint(-1);
+
   // headlights: the glass over them if they have one, else the light itself
   const front = skin(['glass', 'light']).filter(s => s.n === 'light' || Math.max(...s.p.map(v => v[0])) < -1.5),
     outs = new Map(front.map(s => [s.t, s.out]));
-  const car = file.replace('.glb', ''),
-    glass = groups(front.map(s => s.t)).flat();
+  const glass = groups(front.map(s => s.t)).flat();
   set.glass = [...set.glass.filter(t => !outs.has(t)), ...glass];
   set.light = [];
   for (const [z, y, r] of HEADS[car])
@@ -929,7 +1156,6 @@ function clean(file: string) {
   // tail lights: the dark glass over them goes, and the ones in the tables are drawn new
   set.glass = set.glass.filter(t => Math.min(...t.p.map(v => v[0])) < 1.95);
   set.taillight = (set.taillight || []).filter(t => Math.max(...t.p.map(v => v[0])) > 1.7); // red specks on a flank
-  const fix = FIXES[car] || {};
   for (const [from, to, [x0, x1, y0, y1, z0, z1]] of fix.move || []) {
     const hit = (t: Tri) =>
         t.p.every(([x, y, z]) => x > x0 && x < x1 && y > y0 && y < y1 && Math.abs(z) >= z0 && Math.abs(z) < z1),
@@ -938,6 +1164,7 @@ function clean(file: string) {
     set[from] = set[from].filter(t => !hit(t));
     if (to) set[to].push(...l);
   }
+  paint(1);
   for (const p of fix.plates || []) set[p.to].push(...plate(p));
   if (fix.tail) {
     const {y, z, x} = fix.tail,
@@ -968,7 +1195,7 @@ function clean(file: string) {
   // red lines that run on along the wing's end plates: cut where the tail ends
   if (car === 'gtp_2')
     for (const t of set.taillight) for (const v of t.p) v[2] = Math.max(-0.945, Math.min(0.945, v[2]));
-  if (car === 'gtp' || car === 'gtp_3') {
+  if (car === 'gtp') {
     const [red, plate] = strips(all().map(x => x.t));
     set.taillight.push(...red);
     set.dark.push(...plate);
