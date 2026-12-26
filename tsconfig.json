@@ -8,6 +8,7 @@
     "types": [],
     "skipLibCheck": true,
     "strict": true,
+    "resolveJsonModule": true,
     "allowImportingTsExtensions": true
   },
   "include": ["web/src/*.ts", "scripts/*.ts", "globals.d.ts"]
