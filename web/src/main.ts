@@ -135,6 +135,7 @@ function fitSun() {
   }
   sky.position.copy(cam.position);
 }
+let chaseAt = {x: 0, z: 0}; // where the car was on the last CHASE frame
 export function viewOffset(c: THREE.PerspectiveCamera) {
   const side = $('side'),
     open = !side.hidden && !side.classList.contains('intro'), // the intro card floats over the middle
@@ -226,14 +227,19 @@ function frame(now: number) {
       if (G.phase !== 'race' && !drag) VC.yaw += dt * 0.05;
       const a = me.h + Math.PI + VC.yaw,
         d = VC.dist,
+        up = Math.min(1, 0.4 + d * 0.03), // aim: the middle of the car up close
+        go = Math.max(0, 1 - d / 20), // up close the camera goes with the car: trailing it would undo the zoom
         want = tmpV.set(
           me.x + Math.cos(a) * Math.cos(VC.pitch) * d,
-          groundY(me.x, me.z) + 1 + Math.sin(VC.pitch) * d,
+          groundY(me.x, me.z) + up + Math.sin(VC.pitch) * d,
           me.z + Math.sin(a) * Math.cos(VC.pitch) * d
         );
+      cam.position.x += (me.x - chaseAt.x) * go;
+      cam.position.z += (me.z - chaseAt.z) * go;
+      chaseAt = {x: me.x, z: me.z};
       if (cam.position.distanceTo(want) > 160) cam.position.copy(want);
       else cam.position.lerp(want, drag ? 0.5 : 0.15);
-      cam.lookAt(me.x, groundY(me.x, me.z) + 1, me.z);
+      cam.lookAt(me.x, groundY(me.x, me.z) + up, me.z);
     }
     if (G.cam === 'map') {
       if (now - planT > 120) {
