@@ -480,6 +480,60 @@ async function city() {
   await click(pg, '[data-m=""]');
 }
 
+/** Runs in the page: nothing on the race screen covers anything else in any view, with the side panel open or closed,
+    and the tower shows the first cars of each class in order. */
+function panels() {
+  const out = [],
+    seen = e => e && e.offsetWidth && getComputedStyle(e).visibility !== 'hidden',
+    names = ['#race', '#wx', '#tower', '#radio', '#hud', '#mini', '#fps', '#side', '#vmenu', '#sideT'],
+    look = what => {
+      const r = names
+        .map(n => [n, document.querySelector(n)])
+        .filter(([, e]) => seen(e))
+        .map(([n, e]) => [n, e.getBoundingClientRect()]);
+      r.forEach(([a, x], i) => {
+        if (x.left < 0 || x.top < 0 || x.right > innerWidth + 1 || x.bottom > innerHeight + 1)
+          out.push(`${what}: ${a} off the screen`);
+        for (const [b, y] of r.slice(i + 1))
+          if (
+            Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 &&
+            Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1
+          )
+            out.push(`${what}: ${a} covers ${b}`);
+      });
+    },
+    order = what => {
+      const secs = document.querySelectorAll('#tower section');
+      if (secs.length !== 4) out.push(`${what}: ${secs.length} classes`);
+      for (const s of secs) {
+        const rows = [...s.querySelectorAll('p:not(.off)')].sort(
+            (a, b) => a.style.getPropertyValue('--p') - b.style.getPropertyValue('--p')
+          ),
+          cars = rows.map(p => PE.R.cars.find(c => c.num == p.dataset.n)),
+          far = c => (c.dnf ? -1e6 : 0) + c.laps + c.dist;
+        if (rows.length < 3 || rows.length > 5) out.push(`${what}: ${rows.length} cars in a class`);
+        cars.forEach((c, i) => {
+          if (rows[i].children[0].textContent !== String(i + 1)) out.push(`${what}: #${c.num} has the wrong place`);
+          if (i && far(c) > far(cars[i - 1]) + 1e-9) out.push(`${what}: #${c.num} is below a car it leads`);
+        });
+      }
+    },
+    was = PE.R.cars.map(c => c.laps);
+  for (const k of ['map', 'aerial', 'chase', 'tv']) {
+    document.querySelector(`[data-vm=${k}]`).click();
+    for (const p of ['closed', 'open']) {
+      if (p === 'open') document.querySelector('#bWall').click();
+      look(`${innerWidth}x${innerHeight} ${k}, panel ${p}`);
+    }
+    document.querySelector('#bWall').click();
+  }
+  order('tower');
+  PE.R.cars.forEach((c, i) => (c.laps += i % 3)); // other places
+  document.querySelector('[data-vm=chase]').click();
+  order('tower, places changed');
+  PE.R.cars.forEach((c, i) => (c.laps = was[i]));
+  return out;
+}
 /** Race weekend: at the circuit, the sessions one by one, then the race in every view and a lap of all the cars. */
 async function weekend() {
   const pg = await open(SAVE);
@@ -501,6 +555,16 @@ async function weekend() {
   }
   await shot(pg, '4-tv');
   if ((await pg.evaluate('PE.G.phase')) !== 'race') errs.push('startRace did not start the race');
+  const size = pg.viewportSize();
+  for (const [width, height] of [
+    [1440, 900],
+    [1024, 640],
+    [800, 600]
+  ]) {
+    await pg.setViewportSize({width, height});
+    for (const e of await pg.evaluate(panels)) errs.push(`race screen: ${e}`);
+  }
+  await pg.setViewportSize(size);
   for (const e of await pg.evaluate(lapOf)) errs.push(`cars: ${e}`);
   for (const e of await pg.evaluate(yellow)) errs.push(`cars: ${e}`);
   for (const e of (await pg.evaluate(stops)).errs) errs.push(`pit stops: ${e}`);

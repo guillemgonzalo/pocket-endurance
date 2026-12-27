@@ -423,7 +423,15 @@ export function renderVM() {
   vm.hidden = G.view !== 'track';
   const sw = !side.hidden && wide ? side.offsetWidth : 0;
   vm.style.left = `calc((100% - ${sw}px) / 2)`;
-  $('plan').style.paddingRight = sw + 30 + 'px';
+  // MAP: between the standings tower and the HUD, or under the HUD where that leaves too little
+  const race = G.phase === 'race' && wide,
+    room = innerWidth - sw,
+    tight = race && room < 960;
+  $('plan').style.padding = race
+    ? `${tight ? 230 : 90}px ${sw + (tight ? 30 : 290)}px ${tight ? 130 : 70}px ${sw && innerWidth <= 1000 ? 30 : 272}px`
+    : wide
+      ? `90px ${sw + 30}px 70px 30px`
+      : '';
   vm.innerHTML =
     [
       ['map', 'MAP'],
@@ -457,7 +465,7 @@ export function renderVM() {
         if (k === 'tv' && G.cam === 'tv') VC.tv = (VC.tv + 1) % VC.tvs.length;
         G.cam = k;
         renderVM();
-        if (G.phase === 'race') renderRaceUI(); // MINI hides in MAP
+        if (G.phase === 'race') renderRaceUI(); // the minimap hides in MAP
       })
   );
   $('plan').hidden = G.view !== 'track' || G.cam !== 'map';

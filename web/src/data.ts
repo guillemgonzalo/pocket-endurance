@@ -483,7 +483,6 @@ export const ICON: Record<string, string> = {
   pause:
     '<svg viewBox="0 0 20 20" fill="currentColor"><rect x="5" y="4" width="3.5" height="12"/><rect x="11.5" y="4" width="3.5" height="12"/></svg>',
   play: '<svg viewBox="0 0 20 20" fill="currentColor"><path d="M6 4l10 6-10 6z"/></svg>',
-  list: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5"/></svg>',
   layers:
     '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 2l8 4-8 4-8-4z"/><path d="M2 10l8 4 8-4M2 14l8 4 8-4"/></svg>',
   flag: '<svg viewBox="0 0 20 20" fill="currentColor"><path d="M4 2h1.6v16H4z"/><path d="M6 3h11v9H6z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3h3v3H6zM12 3h3v3h-3zM9 6h3v3H9zM15 6h2v3h-2zM6 9h3v3H6zM12 9h3v3h-3z"/></svg>',

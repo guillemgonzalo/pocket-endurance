@@ -279,7 +279,6 @@ function incident(t: Trip, wx: string, w?: Wx | null) {
 export type GameRace = Race & {
   startMs: number; // real time of the green flag
   clock?: number; // the same on the circuit's clock: another one if the player skipped the wait
-  view: string; // class of the standings
   log: string[];
   result?: {
     pos: number;
@@ -306,7 +305,6 @@ export function startRace() {
     Object.assign(w ? gridNow() : newRace(entry(), TEAMS, kitObj().rep, Math.random() * 4294967296), {
       startMs: w ? w.at + (w.start - w.from) / MULT() : Date.now() + ((FORM + GRID_WAIT) * 1000) / MULT(),
       clock: w?.start,
-      view: G.cls,
       log: []
     })
   );
@@ -314,7 +312,7 @@ export function startRace() {
   G.wk = null;
   G.view = 'track';
   G.cam = 'chase';
-  G.showBoard = '';
+  G.wall = false;
   G.menu = '';
   if (!CATCHUP) buildCars();
   addLog('Cars on the grid. Formation lap next, then a rolling start.');
@@ -325,8 +323,7 @@ export const raining = (t: number) => rainAt(R, t);
 export const cautionAt = (t: number) => yellowAt(R, t);
 export const standings = (cls: string) => order(R, cls);
 function addLog(s: string) {
-  R.log.unshift(`${sebClock(raceMs(R.t)).slice(0, 5)} ${s}`);
-  R.log = R.log.slice(0, 6);
+  R.log = [`${sebClock(raceMs(R.t)).slice(0, 5)} ${s}`]; // only the last one is shown
 }
 const HOST: Host = {ask: (_, q, cb) => ask(q, cb), log: addLog, night: isNight};
 export function step(dt: number) {
@@ -512,7 +509,7 @@ export function toPaddock() {
   G.wk = null;
   G.view = 'globe';
   G.cam = 'chase';
-  G.showBoard = '';
+  G.wall = false;
   $('hud').hidden = true;
   buildCars();
   persistState();
