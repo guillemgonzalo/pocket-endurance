@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-27.16", "changes": ["Wheels no longer poke through the bodywork when a car leans or runs over a kerb"]},
+  {"v": "2026-12-27.15", "changes": ["Sparks are brighter, last longer and trail behind the car"]},
+  {"v": "2026-12-27.14", "changes": ["Every car now has its own weight, fuel load and engine position: front, middle or behind the rear axle", "Suspension: on a kerb only the wheels on it go up, and the body stays calm", "Cars dip their nose on the brakes, sit back on power and lean out of corners, not into them", "Wheels tremble on the old concrete, and prototypes throw sparks when the floor touches the track"]},
   {"v": "2026-12-27.13", "changes": ["The track lies level with the ground instead of floating above it", "Kerbs have a real shape: they rise from the asphalt, drop to the grass and fade out at both ends"]},
   {"v": "2026-12-27.12", "changes": ["The white lines of the track, the pit lane and the finish are flat on the asphalt: they no longer cover the wheels"]},
   {"v": "2026-12-27.11", "changes": ["The STANDINGS button and its panel are gone: the standings are always on the left"]},
