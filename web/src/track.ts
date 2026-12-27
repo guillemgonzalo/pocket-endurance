@@ -8,6 +8,7 @@ import {G, R} from './save';
 import {FORM, makeCars, type Car} from './sim';
 import LINE_DATA from './line.json';
 import {MASS, bodyY, ride, still, type Ride, type Shape} from './springs';
+import {dirt, dust} from './dust';
 import {sparks} from './sparks';
 import {drive, kerbRoom, put, wrap, type Body, type Driver, type Way} from './drive';
 /* ================= 3D: circuit ================= */
@@ -1183,7 +1184,8 @@ function bump(a: number, lat: number) {
     kerb = kerbY(a, lat) * M_UNIT,
     [l, r] = EDGE[i],
     q = ROAD[Math.max(0, Math.min(3, Math.floor(((lat - l) / (r - l)) * 4)))][i],
-    rough = q === CONCRETE ? 0.007 : q === FRESH ? 0.0007 : 0.002;
+    soft = under(a, lat),
+    rough = soft === 'g' || soft === 'd' ? 0.018 : q === CONCRETE ? 0.007 : q === FRESH ? 0.0007 : 0.002;
   return (
     kerb * (1 + 0.1 * Math.sin(a * 28)) +
     rough * (Math.sin(a * 0.53 + lat * 0.2) + 0.5 * Math.sin(a * 2.3 + lat) + 0.4 * Math.sin(a * 6.1 - lat * 2))
@@ -1191,9 +1193,48 @@ function bump(a: number, lat: number) {
 }
 const SPARKS = sparks();
 track.add(SPARKS.mesh);
+const DUST = dust(),
+  MARKS = dirt(),
+  SOIL = {
+    g: [0x9a8c62, 0x3d3420].map(c => new THREE.Color(c)), // dry earth and grass, and mud
+    d: [0xb9a377, 0x4a3d26].map(c => new THREE.Color(c))
+  };
+track.add(DUST.mesh, paint(MARKS.mesh));
+/** What a car's wheels do on loose ground: dust or mud behind them, and dirt on the asphalt until they are clean. */
+function soil(v: Seen, g: THREE.Group, s: {front: number; rear: number; half: number}, dt: number) {
+  const h = -g.rotation.y,
+    [x, z] = [Math.cos(h), Math.sin(h)],
+    wet = +rainAt(R!, R!.t),
+    near = g.position.distanceTo(cam.position) < 200;
+  v.feet = [s.front, s.front, s.rear, s.rear].map((f, i) => {
+    const on = f / M_UNIT,
+      side = (i % 2 ? s.half : -s.half) / M_UNIT,
+      p = {x: g.position.x + x * on - z * side, z: g.position.z + z * on + x * side},
+      off = v.h + v.yaw - onTrack(v.a, 0).h,
+      u = v.lane
+        ? ''
+        : under(
+            v.a + (on * Math.cos(off) - side * Math.sin(off)) / STEP,
+            v.lat + on * Math.sin(off) + side * Math.cos(off)
+          ),
+      was = v.feet?.[i];
+    if (u === 'g' || u === 'd') {
+      if (near && v.v > 2 && Math.random() < dt * Math.min(40, v.v * 1.5))
+        DUST.add(p.x, ROAD_Y, p.z, x * v.v, z * v.v, SOIL[u][wet], !!wet);
+      return {...p, dirt: 1, u};
+    }
+    if (!was || was.dirt < 0.05) return undefined;
+    const far = Math.hypot(p.x - was.x, p.z - was.z);
+    if (far < 1.5) return was;
+    if (far < 15) MARKS.add(was.x, was.z, p.x, p.z, ROAD_Y, 0.2, SOIL[was.u][1], was.dirt * 0.6);
+    return {...p, dirt: was.dirt * Math.exp(-far / 25), u: was.u};
+  });
+}
 /** Every car on its springs, dt seconds later. */
 function rideCars(dt: number) {
   SPARKS.move(dt, ROAD_Y); // before the new ones: the cars have moved already
+  DUST.move(dt, Math.min(1, (sun.intensity + hemi.intensity) / 1.65));
+  MARKS.move(dt);
   for (const {g, c, w} of carObjs) {
     const file = chassisOf(c).file,
       v = VIS.get(c),
@@ -1206,7 +1247,7 @@ function rideCars(dt: number) {
     const speed = (v.lane ? v.du : v.v) * M_UNIT,
       m = MASS[file],
       push = dt > 0 && v.was >= 0 ? [(speed - v.was) / dt, speed * speed * (v.k / M_UNIT)] : [0, 0],
-      off = v.h - onTrack(v.a, 0).h,
+      off = v.h + v.yaw - onTrack(v.a, 0).h,
       road = [s.front, s.front, s.rear, s.rear].map((x, i) => {
         if (v.lane) return 0;
         const side = (i % 2 ? s.half : -s.half) / M_UNIT, // to the right
@@ -1219,6 +1260,7 @@ function rideCars(dt: number) {
     v.was = speed;
     ride(v.ride, m, s, 1 - Math.min(1, c.fuel / tankOf(c)), push, speed, road, dt);
     pose(w.m, file, v.ride);
+    soil(v, g, s, dt);
     const hit = v.ride.hit;
     if (hit && m.skid && speed > 35 && hit[1] > 0.02 && g.position.distanceTo(cam.position) < 200) {
       const h = -g.rotation.y,
@@ -1445,8 +1487,10 @@ type Seen = Body & {
   du: number;
   from: number;
   by?: boolean; // being waved past the queue under yellow
+  held: number; // seconds its clock had to stand still last frame: more = it has just made a mistake
   was: number; // m/s last frame, -1 = no frame yet
   ride: Ride; // on its springs
+  feet?: ({x: number; z: number; dirt: number; u: 'g' | 'd'} | undefined)[]; // its wheels while they carry dirt
   ease: number[]; // from the lane to where it was on track, (x, z, heading): fades out
 };
 export const VIS = new Map<Car, Seen>();
@@ -1503,12 +1547,21 @@ function pitClock(c: Car, i: number, v: Seen) {
     line = lineOf(c.cls),
     [fIn, fOut] = [fAt(line, ENDS.in.a), fAt(line, ENDS.out.a)],
     out = (fOut - f) * v.lap;
+  // a mistake on the lap of a stop is lost in the stall: the clock stands still for both, first the stop
+  const more = c.stop && c.laps === c.out ? c.hold : 0;
+  if (!(c.pit > 0) && more) return {e: 1e9, r: out + more, tIn: 0, tOut: 0};
   if (c.pit > 0) {
-    const t = c.stop?.t ?? c.pit,
+    const t = (c.stop?.t ?? c.pit) + more,
+      left = c.pit + more,
       pre = (1 - fIn + f) * v.lap, // seconds from the entry to where the clock stopped
       l = lane(i, v.lap, line),
       k = Math.max(1, (l.tIn - pre + l.tOut - out) / Math.max(1, t - 3)); // a very short stop drives faster
-    return {e: pre + (t - c.pit) * k, r: out + c.pit * k, tIn: (l.tIn - pre) / k, tOut: (l.tOut - out) / k};
+    return {
+      e: pre + (t - left) * k,
+      r: out + left * k,
+      tIn: (l.tIn - pre) / k,
+      tOut: Math.max(0, (l.tOut - out) / k - more)
+    };
   }
   if (c.in && f >= fIn) return {e: (f - fIn) * v.lap, r: 1e9, tIn: 0, tOut: 0};
   if (c.stop && c.laps === c.out && f < fOut) return {e: 1e9, r: out, tIn: 0, tOut: 0};
@@ -1533,12 +1586,54 @@ export function placeCars(dt: number) {
   rideCars(dt); // once the wheels have turned
   return me;
 }
+/* What is past the asphalt (scripts/data.ts, `npm run data -- verge`): VERGE.room[2 × point + side] = units free of
+   anything solid; VERGE.kind = three letters a point and side, the ground 2, 5 and 8 units out. */
+const VERGE = TER.verge as {room: number[]; kind: string},
+  GRIP: Record<string, [number, number]> = {g: [0.6, 0.78], d: [0.55, 0.75], c: [0.1, 0.15], a: [0, 0]}; // share lost, dry and wet
+/** What is under a wheel: '' = the asphalt or a kerb, or the letter of the ground beside it. */
+function under(a: number, lat: number) {
+  const i = Math.floor(a + N) % N,
+    s = lat < 0 ? 0 : 1,
+    out = s ? lat - EDGE[i][1] : EDGE[i][0] - lat;
+  if (out <= (KERB[s].has(i) ? KERB_W : 0)) return '';
+  return VERGE.kind[(2 * i + s) * 3 + (out < 3.5 ? 0 : out < 6.5 ? 1 : 2)];
+}
+/** Corners a car can run wide out of: past the tight part, with nothing solid near for the next 200 m. */
+const WIDE = (() => {
+  const {k} = LINES.GT3,
+    out: {at: number; side: number; room: number}[] = [];
+  for (let i = 60; i < N * 0.45; i++) {
+    if (out.length && i - out[out.length - 1].at < 60) continue;
+    const top = Array.from({length: 40}, (_, j) => k[i - j]).reduce((m, x) => (Math.abs(x) > Math.abs(m) ? x : m)),
+      side = -Math.sign(top); // out of a right-hander, to the left
+    if (Math.abs(top) < 0.012 || Math.abs(k[i]) > Math.abs(top) * 0.6) continue;
+    const room = Math.min(...Array.from({length: 90}, (_, j) => VERGE.room[2 * (i + j) + (side < 0 ? 0 : 1)]));
+    if (room > 4.5) out.push({at: i, side, room});
+  }
+  return out;
+})();
 const COURSE = {
+  room: (a: number, side: number) => VERGE.room[2 * (Math.floor(a + N) % N) + (side < 0 ? 0 : 1)],
+  // two wheels off cost little, all four a lot
+  loose: (a: number, lat: number, h: number) => {
+    const off = h - onTrack((a + N) % N, 0).h,
+      [c, s] = [Math.cos(off), Math.sin(off)],
+      wet = R && rainAt(R, R.t) ? 1 : 0;
+    let sum = 0,
+      off4 = 0;
+    for (const [on, side] of FEET) {
+      const u = under(a + (on * c - side * s) / STEP, lat + on * s + side * c);
+      if (u) [sum, off4] = [sum + GRIP[u][wet] / 4, off4 + 1 / 4];
+    }
+    return sum * off4;
+  },
   n: N,
   step: STEP,
   bend: (a: number) => onTrack((a + N) % N, 0).h,
   within: (a: number, lat: number, kerbs: boolean) => within(Math.floor(a + N) % N, lat, kerbs)
 };
+// a car's four wheels from its middle, units ahead and to the right
+const FEET = [1, -1].flatMap(on => [-0.5, 0.5].map(side => [on * 0.85, side]));
 const PIT_GAP = 3.5; // units between two cars in the pit lane
 /** How far a car u units along the lane is into its stall, 0..1. */
 const inStall = (v: Seen, box: number) => smooth(Math.max(0, 1 - Math.abs(v.u - box) / SWING));
@@ -1573,12 +1668,17 @@ function putCars(dt: number) {
           off: 0,
           dOff: 0,
           rate: 1 / 120,
+          yaw: 0,
+          dYaw: 0,
+          held: 0,
           f: 0,
           was: -1,
           ride: still()
         } as any as Seen)
       );
     if (fresh) Object.assign(v, {lap: 0, lane: false, u: 0, du: 0, from: 0, ease: [0, 0, 0]});
+    const oops = c.hold > v.held + 1;
+    v.held = c.hold;
     if (!v.lane || !v.lap) v.lap = yellowAt(R, R.t) ? SC_LAP : CLASSES[c.cls].base; // kept for the whole stop
     const t = form ? null : pitClock(c, i, v),
       l = lane(i, v.lap, lineOf(c.cls));
@@ -1619,6 +1719,7 @@ function putCars(dt: number) {
         file: yellow && !by && !c.in,
         wave: yellow && by && !c.in,
         kerbs: dry,
+        held: c.hold > 0,
         quick: (1.25 / MASS[chassisOf(c).file].spin) ** 2
       },
       place: form ? (i % 2 ? 2.2 : -2.2) : c.in ? ENDS.in.lat : undefined // grid two by two; over to the pit entry
@@ -1632,6 +1733,13 @@ function putCars(dt: number) {
       v.rate = 1 / v.lap;
     } else if (fresh) put(d, COURSE, form ? (R.t < -FORM ? 0 : 1 / FORM) : 1 / v.lap);
     if (fresh) v.f = f;
+    if (oops) {
+      // a corner where nobody else is off
+      const free = WIDE.filter(w => ![...VIS.values()].some(o => o.slip?.at === w.at)),
+        {at, side, room} = (free.length ? free : WIDE)[(c.num * 7 + c.laps * 3) % (free.length || WIDE.length)];
+      const stage = c.hold > 40 ? 'limp' : yellow ? 'pay' : 'soon';
+      v.slip = {stage, at, side, far: Math.min(5.5, room - 1.8), t: 0};
+    }
     run.push(d);
   });
   for (const p of pits) {
@@ -1671,6 +1779,6 @@ function putCars(dt: number) {
     show(c, g, w);
   }
   drive(run, COURSE, R ? R.t : 0, dt);
-  for (const {b, c, g} of run) show(c, g, {...onTrack(b.a, b.lat), h: b.h});
+  for (const {b, c, g} of run) show(c, g, {...onTrack(b.a, b.lat), h: b.h + b.yaw});
   return me;
 }
