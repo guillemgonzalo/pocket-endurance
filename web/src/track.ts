@@ -1,5 +1,5 @@
 import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import {rainAt, stopNow, yellowAt} from './race';
+import {rainAt, stopNow, tankOf, yellowAt} from './race';
 import {SC_LAP} from './rules';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -7,6 +7,8 @@ import {$, CHASSIS, CLASSES, LIVERIES, chassisOf} from './data';
 import {G, R} from './save';
 import {FORM, makeCars, type Car} from './sim';
 import LINE_DATA from './line.json';
+import {MASS, bodyY, ride, still, type Ride, type Shape} from './springs';
+import {sparks} from './sparks';
 import {drive, kerbRoom, put, wrap, type Body, type Driver, type Way} from './drive';
 /* ================= 3D: circuit ================= */
 export const TRACK =
@@ -48,8 +50,8 @@ const within = (i: number, lat: number, kerbs: boolean) =>
    track with the same lap time. */
 type Line = {lat: number[]; arc: number[]} & Way;
 const STEP = PTS.reduce((l, p, i) => l + Math.hypot(PTS[(i + 1) % N].x - p.x, PTS[(i + 1) % N].z - p.z), 0) / N, // units between points
-  // tyre grip and downforce (scripts/line.ts tunes them), and how far the body leans, rad per g
-  FEEL = {GTP: [1.4, 0.0021, 0.009], LMP2: [1.35, 0.002, 0.01], GT3: [1.32, 0.0009, 0.018]};
+  // tyre grip and downforce (scripts/line.ts tunes them)
+  FEEL = {GTP: [1.4, 0.0021], LMP2: [1.35, 0.002], GT3: [1.32, 0.0009]};
 const LINES = Object.fromEntries(
   Object.entries(LINE_DATA).map(([k, {lat, v}]) => {
     const arc = [0],
@@ -72,7 +74,7 @@ const LINES = Object.fromEntries(
         )
       );
     }
-    const [mu, down, soft] = FEEL[k as keyof typeof FEEL],
+    const [mu, down] = FEEL[k as keyof typeof FEEL],
       way: Way = {
         lat,
         k: dir.map(
@@ -80,8 +82,7 @@ const LINES = Object.fromEntries(
         ),
         v: seg.map((d, i) => (d * arc[N]) / (arc[i + 1] - arc[i])),
         mu,
-        down,
-        soft
+        down
       };
     return [k, {...way, arc: arc.map(t => t / arc[N])}];
   })
@@ -511,9 +512,10 @@ export function kerbY(a: number, lat: number) {
 }
 // what each quarter of the width is made of: old asphalt, concrete or fresh asphalt
 const CONCRETE = '#6b6962',
+  FRESH = '#2b2d31',
   ROAD = [0, 1, 2, 3].map(() => Array<string>(N).fill('#3c3f45'));
 for (const [k, a, b, from, to] of TER.surface as number[][])
-  for (let i = from; i !== to; i = (i + 1) % N) for (let q = a; q < b; q++) ROAD[q][i] = k ? '#2b2d31' : CONCRETE;
+  for (let i = from; i !== to; i = (i + 1) % N) for (let q = a; q < b; q++) ROAD[q][i] = k ? FRESH : CONCRETE;
 const kerb =
     (s: number, blue = '#2f5f9e', white = '#f2f2f2') =>
     (i: number) =>
@@ -1120,22 +1122,125 @@ for (const file of new Set(Object.values(CHASSIS).flatMap(l => l.map(h => h.file
       o.scale.setScalar(1 / (CAR_S * M_UNIT)); // the car group is scaled by CAR_S
       o.rotation.y = Math.PI; // the group drives towards +x
     }
+    SHAPE[file] = shapeOf(m);
     MODEL[file] = m;
     FAR[file] = far;
     buildCars();
   });
 // the wheels of a model (nodes wheel_fl/fr/rl/rr, split by scripts/cars.ts) and how the car last moved
 type Wheels = {m: THREE.Object3D; x: number; z: number; h: number; steer: number};
-/** Leans the bodywork on its springs, wheels on the ground: nose up and to the left, rad. */
-function lean(m: THREE.Object3D, [nose, roll]: number[]) {
-  for (const o of m.children) if (!o.name.startsWith('wheel_')) o.rotation.set(-roll, 0, -nose);
+const SHAPE: Record<string, Shape> = {}; // by file
+/** Axles and floor of a model, and each wheel's place at rest. */
+function shapeOf(m: THREE.Object3D): Shape {
+  const at = Object.fromEntries(m.children.map(o => [o.name, o.position])),
+    low = new Map<number, number>(); // the lowest point of every 40 cm of car
+  for (const o of m.children) {
+    if (o.name.startsWith('wheel_')) o.userData.home = o.position.toArray();
+    if (o.name !== 'body' && o.name !== 'dark') continue;
+    const p = (o as THREE.Mesh).geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const k = Math.round(-p.getX(i) / 0.4) * 0.4;
+      low.set(k, Math.min(low.get(k) ?? 9, p.getY(i)));
+    }
+  }
+  return {
+    front: -at.wheel_fl.x,
+    rear: -at.wheel_rl.x,
+    half: (at.wheel_fl.z + at.wheel_rl.z) / 2,
+    low: [...low].filter(([, y]) => y < 0.15)
+  };
+}
+/** Puts the bodywork where its springs have it, and each wheel on its bit of road. */
+function pose(m: THREE.Object3D, file: string, r: Ride) {
+  const y = bodyY(r, MASS[file], SHAPE[file], 0, 0);
+  for (const o of m.children) {
+    const k = WHEELS.indexOf(o.name);
+    if (k >= 0) {
+      // its arch comes down on it: the tyre gives, or it would stick out through the bodywork
+      const [x, high, z] = o.userData.home,
+        arch = bodyY(r, MASS[file], SHAPE[file], -x, z) - TYRE_W * Math.abs(r.y[2]),
+        flat = Math.max(0, r.up[k] - arch);
+      o.position.y = high + r.up[k] - flat / 2;
+      o.matrixAutoUpdate = !flat; // squashed straight down, however far it has turned: not something .scale can do
+      if (!flat) continue;
+      o.updateMatrix();
+      for (const i of [1, 5, 9]) o.matrix.elements[i] *= 1 - flat / 2 / high;
+      o.matrixWorldNeedsUpdate = true;
+    } else {
+      // it turns about the top of the wheels, so the arches do not move sideways off them
+      o.position.set(-ARCH_Y * r.y[1], y, ARCH_Y * r.y[2]);
+      o.rotation.set(-r.y[2], 0, -r.y[1]);
+    }
+  }
+}
+const WHEELS = ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'],
+  TYRE_W = 0.18, // m, half a tyre's width
+  ARCH_Y = 0.65; // m, the top of the wheels
+/** Height of the road under a wheel over flat asphalt, m: kerbs and their ribs, and the bumps of what it is made of.
+ *  The old concrete of the airfield is the rough part of Sebring; how rough is by eye, nobody has measured it. */
+function bump(a: number, lat: number) {
+  const i = Math.floor(a + N) % N,
+    kerb = kerbY(a, lat) * M_UNIT,
+    [l, r] = EDGE[i],
+    q = ROAD[Math.max(0, Math.min(3, Math.floor(((lat - l) / (r - l)) * 4)))][i],
+    rough = q === CONCRETE ? 0.007 : q === FRESH ? 0.0007 : 0.002;
+  return (
+    kerb * (1 + 0.1 * Math.sin(a * 28)) +
+    rough * (Math.sin(a * 0.53 + lat * 0.2) + 0.5 * Math.sin(a * 2.3 + lat) + 0.4 * Math.sin(a * 6.1 - lat * 2))
+  );
+}
+const SPARKS = sparks();
+track.add(SPARKS.mesh);
+/** Every car on its springs, dt seconds later. */
+function rideCars(dt: number) {
+  SPARKS.move(dt, ROAD_Y); // before the new ones: the cars have moved already
+  for (const {g, c, w} of carObjs) {
+    const file = chassisOf(c).file,
+      v = VIS.get(c),
+      s = SHAPE[file];
+    if (!w || !s) continue;
+    if (!v) {
+      pose(w.m, file, still());
+      continue;
+    }
+    const speed = (v.lane ? v.du : v.v) * M_UNIT,
+      m = MASS[file],
+      push = dt > 0 && v.was >= 0 ? [(speed - v.was) / dt, speed * speed * (v.k / M_UNIT)] : [0, 0],
+      off = v.h - onTrack(v.a, 0).h,
+      road = [s.front, s.front, s.rear, s.rear].map((x, i) => {
+        if (v.lane) return 0;
+        const side = (i % 2 ? s.half : -s.half) / M_UNIT, // to the right
+          on = x / M_UNIT;
+        return bump(
+          v.a + (on * Math.cos(off) - side * Math.sin(off)) / STEP,
+          v.lat + on * Math.sin(off) + side * Math.cos(off)
+        );
+      });
+    v.was = speed;
+    ride(v.ride, m, s, 1 - Math.min(1, c.fuel / tankOf(c)), push, speed, road, dt);
+    pose(w.m, file, v.ride);
+    const hit = v.ride.hit;
+    if (hit && m.skid && speed > 35 && hit[1] > 0.02 && g.position.distanceTo(cam.position) < 200) {
+      const h = -g.rotation.y,
+        [x, z] = [Math.cos(h), Math.sin(h)],
+        on = hit[0] / M_UNIT;
+      SPARKS.add(
+        Math.ceil(Math.min(14, hit[1] * 150)),
+        g.position.x + x * on,
+        ROAD_Y + 0.02,
+        g.position.z + z * on,
+        (x * speed) / M_UNIT,
+        (z * speed) / M_UNIT
+      );
+    }
+  }
 }
 /** Rolls a model's wheels over some metres of road and points the front ones `steer` radians to the driver's right. */
 export function rollWheels(m: THREE.Object3D, metres: number, steer = 0) {
   for (const w of m.children) {
     if (!w.name.startsWith('wheel_')) continue;
     w.rotation.order = 'YXZ'; // roll on the axle first, then steer
-    w.rotation.z = (w.rotation.z + metres / w.position.y) % (2 * Math.PI); // the axle's height = the radius
+    w.rotation.z = (w.rotation.z + metres / w.userData.home[1]) % (2 * Math.PI); // the axle's height at rest = the radius
     if (w.name.startsWith('wheel_f')) w.rotation.y = -steer;
   }
 }
@@ -1340,6 +1445,8 @@ type Seen = Body & {
   du: number;
   from: number;
   by?: boolean; // being waved past the queue under yellow
+  was: number; // m/s last frame, -1 = no frame yet
+  ride: Ride; // on its springs
   ease: number[]; // from the lane to where it was on track, (x, z, heading): fades out
 };
 export const VIS = new Map<Car, Seen>();
@@ -1420,12 +1527,10 @@ export function placeCars(dt: number) {
   const me = putCars(dt);
   const zoom = Math.tan((55 * Math.PI) / 360) / Math.tan((cam.fov * Math.PI) / 360); // the TV camera's zoom
   for (const {g, c, w, lod} of carObjs) {
-    if (w) {
-      turnWheels(g, w, dt);
-      lean(w.m, VIS.get(c)?.tilt ?? [0, 0]);
-    }
+    if (w) turnWheels(g, w, dt);
     if (lod) lod.levels[1].distance = FAR_D * zoom; // by its size on screen
   }
+  rideCars(dt); // once the wheels have turned
   return me;
 }
 const COURSE = {
@@ -1459,7 +1564,19 @@ function putCars(dt: number) {
     if (!v)
       VIS.set(
         c,
-        (v = {a: 0, lat: 0, h: 0, v: 0, k: 0, off: 0, dOff: 0, rate: 1 / 120, f: 0, tilt: [0, 0, 0, 0]} as any as Seen)
+        (v = {
+          a: 0,
+          lat: 0,
+          h: 0,
+          v: 0,
+          k: 0,
+          off: 0,
+          dOff: 0,
+          rate: 1 / 120,
+          f: 0,
+          was: -1,
+          ride: still()
+        } as any as Seen)
       );
     if (fresh) Object.assign(v, {lap: 0, lane: false, u: 0, du: 0, from: 0, ease: [0, 0, 0]});
     if (!v.lane || !v.lap) v.lap = yellowAt(R, R.t) ? SC_LAP : CLASSES[c.cls].base; // kept for the whole stop
@@ -1499,7 +1616,8 @@ function putCars(dt: number) {
         cls: c.cls,
         file: yellow && !by && !c.in,
         wave: yellow && by && !c.in,
-        kerbs: dry
+        kerbs: dry,
+        quick: (1.25 / MASS[chassisOf(c).file].spin) ** 2
       },
       place: form ? (i % 2 ? 2.2 : -2.2) : c.in ? ENDS.in.lat : undefined // grid two by two; over to the pit entry
     };
@@ -1547,21 +1665,10 @@ function putCars(dt: number) {
     w.x += v.ease[0];
     w.z += v.ease[1];
     w.h += v.ease[2];
-    v.tilt = v.tilt.map(x => x * Math.exp(-dt * 4));
     if (v.du > 1 && dt > 0) v.k = wrap(w.h + g.rotation.y, 2 * Math.PI) / (v.du * dt); // the wheel, for when it is back on track
     show(c, g, w);
   }
   drive(run, COURSE, R ? R.t : 0, dt);
-  for (const {b, c, g} of run) {
-    show(c, g, {...onTrack(b.a, b.lat), h: b.h});
-    // wheels on a kerb: up on it, and its ribs shake the car
-    const i = Math.floor(b.a) % N,
-      s = b.lat < (EDGE[i][0] + EDGE[i][1]) / 2 ? 0 : 1,
-      over = KERB[s].has(i) ? Math.min(1, Math.max(0, (Math.abs(b.lat - EDGE[i][s]) - 0.6) * -4)) : 0;
-    if (over && dt > 0) {
-      g.position.y += kerbY(b.a, b.lat + (s ? 0.55 : -0.55)); // the height under its outer wheels
-      b.tilt[3] += over * (s ? -1 : 1) * Math.sin(b.a * 7) * Math.min(1, b.v / 20) * 9 * dt;
-    }
-  }
+  for (const {b, c, g} of run) show(c, g, {...onTrack(b.a, b.lat), h: b.h});
   return me;
 }

@@ -87,6 +87,58 @@ function lapOf() {
     cuts = 0,
     quick = 0,
     lost = 0;
+  // on their springs: heights of the body and the wheels over their place at rest, m (the model faces −x, left is +z)
+  const ride = {
+      up: 0,
+      kerb: 0,
+      body: 0,
+      wheel: 0,
+      bends: 0,
+      inward: 0,
+      brakes: 0,
+      noseUp: 0,
+      poke: 0,
+      before: new Map()
+    },
+    height = (o, x, z) => {
+      const p = o.position.clone().set(x, 0, z);
+      return p.applyEuler(o.rotation).y + o.position.y;
+    },
+    springs = (o, v, slows, rate) => {
+      const body = o.w?.m.children.find(m => m.name === 'body');
+      if (!body) return;
+      const wheels = o.w.m.children.filter(m => m.name.startsWith('wheel_')),
+        now = wheels.map(w => [w.position.y - w.userData.home[1], height(body, w.position.x, w.position.z)]),
+        old = ride.before.get(o.c),
+        side = height(body, 0, 0.8) - height(body, 0, -0.8),
+        g = (v.v * 1.607 * rate) / 57.3 / 9.81; // to the right
+      ride.before.set(o.c, now);
+      for (const w of wheels) {
+        // the top of the tyre over where its arch leaves it room
+        const e = w.matrix.elements,
+          tall = w.matrixAutoUpdate ? 1 : Math.hypot(e[1], e[5], e[9]),
+          high = w.userData.home[1];
+        ride.poke = Math.max(
+          ride.poke,
+          w.position.y + high * tall - 2 * high - height(body, w.position.x, w.position.z)
+        );
+      }
+      now.forEach(([w, b], k) => {
+        ride.up = Math.max(ride.up, w);
+        if (!old || w < 0.02) return;
+        ride.kerb++;
+        ride.wheel += Math.abs(w - old[k][0]);
+        ride.body += Math.abs(b - old[k][1]);
+      });
+      if (Math.abs(g) > 1.2 && now.every(([w]) => w < 0.02)) {
+        ride.bends++;
+        if (g * side > 0) ride.inward++; // turning right it leans to the left: that side goes down
+      }
+      if (slows > 12) {
+        ride.brakes++;
+        if (height(body, -1.4, 0) > height(body, 1.4, 0)) ride.noseUp++;
+      }
+    };
   for (let s = 0; s < 125 * 60; s++) {
     for (const {c} of cars) c.dist = (c.dist + dt / base[c.cls] + 1) % 1;
     aimTV(placeCars(dt), dt);
@@ -101,14 +153,16 @@ function lapOf() {
       if (s) cut = s; // the first one may still be a tower from before
       on = tower;
     }
-    for (const {c, g} of cars) {
-      const {x, z} = g.position,
+    for (const o of cars) {
+      const {c, g} = o,
+        {x, z} = g.position,
         h = -g.rotation.y,
         v = VIS.get(c),
         m = was.get(c),
         rate = m ? (wrap(h - m.h, 2 * Math.PI) / dt) * 57.3 : 0;
-      was.set(c, {x, z, h, rate});
+      was.set(c, {x, z, h, rate, v: v.v});
       if (s < 300) continue; // they settle down first
+      springs(o, v, (m.v - v.v) / dt, rate);
       const i = Math.floor(v.a),
         see = (k, y) => (worst[k] = Math.max(worst[k], y || 0));
       if (!isFinite(x + z + h)) return ['a car is nowhere'];
@@ -129,6 +183,12 @@ function lapOf() {
     .map(k => `${k} ${worst[k].toFixed(2)}, over ${limit[k]}`);
   if (lost || quick || cuts < TVS.length / 3)
     bad.push(`TV: your car out of the picture ${lost} frames, ${cuts} cuts, ${quick} of them within 2 s`);
+  const {up, kerb, body, wheel, bends, inward, brakes, noseUp} = ride;
+  if (!(up > 0.04 && kerb > 1000)) bad.push(`wheels do not climb the kerbs: ${up.toFixed(3)} m, ${kerb} times`);
+  if (!(body < wheel * 0.5)) bad.push(`on a kerb the body moves ${(body / wheel).toFixed(2)} times what the wheels do`);
+  if (!(bends > 1000 && inward < bends * 0.05)) bad.push(`leaning into the corner ${inward} of ${bends} times`);
+  if (!(brakes > 1000 && noseUp < brakes * 0.05)) bad.push(`nose up on the brakes ${noseUp} of ${brakes} times`);
+  if (ride.poke > 0.001) bad.push(`a wheel ${(ride.poke * 100).toFixed(1)} cm through its arch`);
   return bad;
 }
 
@@ -288,7 +348,8 @@ function stops() {
     if (o.w && seen[i].off.size < 4) bad.push(`car ${i} changed ${seen[i].off.size} wheels`);
     if (
       wheels(o).some(
-        w => w.userData.home && w.position.toArray().some((x, k) => Math.abs(x - w.userData.home[k]) > 0.01)
+        // not its height: back on the track it follows the bumps
+        w => w.userData.home && [0, 2].some(k => Math.abs(w.position.getComponent(k) - w.userData.home[k]) > 0.01)
       )
     )
       left.add(i);

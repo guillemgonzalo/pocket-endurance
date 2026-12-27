@@ -24,7 +24,7 @@ export function kerbRoom(kerbs: number[][], n: number) {
   return room;
 }
 /** What a driver knows of its kind of car: the racing line (place, curvature and units per lap share, by point). */
-export type Way = {lat: number[]; k: number[]; v: number[]; mu: number; down: number; soft: number};
+export type Way = {lat: number[]; k: number[]; v: number[]; mu: number; down: number};
 export type Body = {
   a: number; // float track point
   lat: number;
@@ -36,7 +36,6 @@ export type Body = {
   rate: number; // laps a second the engine is moving it at
   f: number; // the engine's lap share last frame
   way?: Way; // the line it was following last frame
-  tilt: number[]; // pitch and roll (rad) and how fast they change: the springs
 };
 export type Driver = {
   b: Body;
@@ -51,6 +50,7 @@ export type Driver = {
   file?: boolean; // yellow flag: single file, in the engine's order, no fighting
   wave?: boolean; // yellow flag: waved past the queue, on the left of it
   cls: string;
+  quick: number; // how readily it turns in, 1 = average (by where its weight is)
 };
 const CAR = 4, // units between the middles of two cars nose to tail (a car is ≈ 3)
   SIDE = 1.9, // and side by side (a car is ≈ 1.25 wide)
@@ -205,8 +205,7 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
   all.forEach((d, i) => {
     const {b, way} = d,
       {want, v, line, slip, w} = plans[i],
-      grip = (way.mu + way.down * (b.v * 1.607) ** 2) * G * 1.25,
-      v0 = b.v;
+      grip = (way.mu + way.down * (b.v * 1.607) ** 2) * G * 1.25;
     // brakes and engine
     b.v = Math.max(0, b.v + clamp((v - b.v) * 6, -Math.min(grip, 22), 9) * dt);
     // moving off the line and back, smoothly
@@ -226,20 +225,13 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
         (2 * turn) / reach;
     // hands turn the wheel only so fast
     const hands = (5 * dt) / Math.max(8, b.v);
-    b.k += clamp((clamp(k, -most, most) - b.k) * Math.min(1, dt * 14), -hands, hands);
+    b.k += clamp((clamp(k, -most, most) - b.k) * Math.min(1, dt * 14 * d.quick), -hands, hands);
     b.h += b.v * b.k * dt;
     // where that takes it
     const off = b.h - road.bend(b.a),
       curve = wrap(road.bend(b.a + 0.5) - road.bend(b.a - 0.5), 2 * Math.PI) / step;
     b.a = (b.a + (b.v * Math.cos(off) * dt) / (step * Math.max(0.3, 1 - curve * b.lat)) + n) % n;
     b.lat += b.v * Math.sin(off) * dt;
-    // the body on its springs: nose down on the brakes, leaning out of the corner
-    // (2 g at most, and damped: a quick left and right does not rock it)
-    const push = [((b.v - v0) / dt) * 0.7, b.v * b.v * b.k].map(x => clamp(x / G, -2, 2) * way.soft);
-    for (let j = 0; j < 2; j++) {
-      b.tilt[j + 2] += ((push[j] - b.tilt[j]) * 80 - 16 * b.tilt[j + 2]) * dt;
-      b.tilt[j] += b.tilt[j + 2] * dt;
-    }
   });
   touch(all, road, dt);
 }
