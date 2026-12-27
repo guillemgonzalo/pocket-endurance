@@ -20,8 +20,9 @@ export type Slip = {
   t: number; // seconds in this stage
 };
 /** How far over each edge of the asphalt the kerbs let a car go at each point, units: the wheels of one side run on the
-    kerb, and it gets on and off it little by little. kerbs = [side −1/1, from, to] in points of the n round the lap. */
-export function kerbRoom(kerbs: number[][], n: number) {
+    kerb, and it gets on and off it little by little. Less where a wall stands right behind the kerb. kerbs = [side −1/1,
+    from, to] in points of the n round the lap; free = units to anything solid, left and right of each point. */
+export function kerbRoom(kerbs: number[][], free: number[], n: number) {
   const room = [new Array<number>(n).fill(0), new Array<number>(n).fill(0)];
   for (const [side, from, to] of kerbs) {
     const long = (to - from + n) % n;
@@ -32,6 +33,16 @@ export function kerbRoom(kerbs: number[][], n: number) {
       r[i] = Math.max(r[i], 0.85 * x * x * (3 - 2 * x));
     }
   }
+  // the bodywork reaches WIDE / 2 out of the middle, which is 0.85 inside the edge with no kerb; 0.1 to spare
+  room.forEach((r, e) =>
+    r.forEach((x, i) => {
+      for (let j = -9; j <= 9; j++) {
+        const wall = free[2 * ((i + j + n) % n) + e] - THICK - WIDE / 2 + 0.85 - 0.1;
+        x = Math.min(x, Math.max(0, wall) + 0.1 * Math.abs(j));
+      }
+      r[i] = x;
+    })
+  );
   return room;
 }
 /** What a driver knows of its kind of car: the racing line (place, curvature and units per lap share, by point). */
@@ -70,6 +81,8 @@ export type Driver = {
   held: boolean; // the engine keeps its clock still, after a mistake
   quick: number; // how readily it turns in, 1 = average (by where its weight is)
 };
+/** Units from the middle of a car off the track to anything solid, whichever way it points. */
+export const CLEAR = 2;
 const CAR = 4, // units between the middles of two cars nose to tail (a car is ≈ 3)
   SIDE = 1.9, // and side by side (a car is ≈ 1.25 wide)
   LONG = 3, // the bodywork itself
@@ -78,7 +91,7 @@ const CAR = 4, // units between the middles of two cars nose to tail (a car is �
   TIGHT = 0.02, // curvature of a corner too tight to go into side by side (a radius of 80 m)
   PATIENCE = 1.2, // seconds a driver waits behind for a clean gap
   ROOM = 90, // from how far the queue moves over for a car waved past it
-  CLEAR = 1.8, // units from the middle of a car off the track to anything solid, whichever way it points
+  THICK = 0.5, // from the middle line of a tyre wall, where the free room ends, to its face
   G = 9.81 / 1.607;
 export const wrap = (x: number, n: number) => x - Math.round(x / n) * n;
 const at = (l: number[], a: number) => {
@@ -358,11 +371,7 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     b.a = (b.a + (b.v * Math.cos(off) * dt) / (step * Math.max(0.3, 1 - curve * b.lat)) + n) % n;
     b.lat += b.v * Math.sin(off) * dt;
     const s = b.slip;
-    if (s && (s.stage === 'off' || s.stage === 'back')) {
-      // the last resort: a wall is never gone through
-      const wall = road.within(b.a, s.side * 99, false) + s.side * (0.85 + road.room(b.a, s.side) - CLEAR * 0.8);
-      if (b.lat * s.side > wall * s.side) b.lat = wall;
-    }
+    solid(b, road);
     // the tail steps out as it runs wide and swings until the tyres bite again
     const aim = s?.stage === 'off' ? -s.side * (0.5 + 0.35 * dice(d.num, d.lap)) * clamp((b.v - 5) / 10, 0, 1) : 0;
     b.dYaw += ((aim - b.yaw) * 14 - b.dYaw * 3) * dt;
@@ -370,6 +379,19 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     if (!s && Math.abs(b.yaw) + Math.abs(b.dYaw) < 1e-3) b.yaw = b.dYaw = 0;
   });
   touch(all, road, dt);
+}
+/** The last resort: no car goes through a wall, however it stands. It scrapes along it and loses speed. */
+function solid(b: Body, road: Road) {
+  const side = Math.sign(b.lat) || 1,
+    turned = b.h + b.yaw - road.bend(b.a),
+    reach = (Math.abs(Math.sin(turned)) * LONG + Math.abs(Math.cos(turned)) * WIDE) / 2,
+    free = [-1, 0, 1].reduce((m, i) => Math.min(m, road.room(b.a + i, side)), 99),
+    wall = road.within(b.a, side * 99, false) * side + Math.max(0, 0.85 + free - THICK - reach);
+  if (b.lat * side <= wall) return;
+  b.off += side * wall - b.lat;
+  b.lat = side * wall;
+  if (b.dOff * side > 0) b.dOff = 0;
+  b.v *= 0.98;
 }
 /** How car p's body cuts into q's as they really stand, on a bend too: how deep, and the way out for p along the track
     and across it (null = they do not touch). */
