@@ -18,10 +18,12 @@ import {
   RAT,
   REPAIR,
   SC_CATCH,
+  SC_CLOSE,
   SC_GAP,
   SC_LAP,
   PIT_IN,
   SC_SAVE,
+  SC_PASS,
   SC_WAVE,
   SLOW,
   TIRED_ERR,
@@ -692,7 +694,9 @@ export function stepRace(R: Race, dt: number, H: Host) {
   R.t = Math.min(RACE, R.t + dt);
   // behind the safety car nobody overtakes: each car closes up to the one ahead, from the front of the queue back
   const sc = yellowAt(R, R.t) ? dt / SC_LAP : 0;
-  let last = 0; // laps behind the safety car of the last car moved
+  const waving = !!sc && R.cars.some(c => c.wave && !c.dnf); // the queue waits for them to go by before it closes up
+  let last = 0, // laps behind the safety car of the last car moved
+    ahead = sc; // and laps it moved
   // racing, a car that catches a rival of its class needs a lap with some luck to pass it: the leaders move first
   const from = sc ? [] : R.cars.filter(c => !c.dnf && !c.pit).map(c => ({c, at: c.dist, d0: totalOf(c)})),
     front: Record<string, {c: Car; d0: number; go: number}> = {}; // the last car moved of each class
@@ -717,9 +721,16 @@ export function stepRace(R: Race, dt: number, H: Host) {
     let go = (d - held) / lapTime(R, c, H);
     if (sc) {
       const gap = behind(R, c) + sc;
-      if (c.wave) c.wave = gap > go;
-      else {
-        go = Math.min(go, Math.max(0, gap - last - SC_GAP));
+      if (c.wave) {
+        go = Math.min(go, d / SC_PASS); // past the queue without rushing, all of them alike
+        c.wave = gap > go;
+      } else {
+        // at the speed of the car ahead, easing into its place behind it; too close, it drops back without stopping
+        const room = gap - last - SC_GAP;
+        let max = Math.max(ahead * 0.6, ahead + (room - ahead) * Math.min(1, d / SC_CLOSE));
+        if (waving && room < 0.1) max = Math.min(max, Math.max(ahead, sc * 1.1));
+        go = Math.min(go, max);
+        ahead = go;
         last = gap - go;
       }
     } else {
@@ -755,6 +766,8 @@ export function stepRace(R: Race, dt: number, H: Host) {
       for (const cls of Object.keys(CLASSES)) {
         const [lead, ...rest] = order(R, cls).filter(c => !c.dnf);
         for (const c of rest) c.wave = behind(R, c) < behind(R, lead);
+        if (R.me.wave && R.me.cls === cls)
+          H.log('Race control waves us by: past the queue on the left, round to the back of it, and a lap regained.');
       }
   }
   globalEvents(R, prev, H);
