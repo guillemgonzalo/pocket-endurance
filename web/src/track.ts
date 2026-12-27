@@ -10,7 +10,7 @@ import LINE_DATA from './line.json';
 import {MASS, bodyY, ride, still, type Ride, type Shape} from './springs';
 import {dust, strips} from './dust';
 import {sparks} from './sparks';
-import {drive, kerbRoom, put, wrap, type Body, type Driver, type Way} from './drive';
+import {CLEAR, drive, kerbRoom, put, wrap, type Body, type Driver, type Way} from './drive';
 /* ================= 3D: circuit ================= */
 export const TRACK =
   'M335 497L545 500Q610 498 628 465Q640 440 636 400L632 285Q630 215 618 205Q600 198 585 195Q560 175 530 172Q505 175 490 200Q450 290 380 320Q330 335 250 336L90 338Q62 340 58 325Q56 305 70 290L90 245Q110 205 140 192Q200 165 250 148Q270 135 345 65Q380 30 400 18Q412 15 425 35Q445 60 470 62Q500 75 540 70Q580 55 610 42L680 40Q692 45 690 70L688 280Q688 310 700 330L790 450Q805 475 790 500L770 600Q760 630 730 632L210 632Q140 632 112 600Q95 575 108 530Q120 505 170 500Z';
@@ -42,7 +42,7 @@ export const N: number = TERRAIN.loop.length / 2, // points round the lap, ≈ 2
   }
   svg.remove();
 }
-const RIDE = kerbRoom((TERRAIN as any).kerbs, N);
+const RIDE = kerbRoom((TERRAIN as any).kerbs, (TERRAIN as any).verge.room, N);
 /** A lateral place kept on the track at point i: a car's half width and a bit inside the asphalt, or out over the kerbs. */
 const within = (i: number, lat: number, kerbs: boolean) =>
   Math.max(EDGE[i][0] + 0.85 - (kerbs ? RIDE[0][i] : 0), Math.min(EDGE[i][1] - 0.85 + (kerbs ? RIDE[1][i] : 0), lat));
@@ -1980,7 +1980,7 @@ function putCars(dt: number) {
       const free = WIDE.filter(w => ![...VIS.values()].some(o => o.slip?.at === w.at)),
         {at, side, room} = (free.length ? free : WIDE)[(c.num * 7 + c.laps * 3) % (free.length || WIDE.length)];
       const stage = c.hold > 40 ? 'limp' : yellow ? 'pay' : 'soon';
-      v.slip = {stage, at, side, far: Math.min(5.5, room - 1.8), t: 0};
+      v.slip = {stage, at, side, far: Math.min(5.5, room - CLEAR), t: 0};
     }
     run.push(d);
   });

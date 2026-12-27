@@ -906,6 +906,73 @@ function home() {
     cars.some(({c}, i) => c.laps !== laps[i]) && 'the lap after the flag counts for the result'
   ].filter(Boolean);
 }
+/** No car into a wall, a fence or a building, as they are drawn: racing, after a mistake or with a puncture, in and out
+    of the pits and on the lap after the flag. */
+function walls() {
+  const {cars, R, placeCars, VIS} = window.PE,
+    M = 1 / TERRAIN.scale, // units a metre
+    base = {GTP: 108.5, LMP2: 111.5, 'GTD PRO': 122, GTD: 122},
+    dt = 1 / 30,
+    [long, wide] = [2.3 * M, 0.95 * M], // half a car
+    grid = new Map(), // points along every wall, by squares of 4 units
+    hits = new Map(),
+    cell = (x, z) => Math.floor(x / 4) * 10000 + Math.floor(z / 4),
+    add = (r, half, name) => {
+      for (let j = 0; j + 3 < r.length; j += 2) {
+        const [dx, dz] = [r[j + 2] - r[j], r[j + 3] - r[j + 1]],
+          m = Math.ceil(Math.hypot(dx, dz) * 4) || 1;
+        for (let i = 0; i <= m; i++) {
+          const [x, z] = [r[j] + (dx * i) / m, r[j + 1] + (dz * i) / m],
+            k = cell(x, z);
+          if (!grid.has(k)) grid.set(k, []);
+          grid.get(k).push([x, z, half, name]);
+        }
+      }
+    };
+  // as track.ts draws them: 0 wall, 1 tyres, 2 fence, 3 wall and fence
+  for (const [kind, r] of TERRAIN.barriers)
+    add(r, [0.25, 0.8, 0, 0.25][kind] * M, ['wall', 'tyres', 'fence', 'wall'][kind]);
+  for (const b of TERRAIN.buildings) if (!(b[3] > 0)) add([...b[2], ...b[2].slice(0, 2)], 0, 'building');
+  VIS.clear();
+  Object.assign(R, {t: 1000, caut: [], sc: null});
+  cars.forEach(({c}, i) =>
+    Object.assign(c, {pit: 0, hold: 0, stop: null, in: false, dnf: false, wave: false, dist: (i * 0.618) % 1})
+  );
+  for (let s = 0; s < 420 * 30; s++) {
+    if (s === 8100) R.done = true; // the flag, after 270 s
+    if (R.done) R.flagMs = Date.now() - (s - 8100) * dt * 1000;
+    else
+      cars.forEach(({c}, i) => {
+        if (c.pit > 0) return void (c.pit = Math.max(0, c.pit - dt));
+        if (c.hold > 0) return void (c.hold = Math.max(0, c.hold - dt));
+        const d = c.dist + dt / base[c.cls];
+        c.dist = d % 1;
+        c.in = i % 6 === 2 && d > 0.9 && d < 1;
+        if (d < 1) return;
+        c.laps++;
+        if (i % 3 === 1) c.hold = i % 12 === 1 ? 60 : 8 + (i % 13);
+        if (i % 6 === 2) Object.assign(c, {out: c.laps, pit: 60, stop: {fuel: 40, tyres: 20, t: 60}});
+      });
+    placeCars(dt);
+    if (s < 30) continue;
+    for (const {c, g} of cars) {
+      const {x, z} = g.position,
+        [cos, sin] = [Math.cos(g.rotation.y), -Math.sin(g.rotation.y)];
+      for (const i of [-4, 0, 4])
+        for (const j of [-4, 0, 4])
+          for (const [wx, wz, half, name] of grid.get(cell(x + i, z + j)) ?? []) {
+            const [dx, dz] = [wx - x, wz - z],
+              deep = half + Math.min(long - Math.abs(dx * cos + dz * sin), wide - Math.abs(dz * cos - dx * sin));
+            if (deep < 0.05) continue;
+            const v = VIS.get(c),
+              k = `${name} ${v?.lane ? 'in the pit lane' : `at point ${Math.round(v?.a / 20) * 20}`}`;
+            hits.set(k, Math.max(hits.get(k) ?? 0, deep));
+          }
+    }
+  }
+  return [...hits].map(([k, deep]) => `a car goes ${(deep / M).toFixed(1)} m into the ${k}`);
+}
+
 /** Cars that run wide after a mistake: a race of its own, green or under yellow. */
 const inRace = (test, arg) => async () => {
     const pg = await open(SAVE);
@@ -917,12 +984,13 @@ const inRace = (test, arg) => async () => {
   },
   slipsGreen = inRace(mistakes, false),
   slipsYellow = inRace(mistakes, true),
-  finish = inRace(home);
+  finish = inRace(home),
+  solid = inRace(walls);
 
 try {
   // each on its own page, all at once
   await Promise.all(
-    Object.entries({newGame, globe, city, cameras, weekend, slipsGreen, slipsYellow, finish}).map(
+    Object.entries({newGame, globe, city, cameras, weekend, slipsGreen, slipsYellow, finish, solid}).map(
       async ([name, part]) => {
         const t = Date.now();
         await part().catch(e => errs.push(`${name}: ${e.message}`)); // the others still get to finish
