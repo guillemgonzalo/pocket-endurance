@@ -6,6 +6,7 @@
    Lit by the city's real local time: at night, window, street and runway lights. Camera: an orbit like the
    circuit's AERIAL. */
 import {shower} from './rain';
+import {TURN, keep, kept} from './cams';
 import * as THREE from 'three';
 import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -894,10 +895,14 @@ const LAMPS: Record<
   }
 };
 /** The flight's camera (the trip's 3D map, a plane flying): behind it, from its left side, from the nearest
-    airport's tower (≤ 12 km, else behind) or from the pilots' seat. Not saved. */
+    airport's tower (≤ 12 km, else behind) or from the pilots' seat. */
 export const FLY_CAMS = ['chase', 'side', 'tower', 'cockpit'] as const;
-export let flyCam: (typeof FLY_CAMS)[number] = 'chase';
-export const nextFlyCam = () => (flyCam = FLY_CAMS[(FLY_CAMS.indexOf(flyCam) + 1) % FLY_CAMS.length]);
+export let flyCam = FLY_CAMS[kept('flyCam', [[0, FLY_CAMS.length - 1]])?.[0] || 0] || 'chase';
+export function nextFlyCam() {
+  keepSite();
+  flyCam = FLY_CAMS[(FLY_CAMS.indexOf(flyCam) + 1) % FLY_CAMS.length];
+  if (cur?.fly) frameO();
+}
 /** The real weather where the map is (Open-Meteo, at its centre; on a flight every SKY_KM along it): cloud cover low
     and mid (0-1) and rain or snow (mm/h). Flights fly through low-poly clouds (two layers, as many as the cover says;
     over a city they would hide the map); rain or snow falls around the camera (under the clouds); an overcast sky
@@ -4163,10 +4168,38 @@ async function recentre(v: View) {
   move(O);
 }
 
+/** The camera's name on the map loaded, for cams.ts: one framing per city, and per trip leg and flight camera. */
+let camAt = '';
+export function keepSite() {
+  keep('flyCam', [FLY_CAMS.indexOf(flyCam)]);
+  const at = cur?.follow === undefined ? [O.x, O.z] : [0, 0]; // (on a trip the centre is the cargo)
+  if (camAt) keep(camAt, [...at, O.d, O.yaw, O.pitch]);
+}
+/** The orbit where the player left it on this map, or (first) its first framing. */
+function frameO(first = false) {
+  const v = cur!,
+    trip = v.follow !== undefined,
+    // city and airport in the frame, in the width the side panel leaves
+    vw = $('side').getBoundingClientRect().left || innerWidth,
+    fit = (span * 1.4) / (2 * Math.tan((cam.fov * RAD) / 2) * Math.min(1, vw / innerHeight));
+  camAt = `site:${v.leg || v.key}${trip ? `:${G.trip?.sent ?? 0}:${v.fly ? flyCam : ''}` : ''}`;
+  const pan = [-PAN, PAN],
+    k = !first && kept(camAt, [pan, pan, trip ? CHASE : ZOOM, TURN, [v.fly ? -1.3 : 0.2, 1.5]]);
+  if (!trip) [O.x, O.z] = k || [0, 0];
+  [O.d, O.yaw, O.pitch] = k
+    ? k.slice(2)
+    : trip
+      ? [v.fly ? 60 : 15, 0, 0.3] // chase: yaw is from behind the truck (plane)
+      : [clamp(fit, 300, ZOOM[1]), Math.PI / 2, 0.45];
+}
+export const resetSite = () => cur && frameO(true);
+
 /** A new city: drop everything and start again around it. */
 async function start() {
   const v = view(),
     key = v.key;
+  keepSite();
+  camAt = ''; // nothing to keep until the new map has its framing
   starting = true;
   starts++;
   turn = v.hq?.rot || 0;
@@ -4199,15 +4232,8 @@ async function start() {
   ctr = {lat: v.lat, lon: v.lon};
   ap = {code: v.ap, ...(apLL(v.ap) || ctr)};
   span = v.span;
-  // city and airport in the frame, in the width the side panel leaves
-  const vw = $('side').getBoundingClientRect().left || innerWidth,
-    fit = (span * 1.4) / (2 * Math.tan((cam.fov * RAD) / 2) * Math.min(1, vw / innerHeight));
-  Object.assign(
-    O,
-    v.follow === undefined
-      ? {x: 0, z: 0, d: clamp(fit, 300, ZOOM[1]), yaw: Math.PI / 2, pitch: 0.45}
-      : {x: 0, z: 0, d: v.fly ? 60 : 15, yaw: 0, pitch: 0.3} // chase: yaw is from behind the truck (plane)
-  );
+  O.x = O.z = 0;
+  frameO();
   head = NaN;
   // heights from the lowest land at the centre
   const [gx, gy] = xzM(0, 0),
