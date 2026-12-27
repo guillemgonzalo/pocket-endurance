@@ -52,7 +52,7 @@ function checkLines() {
     The classes start mixed up, so they lap each other all the way, and no car may go through another. */
 function lapOf() {
   const {cars, R, placeCars, VIS, lineOf, arcAt} = window.PE,
-    base = {GTP: 108.5, LMP2: 111.5, 'GTD PRO': 121.5, GTD: 122},
+    base = {GTP: 108.5, LMP2: 111.5, 'GTD PRO': 122, GTD: 122},
     worst = {jump: 0, turn: 0, off: 0, late: 0, through: 0},
     // units, degrees a second from one frame to the next, units, seconds, units inside another car (they are 1.2 wide)
     limit = {jump: 0.1, turn: 8, off: 2, late: 4, through: 0.35},

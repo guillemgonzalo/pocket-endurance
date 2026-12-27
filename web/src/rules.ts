@@ -4,6 +4,7 @@
 export const table = <T>(o: Record<string, T>) => o;
 export const RACE = 12 * 3600,
   LAST = 11 * 3600;
+const GT3_CAR = {base: 122, tank: 26}; // GTD PRO and GTD race the same cars: only the drivers make the difference
 export const CLASSES = table({
   GTP: {
     base: 108.5,
@@ -30,8 +31,7 @@ export const CLASSES = table({
     desc: 'Privateer ORECA · 12 cars'
   },
   'GTD PRO': {
-    base: 121.5,
-    tank: 26,
+    ...GT3_CAR,
     cars: 13,
     fee: 50000,
     lic: 1,
@@ -42,8 +42,7 @@ export const CLASSES = table({
     desc: 'All-pro GT3 · 13 cars'
   },
   GTD: {
-    base: 122.0,
-    tank: 26,
+    ...GT3_CAR,
     cars: 19,
     fee: 20000,
     lic: 0,
