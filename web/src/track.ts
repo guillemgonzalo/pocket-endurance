@@ -455,7 +455,19 @@ function ribbon(a: Lat, b: Lat, y: number, colorFn: (i: number) => string | null
   m.receiveShadow = true;
   return m;
 }
-const ROAD_Y = 0.25; // height of the asphalt
+/** Paint on the asphalt: level with it, drawn right after it and before whatever stands on it, so it never covers a
+    wheel. */
+export function paint(m: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>) {
+  Object.assign(m.material, {depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8});
+  m.renderOrder = -2;
+  return m;
+}
+/** What paint goes on. */
+function base<T extends THREE.Mesh>(m: T) {
+  m.renderOrder = -3;
+  return m;
+}
+export const ROAD_Y = 0.25; // height of the asphalt
 // blue and white kerbs where the photo shows them: KERB[side][point]
 const KERB = [new Set<number>(), new Set<number>()];
 for (const [d, from, to] of TER.kerbs as [number, number, number][])
@@ -529,8 +541,8 @@ track.add(
       );
     };
   track.add(
-    strip(inner, outer(0), ROAD_Y - 0.01, () => CONCRETE),
-    strip(outer(0), outer(7.6), ROAD_Y - 0.03, between('#807d75')),
+    base(strip(inner, outer(0), ROAD_Y - 0.01, () => CONCRETE)),
+    base(strip(outer(0), outer(7.6), ROAD_Y - 0.03, between('#807d75'))),
     bound(() => -3.4 * M),
     bound(outer(-0.4)),
     strip(
@@ -1071,7 +1083,6 @@ export function showDots(on: boolean) {
   });
 }
 let PSIDE = 0, // which side of the pit lane the garages are on: away from the track
-  PLINE = 0, // the start line along the pit lane (0..1)
   PLEN = 0; // the pit lane's length, units
 /** Where the pit lane leaves the track and joins it again: float track point, and lateral place. */
 const ENDS = {in: {a: 0, lat: 0}, out: {a: 0, lat: 0}};
@@ -1086,12 +1097,6 @@ function pitSetup() {
       PTS.reduce((b, q, k) => (Math.hypot(q.x - x, q.z - z) < Math.hypot(PTS[b].x - x, PTS[b].z - z) ? k : b), 0),
     t = PTS[near(m.x, m.z)];
   PSIDE = (t.x - m.x) * -Math.sin(m.h) + (t.z - m.z) * Math.cos(m.h) > 0 ? -1 : 1;
-  let b = 1e9;
-  for (let u = 0; u <= 1; u += 0.002) {
-    const p = pitPoint(u),
-      d = Math.hypot(p.x - PTS[0].x, p.z - PTS[0].z);
-    if (d < b) [b, PLINE] = [d, u];
-  }
   for (let k = 1; k < PITL.length; k++) PLEN += Math.hypot(PITL[k].x - PITL[k - 1].x, PITL[k].z - PITL[k - 1].z);
   for (const [k, u] of [
     ['in', 0],
@@ -1109,7 +1114,8 @@ function pitSetup() {
 }
 const STALLS = Object.values(CLASSES).reduce((n, c) => n + c.cars, 0); // one a car
 const FREE: number[] = []; // where along the pit lane (0..1) a car can stop: no wall in the way
-/** Car i's garage along the pit lane (0..1): past the start line, up to where the wall ends, evenly over the free part. */
+/** Car i's garage along the pit lane (0..1): all along the pit wall, evenly over the free part.
+    The whole wall is needed: closer than ~8 m a car cannot steer out past the one in front. */
 const slot = (i: number) => FREE[Math.floor(((i + 0.5) / STALLS) * FREE.length)];
 /** The free part: the real wall bulges into the stalls around the stairs of a footbridge. */
 function freeStalls() {
@@ -1120,7 +1126,7 @@ function freeStalls() {
         for (let t = 0; t < 1; t += 0.1) o.push([r[j] + (r[j + 2] - r[j]) * t, r[j + 1] + (r[j + 3] - r[j + 1]) * t]);
       return o;
     });
-  for (let u = PLINE + 0.03; u < TER.garages[1]; u += 0.0005) {
+  for (let u = TER.garages[0] + 0.03; u < TER.garages[1]; u += 0.0001) {
     const p = pitPoint(u),
       c = Math.cos(p.h),
       s = Math.sin(p.h);
@@ -1160,7 +1166,7 @@ function lanePoint(u: number, box: number, lat = ENDS.in.lat) {
 }
 function boxPoint(i: number) {
   pitSetup();
-  return lanePoint(slot(i) * PLEN, slot(i) * PLEN); // slots past the start line
+  return lanePoint(slot(i) * PLEN, slot(i) * PLEN);
 }
 /** Every car's place in the pits, in the order of the field, and which side of it the garages are on. */
 export const stalls = () => Array.from({length: STALLS}, (_, i) => ({...boxPoint(i), side: PSIDE}));
