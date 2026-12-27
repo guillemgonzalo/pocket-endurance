@@ -171,7 +171,7 @@ function stops() {
     {t, caut, sc} = R,
     dt = 1 / 30,
     total = 195, // what all the jobs take, with the way through the pit lane
-    seen = cars.map(() => ({lift: 0, off: new Set()})),
+    seen = cars.map(() => ({lift: 0, off: new Set(), wiped: 0})),
     wheels = o => (o.w ? o.w.m.children.filter(w => w.name.startsWith('wheel_')) : []),
     hit = new Set(),
     // the four corners of a car, a bit smaller than it, metres
@@ -240,6 +240,7 @@ function stops() {
     });
     cars.forEach((o, i) => {
       if (yards[i].lift > seen[i].lift) seen[i].lift = yards[i].lift;
+      seen[i].wiped |= yards[i].wiped;
       wheels(o).forEach((w, k) => {
         const home = w.userData.home;
         if (home && Math.abs(w.position.z - home[2]) > 0.3) seen[i].off.add(k);
@@ -258,6 +259,7 @@ function stops() {
   const bad = [];
   cars.forEach((o, i) => {
     if (seen[i].lift < 0.1) bad.push(`car ${i} never on its jacks`);
+    if (o.w && seen[i].wiped !== 15) bad.push(`car ${i} not all cleaned: ${seen[i].wiped}`); // nose, lights, screen
     if (o.w && seen[i].off.size < 4) bad.push(`car ${i} changed ${seen[i].off.size} wheels`);
     if (
       wheels(o).some(

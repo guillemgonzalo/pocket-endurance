@@ -56,8 +56,8 @@ export function figures(n: number, shirt: (i: number) => string, head = (i: numb
   };
 }
 
-const [FRONT, REAR, HELP, FUEL, STOP, NEXT, OLD] = [0, 1, 2, 3, 4, 5, 6], // who is who; NEXT and OLD are the drivers
-  CREW = 7,
+const [FRONT, REAR, HELP, FUEL, STOP, CLEAN, NEXT, OLD] = [0, 1, 2, 3, 4, 5, 6, 7], // NEXT and OLD are the drivers
+  CREW = 8,
   LINE = 2.68, // u of the line the nose stops at
   HOME: Spot[] = [
     [-0.3, 4.2],
@@ -65,6 +65,7 @@ const [FRONT, REAR, HELP, FUEL, STOP, NEXT, OLD] = [0, 1, 2, 3, 4, 5, 6], // who
     [0.35, 4.45],
     [1.7, 4.1],
     [3.4, 4.2],
+    [4.1, 4.3],
     [1, 5.4],
     [1, 5.4]
   ],
@@ -74,6 +75,7 @@ const [FRONT, REAR, HELP, FUEL, STOP, NEXT, OLD] = [0, 1, 2, 3, 4, 5, 6], // who
     [0, 2.4],
     [-0.8, 2.4],
     [LINE, 2.3], // on the painted line: it shows the driver where to stop
+    [4.1, 4.3], // comes out once the car stands
     [0.9, 2.6],
     [1, 5.4]
   ],
@@ -82,6 +84,14 @@ const [FRONT, REAR, HELP, FUEL, STOP, NEXT, OLD] = [0, 1, 2, 3, 4, 5, 6], // who
   DOOR = 0.35, // u of the driver's door, on the garages' side
   FILL = -0.8, // and of the filler
   RUN = 5, // m/s
+  // what gets cleaned, in this order: from which second to which, where they stand and how tall
+  WIPE: [number, number, Spot, number][] = [
+    [0, 5, [3.2, -0.45], 0.75], // the air intakes on the nose
+    [5, 8, [3.2, 0.65], 0.8], // the headlights
+    [8, 11, [3.2, -0.65], 0.8],
+    [11, 18, [0.75, -1.5], 1] // the windscreen, from the lane: whoever changes the front wheels is on the other side by now
+  ],
+  AWAY = 3, // s before the car can go: back home
   LIFT = 0.12; // how high the air jacks raise the car
 export const TEAM = ['#c8453b', '#2f5f9e', '#e0a63a', '#3d7a4a', '#7a4a8c', '#d9753a', '#2b2e35', '#3f9aa8'],
   /** Every car's stall. */
@@ -133,13 +143,15 @@ type Yard = {
   tyres: Tyre[]; // fl, fr, rl, rr
   lift: number;
   sides: number[] | null; // how wide the car is at its door and at its filler
+  wiped: number; // which of WIPE got cleaned in this stop, one bit each
 };
 export const yards: Yard[] = pits.map(() => ({
   men: HOME.map(([u, w], k) => ({u, w, a: -Math.PI / 2, tall: k === OLD ? 0 : 1})),
   busy: true, // to draw them once
   tyres: [],
   lift: 0,
-  sides: null
+  sides: null,
+  wiped: 0
 }));
 const part = (f: number, a: number, b: number) => Math.max(0, Math.min(1, (f - a) / (b - a))),
   mix3 = (a: P, b: P, k: number): P => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
@@ -216,6 +228,50 @@ function dodge(m: Man, [cu, cw]: Spot, a: number) {
 const ray = new THREE.Raycaster(),
   frame = new THREE.Matrix4(),
   basis = new THREE.Matrix4();
+/** What there is to clean on each car model, metres: the nose, a headlight, and the windscreen's bottom and top 0.35 m
+ *  to one side and in the middle, where it bulges. */
+const fronts = new Map<THREE.BufferGeometry, P[]>();
+function frontOf(car: THREE.Object3D) {
+  const mesh = (n: string) => car.children.find(c => c.name === n) as THREE.Mesh,
+    geo = mesh('light').geometry,
+    known = fronts.get(geo);
+  if (known) return known;
+  car.updateWorldMatrix(true, true);
+  const k = car.getWorldScale(size).x,
+    skin = [mesh('body'), mesh('glass'), mesh('light')],
+    /** The first thing seen from ahead, y up and w to one side: the model faces −x. */
+    seen = (y: number, w: number) => {
+      ray.set(car.localToWorld(at.set(-4, y, w)), new THREE.Vector3(1, 0, 0).transformDirection(car.matrixWorld));
+      const hit = ray.intersectObjects(skin)[0];
+      return hit && {what: hit.object, p: [4 - hit.distance / k, y, w] as P};
+    },
+    screen = (w: number, spare: P[]) => {
+      const on: P[] = [];
+      for (let y = 0.6; y < 1.3; y += 0.03) {
+        const h = seen(y, w);
+        if (h?.what === skin[1] && h.p[0] > -0.4 && h.p[0] < 1.6) on.push(h.p);
+      }
+      return on.length > 1 ? [on[0], on[on.length - 1]] : spare;
+    },
+    side = screen(0.35, [
+      [1, 0.8, 0.35],
+      [0.4, 1, 0.35]
+    ]);
+  // the middle of the lamps on the outer half of one side
+  const v = geo.getAttribute('position'),
+    lamp: P = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < v.count; i++)
+    if (v.getZ(i) > 0.45) [-v.getX(i), v.getY(i), v.getZ(i)].forEach((x, j) => ((lamp[j] += x), j || n++));
+  const front = [
+    seen(0.35, 0.4)?.p ?? [2.3, 0.35, 0.4],
+    lamp.map(x => x / n) as P,
+    ...side,
+    ...screen(0.02, side)
+  ] as P[];
+  fronts.set(geo, front);
+  return front;
+}
 let last = 0, // race time of the last frame
   first = true;
 /** The crews wait under their tents, come out for the jobs of the stop and go back. */
@@ -327,6 +383,15 @@ export function crews(dt: number) {
         goal[HELP] = [[1.35 * nose, 1.65], [1.5 * nose, 0], 0.85];
       }
     }
+    // the front of the car, while the others do their jobs: as much of it as there is time for
+    const long = work ? {fuel: o.c.stop!.fuel, tyres: o.c.stop!.tyres, driver: o.c.stop!.driver} : {},
+      spent = Math.max(0, ...Object.entries(long).map(([k, s]) => f(k) * s)),
+      lasts = Math.max(0, ...Object.values(long)),
+      wipe = work && spent < lasts - AWAY ? WIPE.findIndex(([a, b]) => spent >= a && spent < b) : -1;
+    if (wipe >= 0)
+      goal[CLEAN] = [WIPE[wipe][2], [wipe === 3 ? 0.75 : 0, wipe === 3 ? 0 : WIPE[wipe][2][1]], WIPE[wipe][3]];
+    // from the windscreen back home: round the front of the stop board
+    else if (men[CLEAN].w < -1 && men[CLEAN].u < 3.2) goal[CLEAN] = [[3.3, -1.6], null, 1];
     // the drivers: one gets out, the other gets in; the one who got out is the next to wait
     if (now && change >= 0) {
       if (change < 0.14) Object.assign(men[OLD], {u: DOOR, w: 1.35, tall: 0});
@@ -442,7 +507,10 @@ export function crews(dt: number) {
         return hit ? 3 - hit.distance / M : 0.95;
       });
     }
-    if (!now) y.sides = null;
+    if (!now) {
+      y.sides = null;
+      y.wiped = 0;
+    }
     const [door, fill] = y.sides ?? [0.95, 0.95];
     if (work && fuel >= 0 && fuel < 1 && inPlace[FUEL]) {
       const grip: P = [FILL, 0.85, fill + 0.3];
@@ -475,6 +543,30 @@ export function crews(dt: number) {
             q: P = [2.1 * nose + r(1.3), 0.45 + Math.abs(r(2.7)), 1.1 + Math.abs(r(3.9))];
           bar(q, [q[0] + 0.05, q[1], q[2]], 0.04, '#ffd873');
         }
+    }
+    if (wipe >= 0 && inPlace[CLEAN] && o.w) {
+      const [nose, lamp, low, top, midLow, midTop] = frontOf(o.w.m),
+        rub = Math.sin(t * 7), // to and fro
+        up = y.lift;
+      if (wipe < 3) {
+        const [u, h, w] = wipe ? lamp : nose,
+          v = wipe ? w * (wipe === 1 ? 1 : -1) + rub * 0.09 : rub * 0.55 - 0.1,
+          rag: P = [u + 0.05, h + up + (wipe ? 0 : Math.sin(t * 3) * 0.05), v];
+        bar([rag[0], rag[1], v - 0.11], [rag[0], rag[1], v + 0.11], 0.05, '#f2f0e8', 0.16);
+        hands(CLEAN, rag);
+      } else {
+        // a rubber blade on a pole, up and down, working its way across
+        const v = -0.35 + 0.7 * part(spent, WIPE[3][0] + 1, Math.min(WIPE[3][1], lasts - AWAY)),
+          high = 0.5 + rub * 0.45,
+          e = mix3(mix3(midLow, midTop, high), mix3(low, top, high), Math.abs(v) / 0.35),
+          tip: P = [e[0] + 0.04, e[1] + up + 0.04, v],
+          m = men[CLEAN],
+          grip = mix3(tip, [m.u, 1.35, m.w], 0.6);
+        bar([tip[0], tip[1], v - 0.17], [tip[0], tip[1], v + 0.17], 0.05, '#2b2e35', 0.07);
+        bar(tip, grip, 0.04, '#e0a63a');
+        hands(CLEAN, grip);
+      }
+      y.wiped |= 1 << wipe;
     }
     // the stop board: over the line, across the nose of the car, and up when it can go
     if (near || there) {

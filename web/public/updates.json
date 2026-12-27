@@ -1,4 +1,5 @@
 [
+  {"v": "2026-12-27.6", "changes": ["During a pit stop someone cleans the front of the car: air intakes, headlights and windscreen"]},
   {"v": "2026-12-27.5", "changes": ["Pit stalls now run along the whole pit wall, about 8.5 m apart: cars drive in and out without going through their neighbours"]},
   {"v": "2026-12-27.4", "changes": ["The crew member with the stop board stands right on the painted line, and lifts the board when the car can go", "Pit stalls are further apart", "If the game reloads or you come back later, it now tells you what has changed since your last visit"]},
   {"v": "2026-12-27.3", "changes": ["Pit stops are alive: the crew comes out for your car, jacks it up, changes the wheels, refuels it, swaps the drivers and repairs the damage, each job as far as its bar says", "Every pit stall has a line painted on the ground where the car stops"]},
