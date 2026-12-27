@@ -308,6 +308,12 @@ function checkReport(get: Get) {
     throw new Error('Drivers learn wrong');
 }
 
+/** GTD PRO and GTD race the same cars. */
+function checkGT3() {
+  const car = (cls: string) => JSON.stringify([CLASSES[cls].base, CLASSES[cls].tank, CHASSIS[cls], tyresOf(cls)]);
+  if (car('GTD PRO') !== car('GTD')) throw new Error('GTD PRO and GTD do not race the same cars');
+}
+
 /** Qualifying sets the grid inside each class, a car without a time starts last of it, and practice work counts. */
 function checkGrid() {
   const lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r}));
@@ -354,6 +360,7 @@ async function monteCarlo(runs: number) {
   checkRivals();
   checkDrivers();
   checkGrid();
+  checkGT3();
   const get = await running;
   checkReport(get);
   checkAnswers(get);
