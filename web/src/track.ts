@@ -271,7 +271,7 @@ export const GROUND = (() => {
     grp = new THREE.Group(),
     cl = (v: number) => Math.min(S, Math.max(0, v));
   track.add(grp);
-  function geoFor(x0: number, z0: number, sz: number) {
+  function geoFor(x0: number, z0: number, sz: number, l: number) {
     // S×S mesh over the elevation + a 4-unit skirt downwards (hides cracks between levels)
     const pos = [],
       uv = [],
@@ -283,7 +283,8 @@ export const GROUND = (() => {
           x = x0 + a * sz,
           z = z0 + b * sz,
           rim = ii % (N - 1) === 0 || jj % (N - 1) === 0;
-        pos.push(x, groundY(x, z) - (rim ? 4 : 0), z);
+        // the wide cells of the far levels cut corners: a bit lower, or they would come up through the road
+        pos.push(x, groundY(x, z) - (rim ? 4 : 0) - (l < LV - 1 ? (0.0027 * sz) / S : 0), z);
         uv.push(a, 1 - b);
         if (ii < N - 1 && jj < N - 1) {
           const p = jj * N + ii;
@@ -335,10 +336,11 @@ export const GROUND = (() => {
     t.magFilter = THREE.NearestFilter;
     t.anisotropy = 4;
     n.mesh = new THREE.Mesh(
-      geoFor(n.x - n.sz / 2, n.z - n.sz / 2, n.sz),
+      geoFor(n.x - n.sz / 2, n.z - n.sz / 2, n.sz, n.l),
       new THREE.MeshLambertMaterial({map: t, color: GROUND_K})
     );
     n.mesh.receiveShadow = true;
+    n.mesh.renderOrder = -9; // the road goes on top
     n.mesh.visible = false;
     grp.add(n.mesh);
   }
@@ -421,8 +423,16 @@ export const GROUND = (() => {
   track.add(m);
 }
 type Lat = (i: number) => number;
-function ribbon(a: Lat, b: Lat, y: number, colorFn: (i: number) => string | null, pts: XZ[] = PTS, nor: XZ[] = NOR) {
-  // closed strip along the track, between lateral distances a and b at each point; or an open one along other points
+function ribbon(
+  a: Lat,
+  b: Lat,
+  y: number | [Lat, Lat],
+  colorFn: (i: number) => string | null,
+  pts: XZ[] = PTS,
+  nor: XZ[] = NOR
+) {
+  // closed strip along the track, between lateral distances a and b at each point; or an open one along other points.
+  // y = its height, or the height of each side
   const pos: number[] = [],
     col: number[] = [],
     cc = new THREE.Color();
@@ -438,7 +448,8 @@ function ribbon(a: Lat, b: Lat, y: number, colorFn: (i: number) => string | null
       [q.x + nq.x * a(j), q.z + nq.z * a(j)],
       [q.x + nq.x * b(j), q.z + nq.z * b(j)]
     ];
-    for (const k of [0, 2, 1, 1, 2, 3]) pos.push(v[k][0], y, v[k][1]);
+    const h = typeof y === 'number' ? [y, y, y, y] : [y[0](i), y[1](i), y[0](j), y[1](j)];
+    for (const k of [0, 2, 1, 1, 2, 3]) pos.push(v[k][0], h[k], v[k][1]);
     const c = colorFn(i);
     if (!c) {
       pos.length -= 18;
@@ -462,22 +473,51 @@ export function paint(m: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMater
   m.renderOrder = -2;
   return m;
 }
-/** What paint goes on. */
-function base<T extends THREE.Mesh>(m: T) {
-  m.renderOrder = -3;
+/** Asphalt, concrete and kerbs, what paint goes on: almost level with the ground, so they are drawn right after it, in
+    this order, without fighting it for depth. */
+function base(order: number, m: ReturnType<typeof ribbon>) {
+  Object.assign(m.material, {depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4});
+  m.renderOrder = order;
   return m;
 }
-export const ROAD_Y = 0.25; // height of the asphalt
+export const ROAD_Y = 0.02; // height of the asphalt over the ground, ≈ 3 cm
 // blue and white kerbs where the photo shows them: KERB[side][point]
 const KERB = [new Set<number>(), new Set<number>()];
-for (const [d, from, to] of TER.kerbs as [number, number, number][])
-  for (let i = from; i !== to; i = (i + 1) % N) KERB[d < 0 ? 0 : 1].add(i);
+// a kerb climbs away from the asphalt to its crest, drops to the grass, and dies into the ground at both ends
+const CREST = 0.75, // units from the asphalt
+  KERB_W = 1,
+  KERB_H = 0.045, // ≈ 7 cm
+  SIZE = [new Float32Array(N), new Float32Array(N)]; // 0..1 of that shape at each point, by side
+for (const [d, from, to] of TER.kerbs as [number, number, number][]) {
+  const s = d < 0 ? 0 : 1,
+    long = (to - from + N) % N;
+  for (let k = 0; k <= long; k++) {
+    const i = (from + k) % N;
+    if (k < long) KERB[s].add(i);
+    SIZE[s][i] = Math.max(SIZE[s][i], Math.min(1, k / 3, (long - k) / 3));
+  }
+}
+/** Height of the kerb over the asphalt at a float track point and lateral place; 0 = no kerb there. */
+export function kerbY(a: number, lat: number) {
+  const i = Math.floor(a + N) % N,
+    j = (i + 1) % N,
+    t = a - Math.floor(a),
+    s = lat < (EDGE[i][0] + EDGE[i][1]) / 2 ? 0 : 1,
+    size = SIZE[s][i] * (1 - t) + SIZE[s][j] * t,
+    out = (lat - EDGE[i][s] * (1 - t) - EDGE[j][s] * t) * (s ? 1 : -1);
+  if (!size || out <= 0 || out >= KERB_W * size) return 0;
+  const x = out / size;
+  return KERB_H * size * (x < CREST ? x / CREST : (KERB_W - x) / (KERB_W - CREST));
+}
 // what each quarter of the width is made of: old asphalt, concrete or fresh asphalt
 const CONCRETE = '#6b6962',
   ROAD = [0, 1, 2, 3].map(() => Array<string>(N).fill('#3c3f45'));
 for (const [k, a, b, from, to] of TER.surface as number[][])
   for (let i = from; i !== to; i = (i + 1) % N) for (let q = a; q < b; q++) ROAD[q][i] = k ? '#2b2d31' : CONCRETE;
-const kerb = (s: number) => (i: number) => (KERB[s].has(i) ? ((i >> 1) % 2 ? '#2f5f9e' : '#f2f2f2') : null),
+const kerb =
+    (s: number, blue = '#2f5f9e', white = '#f2f2f2') =>
+    (i: number) =>
+      KERB[s].has(i) ? ((i >> 1) % 2 ? blue : white) : null,
   edge =
     (s: number, d = 0) =>
     (i: number) =>
@@ -507,12 +547,25 @@ const MOUTH = [0, 1].map(s =>
 track.add(
   ...ROAD.map((c, q) => {
     const at = (f: number) => (i: number) => EDGE[i][0] + (EDGE[i][1] - EDGE[i][0]) * f;
-    return base(ribbon(at(q / 4), at((q + 1) / 4), ROAD_Y, i => c[i])); // the road at its real width, 9 to 23 m
+    return base(
+      -6,
+      ribbon(at(q / 4), at((q + 1) / 4), ROAD_Y, i => c[i])
+    ); // the road at its real width, 9 to 23 m
   }),
   paint(ribbon(edge(0, 0.1), edge(0, 0.35), ROAD_Y, limit(0))),
   paint(ribbon(edge(1, -0.35), edge(1, -0.1), ROAD_Y, limit(1))),
-  ribbon(edge(0, -1), edge(0), 0.28, kerb(0)),
-  ribbon(edge(1), edge(1, 1), 0.28, kerb(1))
+  ...[0, 1].flatMap(s => {
+    const at = (d: number) => (i: number) => EDGE[i][s] + (s ? d : -d) * SIZE[s][i],
+      top = (i: number) => ROAD_Y + KERB_H * SIZE[s][i];
+    return [
+      {a: at(0), b: at(CREST), ya: () => ROAD_Y, yb: top, col: kerb(s)},
+      {a: at(CREST), b: at(KERB_W), ya: top, yb: () => 0, col: kerb(s, '#234672', '#a9a9a6')} // the side in the shade
+    ].map(({a, b, ya, yb, col}) => {
+      const m = base(-5, s ? ribbon(b, a, [yb, ya], col) : ribbon(a, b, [ya, yb], col));
+      m.material.side = THREE.FrontSide; // its far side stays hidden behind the crest
+      return m;
+    });
+  })
 );
 {
   // the pit lane: concrete, 13 m between its walls and narrow on the way in and out, then the slab to the garages
@@ -543,8 +596,11 @@ track.add(
       );
     };
   track.add(
-    base(strip(inner, outer(0), ROAD_Y - 0.01, () => CONCRETE)),
-    base(strip(outer(0), outer(7.6), ROAD_Y - 0.03, between('#807d75'))),
+    base(
+      -7,
+      strip(inner, outer(0), ROAD_Y, () => CONCRETE)
+    ),
+    base(-8, strip(outer(0), outer(7.6), ROAD_Y, between('#807d75'))),
     bound(() => -3.4 * M),
     bound(outer(-0.4)),
     paint(
@@ -1503,7 +1559,7 @@ function putCars(dt: number) {
       s = b.lat < (EDGE[i][0] + EDGE[i][1]) / 2 ? 0 : 1,
       over = KERB[s].has(i) ? Math.min(1, Math.max(0, (Math.abs(b.lat - EDGE[i][s]) - 0.6) * -4)) : 0;
     if (over && dt > 0) {
-      g.position.y += over * (0.02 + 0.02 * Math.sin(b.a * 9));
+      g.position.y += kerbY(b.a, b.lat + (s ? 0.55 : -0.55)); // the height under its outer wheels
       b.tilt[3] += over * (s ? -1 : 1) * Math.sin(b.a * 7) * Math.min(1, b.v / 20) * 9 * dt;
     }
   }

@@ -1,4 +1,5 @@
 [
+  {"v": "2026-12-27.13", "changes": ["The track lies level with the ground instead of floating above it", "Kerbs have a real shape: they rise from the asphalt, drop to the grass and fade out at both ends"]},
   {"v": "2026-12-27.12", "changes": ["The white lines of the track, the pit lane and the finish are flat on the asphalt: they no longer cover the wheels"]},
   {"v": "2026-12-27.11", "changes": ["The STANDINGS button and its panel are gone: the standings are always on the left"]},
   {"v": "2026-12-27.10", "changes": ["Race standings like on TV: the first five cars of each class, always on the left, with their gaps", "The minimap is always on, see-through, under the fuel and tyres", "Radio messages show for 5 seconds and go away"]},
