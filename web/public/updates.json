@@ -1,4 +1,5 @@
 [
+  {"v": "2026-12-27.24", "changes": ["When the 12 hours are up the cars no longer vanish: they finish the lap, do one more and drive back to their pit stalls"]},
   {"v": "2026-12-27.23", "changes": ["Some cars spin their wheels leaving the pit stall, with smoke and two black lines", "Dirt and tyre marks on the asphalt wear off as cars drive over them"]},
   {"v": "2026-12-27.22", "changes": ["Cars leave their own tyre marks: they lock a wheel under braking, with smoke and a black line, and leave rubber when they brake, corner or slide", "The rubber on the racing line builds up during the race and the rain washes it off"]},
   {"v": "2026-12-27.21", "changes": ["Puddles on the track and in the pit lane: they spread while it rains, reflect the sky and shrink as it dries, with less water where the cars drive"]},

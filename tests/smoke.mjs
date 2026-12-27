@@ -847,6 +847,65 @@ function surface() {
     !(dark[2] < dark[0] && dark[4] > dark[3]) && `the rubber does not wash off and build up again: ${dark}`
   ].filter(Boolean);
 }
+/** After the flag nobody jumps to the garages: every car finishes its lap, does another and parks in its own stall. */
+function home() {
+  const {cars, R, placeCars, VIS, pits} = window.PE,
+    base = {GTP: 108.5, LMP2: 111.5, 'GTD PRO': 122, GTD: 122},
+    dt = 1 / 30,
+    n = TERRAIN.loop.length / 2,
+    was = new Map(),
+    drove = new Map(),
+    turn = (a, b) => a - b - Math.round((a - b) / n) * n;
+  let jump = 0,
+    jumps = 0;
+  R.t = 1000;
+  R.caut = [];
+  R.sc = null;
+  VIS.clear();
+  cars.forEach(({c}, i) =>
+    Object.assign(c, {pit: 0, hold: 0, stop: null, in: false, dnf: i === 5, dist: (i * 0.618) % 1, wave: false})
+  );
+  const step = () => {
+    placeCars(dt);
+    for (const {c, g} of cars) {
+      const v = VIS.get(c),
+        m = was.get(c),
+        {x, z} = g.position;
+      if (!v) continue;
+      was.set(c, {x, z, a: v.a});
+      if (!m) continue;
+      const d = Math.hypot(x - m.x, z - m.z);
+      if (d > 4) jumps++;
+      jump = Math.max(jump, d);
+      if (R.done && !v.lane) drove.set(c, (drove.get(c) ?? 0) + turn(v.a, m.a) / n);
+    }
+  };
+  for (let s = 0; s < 300; s++) {
+    for (const {c} of cars) c.dist = (c.dist + dt / base[c.cls]) % 1;
+    step();
+  }
+  was.clear();
+  const left = new Map(cars.map(({c}) => [c, 1 - c.dist])),
+    laps = cars.map(({c}) => c.laps);
+  R.done = true;
+  for (let s = 0; s < 480 * 30; s++) {
+    R.flagMs = Date.now() - s * dt * 1000;
+    step();
+  }
+  const run = cars.filter(({c}) => !c.dnf),
+    out = run.filter(({c, g}) => {
+      const p = pits[cars.findIndex(o => o.c === c)];
+      return !VIS.get(c).lane || Math.hypot(g.position.x - p.x, g.position.z - p.z) > 0.5;
+    }),
+    short = run.filter(({c}) => !(drove.get(c) > left.get(c) + 0.85 && drove.get(c) < left.get(c) + 1.1));
+  return [
+    jumps && `after the flag a car jumps ${jump.toFixed(1)} units (${jumps} times)`,
+    out.length && `${out.length} cars are not in their stall 8 minutes after the flag`,
+    short.length &&
+      `${short.length} cars do not do one lap more: ${short.slice(0, 3).map(({c}) => (drove.get(c) - left.get(c)).toFixed(2))}`,
+    cars.some(({c}, i) => c.laps !== laps[i]) && 'the lap after the flag counts for the result'
+  ].filter(Boolean);
+}
 /** Cars that run wide after a mistake: a race of its own, green or under yellow. */
 const inRace = (test, arg) => async () => {
     const pg = await open(SAVE);
@@ -857,16 +916,19 @@ const inRace = (test, arg) => async () => {
     for (const e of await pg.evaluate(test, arg)) errs.push(`cars: ${e}`);
   },
   slipsGreen = inRace(mistakes, false),
-  slipsYellow = inRace(mistakes, true);
+  slipsYellow = inRace(mistakes, true),
+  finish = inRace(home);
 
 try {
   // each on its own page, all at once
   await Promise.all(
-    Object.entries({newGame, globe, city, cameras, weekend, slipsGreen, slipsYellow}).map(async ([name, part]) => {
-      const t = Date.now();
-      await part().catch(e => errs.push(`${name}: ${e.message}`)); // the others still get to finish
-      console.log(`${name} ${((Date.now() - t) / 1000).toFixed(1)} s`);
-    })
+    Object.entries({newGame, globe, city, cameras, weekend, slipsGreen, slipsYellow, finish}).map(
+      async ([name, part]) => {
+        const t = Date.now();
+        await part().catch(e => errs.push(`${name}: ${e.message}`)); // the others still get to finish
+        console.log(`${name} ${((Date.now() - t) / 1000).toFixed(1)} s`);
+      }
+    )
   );
 } finally {
   await b.close();

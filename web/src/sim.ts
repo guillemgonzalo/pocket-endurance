@@ -348,8 +348,8 @@ function finish() {
   });
   persist();
   R.result = {pos, money, pts, up: licLevel() > lv0, bill, learned};
+  R.flagMs = Math.min(Date.now(), R.startMs + (RACE * 1000) / MULT());
   G.phase = 'results';
-  G.cam = 'aerial';
   persistState();
   if (!CATCHUP) renderAll();
 }
