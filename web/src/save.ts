@@ -97,9 +97,8 @@ export const G = {
   menu: '',
   q: '', // base city search text
   armReset: 0, // time of the first restart tap (0 = not armed)
-  showBoard: '' as '' | 'board' | 'wall', // race: the side panel's screen, standings or pit wall
+  wall: false, // race: the pit wall is open in the side panel
   wallStop: -1, // pit wall: the planned stop open for editing (stop number), not saved
-  showMini: innerWidth > 760,
   sideOff: false // side panel folded away (the tab on its edge); always open on load
 };
 export let R: GameRace = null!; // the race in progress (sim.ts startRace), null outside one

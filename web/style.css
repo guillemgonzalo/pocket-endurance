@@ -670,13 +670,111 @@ button:focus-visible,
 .radio {
   padding: 8px 10px;
   font-size: 12px;
-  color: var(--mute);
-  display: grid;
-  gap: 3px;
+  position: fixed; /* placed by layoutRace */
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.3s,
+    visibility 0.3s;
 }
-#mini {
-  width: 230px;
+.radio.on {
+  opacity: 1;
+  visibility: visible;
+}
+/* the four classes with their first five cars, like a TV broadcast; a row slides to its place (--p) */
+#tower {
+  --h: 17px;
+  /* --n = rows seen per class, set by layoutRace */
+  margin-top: 8px;
+  width: 250px;
   padding: 6px;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#tower section > b {
+  display: block;
+  padding: 0 6px;
+  border-left: 3px solid var(--c);
+  background: var(--row2);
+  font-size: 11px;
+  line-height: 17px;
+}
+#tower section > div {
+  position: relative;
+  height: calc(var(--h) * var(--n, 5));
+  overflow: hidden;
+}
+#tower p {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--h);
+  margin: 0;
+  padding: 0 6px 0 3px;
+  display: grid;
+  grid-template-columns: 2ch 3ch minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  transform: translateY(calc(var(--h) * var(--p, 5)));
+  transition:
+    transform 0.6s ease-in-out,
+    opacity 0.4s,
+    visibility 0.4s;
+}
+#tower p.off {
+  opacity: 0;
+  visibility: hidden;
+}
+#tower p.me {
+  background: rgba(246, 184, 60, 0.18);
+}
+#tower i,
+#tower em {
+  font-style: normal;
+  text-align: right;
+}
+#tower i,
+#tower span {
+  color: var(--mute);
+}
+#tower span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#tower .out {
+  color: var(--red);
+}
+/* side panel open in a narrow window: no room for all of it */
+@media (min-width: 761px) and (max-width: 1100px) {
+  #tl:has(~ #side:not([hidden])) :is(#race, #wx) {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  #tl:has(~ #side:not([hidden])) #tower {
+    display: none;
+  }
+  #vmenu button[data-vm] {
+    min-width: 72px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #tower p {
+    transition: none;
+  }
+}
+/* see-through, hanging from the HUD */
+#mini {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 14px; /* clear of the side panel's tab */
+  padding: 6px;
+  background: rgba(19, 23, 30, 0.45);
+  border-radius: 3px;
+  pointer-events: none;
 }
 #mini svg {
   width: 100%;
@@ -1190,9 +1288,6 @@ button:focus-visible,
   .nums b {
     font-size: 18px;
   }
-  #mini {
-    width: 170px;
-  }
   #sideT {
     top: auto;
     right: 10px;
@@ -1218,6 +1313,9 @@ button:focus-visible,
   #side:not([hidden]):not(.intro) ~ #vmenu {
     bottom: calc(56% + 10px);
   }
+  #side:not([hidden]) ~ #hud:not([hidden]) ~ #vmenu {
+    bottom: calc(56% + 26px); /* clear of the panel's tab */
+  }
   #plan {
     padding: 70px 10px 60px;
   }
@@ -1231,8 +1329,30 @@ button:focus-visible,
   #hud .nums {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
-  .radio {
-    display: none;
+  #mini {
+    top: auto;
+    bottom: calc(100% + 66px);
+    left: auto;
+    right: 0;
+    width: 130px;
+  }
+  #tower {
+    width: 200px;
+  }
+  /* the open panel covers the lower half: its tab brings the HUD back */
+  #side:not([hidden]) ~ #hud,
+  #side:not([hidden]) ~ #hud:not([hidden]) ~ #fps,
+  #tl:has(~ #side:not([hidden])) .radio {
+    visibility: hidden;
+  }
+  /* above the race HUD, as wide as the screen */
+  #hud:not([hidden]) ~ #vmenu {
+    bottom: calc(var(--hudH) + 18px);
+    width: calc(100% - 20px);
+  }
+  #hud:not([hidden]) ~ #vmenu > button {
+    flex: 1;
+    min-width: 0;
   }
 }
 #load {

@@ -370,11 +370,9 @@ export function setSide(html: string) {
     if (l && key() === k0) l.scrollTop = y;
   });
 }
-let lastBoard: 'wall' | 'board' = 'wall'; // the race screen the tab brings back
-/** Race: opens the pit wall or the standings in the side panel; '' folds it away. */
-function openBoard(k: typeof G.showBoard) {
-  G.showBoard = k;
-  if (k) lastBoard = k;
+/** Race: opens the pit wall in the side panel or folds it away. */
+function openWall(open: boolean) {
+  G.wall = open;
   G.wallStop = -1;
   renderSide();
   renderRaceUI();
@@ -384,15 +382,15 @@ export function renderSide() {
   const side = $('side'),
     t = $('sideT'),
     race = G.phase === 'race',
-    off = race ? !G.showBoard : G.sideOff,
+    off = race ? !G.wall : G.sideOff,
     intro = !race && isIntro(); // new game: a card over the turning car, then the side panel over the globe
   side.hidden = off && !intro;
   t.hidden = intro || (race && off && innerWidth <= 760); // phones in a race: the HUD sits there, its buttons open the panel
   t.textContent = innerWidth > 760 ? (off ? '‹' : '›') : off ? '˄' : '˅'; // phones: the panel is at the bottom
   t.ariaLabel = off ? 'Show the panel' : 'Hide the panel';
   if (race) {
-    t.onclick = () => openBoard(G.showBoard ? '' : lastBoard);
-    if (G.showBoard) renderRaceSide();
+    t.onclick = () => openWall(!G.wall);
+    if (G.wall) renderWall();
     return;
   }
   t.onclick = () => {
@@ -1181,6 +1179,58 @@ export function renderTL() {
 }
 
 /* ================= race HUD ================= */
+const TOP = 5, // cars of each class in the tower
+  ROW_H = 17, // px: a row (#tower --h)
+  TOWER_H = 4 * 17 + 3 * 6 + 14, // px: its headings, gaps and edges
+  RADIO_MS = 5000;
+let towerOf: typeof R | null = null, // the race the tower was built for
+  radio: {s?: string; t: number} = {t: 0};
+/** The tower on the left, like a TV broadcast: the first TOP cars of each class. Every car has its row from the start and
+    slides to its place; the ones out of the top wait, unseen, under the last one. */
+const towerHTML = () =>
+  `<div class="pn" id="tower">${Object.entries(CLASSES)
+    .map(
+      ([n, k]) =>
+        `<section style="--c:${k.col}" aria-label="${esc(n)} standings"><b>${esc(n)}</b><div>${R.cars
+          .filter(c => c.cls === n)
+          .map(
+            c =>
+              `<p data-n="${c.num}"${c.me ? ' class="me"' : ''}><i></i><b>${c.num}</b><span>${esc(c.name)}</span><em></em></p>`
+          )
+          .join('')}</div></section>`
+    )
+    .join('')}</div>`;
+function updateTower(rows: number) {
+  const put = (e: Element, s: string) => e.textContent !== s && (e.textContent = s);
+  for (const cls of Object.keys(CLASSES)) {
+    const st = standings(cls),
+      lead = st[0];
+    st.forEach((c, i) => {
+      const e = $('tower').querySelector(`[data-n="${c.num}"]`) as HTMLElement,
+        gap = lead.laps + lead.dist - c.laps - c.dist,
+        s = gap * CLASSES[cls].base;
+      e.style.setProperty('--p', String(Math.min(i, rows)));
+      e.classList.toggle('off', i >= rows);
+      if (i >= rows) return;
+      put(e.children[0], String(i + 1));
+      put(
+        e.children[3],
+        c.dnf
+          ? 'OUT'
+          : c.pit > 0
+            ? 'PIT'
+            : !i
+              ? 'Leader'
+              : gap >= 1
+                ? `+${Math.floor(gap)} L`
+                : s < 60
+                  ? `+${s.toFixed(1)}`
+                  : `+${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+      );
+      e.children[3].className = c.dnf ? 'out' : c.pit > 0 ? 'am' : '';
+    });
+  }
+}
 export function renderRaceUI() {
   const c = R.me,
     k = CLASSES[c.cls],
@@ -1191,15 +1241,11 @@ export function renderRaceUI() {
     rain = raining(R.t),
     left = RACE - R.t;
   const prize = prizeFor(pos, c.dnf, c.cls)[0];
-  // built once, then only the contents change: rebuilding it every 300 ms ate the clicks on MINI
-  if (!$('bMini')) {
-    $('tlBody').innerHTML = `<div class="pn" id="race"></div><div class="pn wx" id="wx"></div>
-    <div class="ibs"><button class="ib" id="bMini" aria-label="Minimap">${ICON.map}<span>MINI</span></button></div>
-    <div class="pn" id="mini" hidden></div><div class="pn radio" id="radio"></div>`;
-    $('bMini').onclick = () => {
-      G.showMini = !G.showMini;
-      renderRaceUI();
-    };
+  // built once per race, then only the contents change
+  if (!$('tower') || towerOf !== R) {
+    $('tlBody').innerHTML =
+      `<div class="pn" id="race"></div><div class="pn wx" id="wx"></div>${towerHTML()}<div class="pn radio" id="radio" role="status"></div>`;
+    towerOf = R;
   }
   const tired = tiredOf(drv(c), c.cont) > 0,
     bronze = bronzeTime(c);
@@ -1214,15 +1260,12 @@ export function renderRaceUI() {
     }`;
   $('wx').innerHTML =
     `${sebClock(raceMs(R.t))} <span class="${y || R.t < 0 ? 'ye' : 'gr'}">${R.t < 0 ? 'Safety car' : y ? 'Yellow' : 'Green'}</span> <span class="${rain ? 'bl' : 'mu'}">${rain ? 'Rain' : 'Dry'}</span>${isNight(R.t) ? ' <span class="mu">Night</span>' : ''}`;
-  const mini = G.showMini && G.cam !== 'map'; // the MAP view already is the map
-  $('bMini').style.display = G.cam === 'map' ? 'none' : '';
-  $('bMini').classList.toggle('on', mini);
-  $('mini').hidden = !mini;
-  if (mini) $('mini').innerHTML = miniSVG();
-  $('radio').innerHTML = R.log
-    .slice(0, 3)
-    .map((l: string) => `<span>${esc(l)}</span>`)
-    .join('');
+  // the last radio message, for RADIO_MS
+  if (R.log[0] !== radio.s) {
+    radio = {s: R.log[0], t: performance.now()};
+    $('radio').textContent = radio.s ?? '';
+  }
+  $('radio').classList.toggle('on', !!radio.s && performance.now() - radio.t < RADIO_MS);
   const segs = (f: number, cls: string) =>
     `<div class="seg ${cls}">${Array.from({length: 12}, (_, i) => `<i class="${i < Math.round(f * 12) ? 'on' : ''}"></i>`).join('')}</div>`;
   const fuelF = Math.max(0, 1 - c.fuel / tank),
@@ -1240,34 +1283,51 @@ export function renderRaceUI() {
             : ['t-green', 'GREEN'];
   const hud: HTMLElement = $('hud');
   hud.hidden = false;
-  hud.style.right = G.showBoard && innerWidth > 760 ? 'calc(min(440px,46vw) + 10px)' : '10px';
-  // standings open: the clock centres in the space left of the panel, clear of the HUD
-  if ($('wx')) $('wx').style.left = G.showBoard && innerWidth > 760 ? 'calc((100vw - min(440px,46vw)) / 2)' : '';
+  hud.style.right = G.wall && innerWidth > 760 ? 'calc(min(440px,46vw) + 10px)' : '10px';
+  // pit wall open: the clock centres between the menu button and the HUD
+  if ($('wx')) $('wx').style.left = G.wall && innerWidth > 760 ? 'calc((100vw - min(440px,46vw) - 196px) / 2)' : '';
   // the buttons are built once: rebuilding them every 300 ms ate the clicks
   if (!$('bWall')) {
-    hud.innerHTML = `<div id="hudN"></div><div class="icons"><button id="bWall" data-rs="wall">${ICON.wrench}<span>PIT WALL</span></button><button data-rs="board">${ICON.list}<span>STANDINGS</span></button></div>`;
-    hud.querySelectorAll<HTMLElement>('[data-rs]').forEach(
-      b =>
-        (b.onclick = () => {
-          const k = b.dataset.rs as 'wall' | 'board';
-          openBoard(G.showBoard === k ? '' : k);
-        })
-    );
+    hud.innerHTML = `<div id="hudN"></div><div class="icons"><button id="bWall">${ICON.wrench}<span>PIT WALL</span></button></div><div id="mini"></div>`;
+    $('bWall').onclick = () => openWall(!G.wall);
   }
-  hud
-    .querySelectorAll<HTMLElement>('[data-rs]')
-    .forEach(b => b.setAttribute('aria-pressed', String(b.dataset.rs === G.showBoard)));
+  $('bWall').setAttribute('aria-pressed', String(G.wall));
   const foe = R.t > 0 && !y && !c.dnf && !c.pit ? rivals(R, c).sort((a, b) => gapTo(a) - gapTo(b))[0] : null; // the closest rival
   $('hudN').innerHTML =
     `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · ${PACES[c.pace].n} · kit ${R.kit}${c.damage ? ' · <span style="color:var(--red)">damage</span>' : ''}</span></div>${foe ? `<div class="js am" style="margin:4px 0 8px">${st.indexOf(foe) < pos - 1 ? `Chasing #${foe.num} for P${pos - 1}` : `#${foe.num} is chasing you`} · ${(gapTo(foe) * k.base).toFixed(1)} s</div>` : ''}
     <div class="nums"><div><b>${c.dnf ? '—' : 'P' + pos}</b><span>POS ${esc(k.short)}</span></div><div><b>${c.laps}</b><span>LAPS</span></div>
     ${stopHTML() || `<div><b>${Math.round(fuelF * 100)}%</b><span>FUEL</span>${segs(fuelF, '')}</div><div><b>${Math.round(tyreF * 100)}%</b><span>${c.wets ? 'WETS' : TYRES[c.comp].n.toUpperCase() + 'S'}</span>${segs(tyreF, tyreF < 0.12 ? 'w' : 't')}</div>`}</div>`;
-  // FPS counter under the HUD (above it on phones, where the HUD sits at the bottom)
-  document.body.style.setProperty(
-    '--hudB',
-    (innerWidth > 760 ? hud.offsetTop + hud.offsetHeight + 8 : hud.offsetTop - $('fps').offsetHeight - 8) + 'px'
-  );
-  if (G.showBoard) renderRaceSide();
+  layoutRace();
+  if (G.wall) renderWall();
+}
+/** Fits the minimap, the FPS counter, the tower and the radio message around the HUD and the view menu, so that nothing
+    covers anything: a low window shows fewer cars per class. */
+function layoutRace() {
+  const wide = innerWidth > 760,
+    hud = $('hud'),
+    mini = $('mini'),
+    box = (e: Element) => e.getBoundingClientRect(),
+    set = (k: string, v: number) => document.body.style.setProperty(k, Math.round(v) + 'px');
+  set('--hudH', hud.offsetHeight);
+  mini.hidden = G.cam === 'map'; // the MAP view already is the map
+  if (!mini.hidden) mini.innerHTML = miniSVG();
+  const under = box(mini.hidden ? hud : mini),
+    vm = box($('vmenu')),
+    menuTop = vm.top - (G.cam === 'map' ? 56 : 0), // LAYOUT / CIRCLE above it
+    fpsTop = wide ? under.bottom + 8 : (mini.hidden ? menuTop : under.top) - $('fps').offsetHeight - 8;
+  set('--hudB', fpsTop);
+  const t = box($('tower')),
+    free = (t.right > vm.left ? menuTop - 8 : innerHeight - 10) - t.top,
+    rows = Math.max(1, Math.min(TOP, Math.floor((free - TOWER_H) / (ROW_H * 4))));
+  $('tower').style.setProperty('--n', String(rows));
+  updateTower(rows);
+  // the radio message: above the view menu, clear of the tower
+  const r = $('radio'),
+    space = innerWidth - (G.wall && wide ? $('side').offsetWidth : 0),
+    left = Math.max(t.right + 8, space / 2 - 170);
+  r.style.left = left + 'px';
+  r.style.maxWidth = Math.min(340, space - left - 10) + 'px';
+  r.style.bottom = innerHeight - (wide ? menuTop : fpsTop) + 8 + 'px';
 }
 /** Laps between a car and the player's. */
 const gapTo = (o: Car) => Math.abs(o.laps + o.dist - R.me.laps - R.me.dist);
@@ -1350,7 +1410,6 @@ export function miniSVG(cars: any[] = R.cars, big?: boolean) {
     sf = PTS[0];
   return `<svg viewBox="0 0 850 690" role="img" aria-label="Circuit ${big ? 'map' : 'minimap'}"><path d="${TRACK}" fill="none" stroke="#5d6774" stroke-width="22"/>${big ? `<path d="${TRACK}" fill="none" stroke="#3e4651" stroke-width="14"/><path d="M362 525H532" stroke="#2c333d" stroke-width="8"/><rect x="${sf.sx - 3}" y="${sf.sy - 13}" width="6" height="26" fill="#e6e8eb"/>` : ''}${dots}<circle cx="${m[0]}" cy="${m[1]}" r="17" fill="${LIVERIES[G.livery].c}" stroke="#000" stroke-width="5"/></svg>`;
 }
-const renderRaceSide = () => (G.showBoard === 'wall' ? renderWall() : renderBoard());
 let wallHTML = '';
 /** Pit wall: the pace, the stop at the end of this lap and the plan of stops to the flag. The orders are kept in the race
     (R.plan) and followed with the page closed; anything not ordered is the team's choice. */
@@ -1477,48 +1536,4 @@ function renderWall() {
     persistState();
     renderRaceUI();
   };
-}
-function renderBoard() {
-  const side = $('side'),
-    view = R.view,
-    vs = standings(view),
-    lead = vs[0],
-    k = CLASSES[view];
-  const rows = vs.slice(0, 12);
-  if (R.me.cls === view && !rows.includes(R.me)) rows.push(R.me);
-  setSide(
-    header(
-      'P' + (standings(R.me.cls).indexOf(R.me) + 1),
-      'Standings',
-      R.me.laps + ' L',
-      `Hour ${(Math.max(0, R.t) / 3600).toFixed(1)} of 12`
-    ) +
-      `<div class="tabs">${Object.keys(CLASSES)
-        .map(c => `<button data-v="${c}" class="${view === c ? 'on' : ''}">${c}</button>`)
-        .join('')}</div>
-    <div class="list">${rows
-      .map((x: any) => {
-        const gapL = lead.laps + lead.dist - (x.laps + x.dist);
-        return rowHTML({
-          static: true,
-          tag: k.tag,
-          tg: 'P' + (vs.indexOf(x) + 1),
-          t: '#' + x.num + ' ' + esc(x.name),
-          s: `${x.preset}${x.pace === 'normal' ? '' : ' · ' + (x.pace === 'push' ? 'pushing' : 'saving fuel')} · ${x.wets ? 'wets' : TYRES[x.comp].n.toLowerCase()}${x.dnf ? ' · retired' : x.pit > 0 ? ' · in the pits' : x.hold > 0 ? ' · incident' : ''}`,
-          p: x.laps + ' L',
-          ps:
-            x === lead ? 'leader' : gapL >= 1 ? '+' + Math.floor(gapL) + ' L' : '+' + Math.round(gapL * k.base) + ' s',
-          sel: x.me
-        });
-      })
-      .join('')}</div>`
-  );
-  side.querySelector('.sub').textContent = `Hour ${(Math.max(0, R.t) / 3600).toFixed(1)} of 12`;
-  side.querySelectorAll('[data-v]').forEach(
-    (b: HTMLElement) =>
-      (b.onclick = () => {
-        R.view = b.dataset.v!;
-        renderBoard();
-      })
-  );
 }
