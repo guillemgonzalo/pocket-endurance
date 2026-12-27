@@ -142,6 +142,27 @@ function lapOf() {
   // the front wheels as drawn, rad to the right: the most, on the wrong side of a corner, and how they shake on a straight
   const steer = {most: 0, bends: 0, wrong: 0, straight: 0, shake: 0, before: new Map()},
     flat = lineOf('GTD').k.map((_, i, k) => [-20, -10, 0, 10, 20].every(j => Math.abs(k[(i + j + n) % n]) < 0.0015));
+  // tyres that lock or scrub: the marks on the asphalt grow during the lap, and a locked wheel does not turn
+  const marks = () =>
+      cars[0].g.parent.children
+        .filter(m => m.name === 'skids')
+        .reduce((s, m) => s + m.geometry.attributes.color.array.reduce((k, x, i) => k + (i % 24 === 3 && x > 0), 0), 0),
+    // two bits of dirt, on the racing line and off it: the cars clean only the first
+    bits = (() => {
+      const {MARKS} = window.PE,
+        i = lineOf('GTD').v.indexOf(Math.max(...lineOf('GTD').v)),
+        [x, z, x1, z1] = [0, 1, 2, 3].map(k => TERRAIN.loop[(2 * i + k) % (2 * n)]),
+        l = Math.hypot(x1 - x, z1 - z),
+        lat = lineOf('GTD').lat[i],
+        far = Math.abs(TERRAIN.edge[2 * i] - lat) > Math.abs(TERRAIN.edge[2 * i + 1] - lat) ? 0 : 1,
+        from = MARKS.meshes[0].geometry.attributes.color.array.findIndex((a, k) => k % 24 === 3 && !a);
+      for (const at of [lat - 0.5, lat, lat + 0.5, TERRAIN.edge[2 * i + far] - (far ? 0.3 : -0.3)]) {
+        const [px, pz] = [x - ((z1 - z) / l) * at, z + ((x1 - x) / l) * at];
+        MARKS.add(px, pz, px + ((x1 - x) / l) * 3, pz + ((z1 - z) / l) * 3, 0.02, 0.2, {r: 1, g: 1, b: 1}, 0.6);
+      }
+      return () => [0, 1, 2, 3].map(k => MARKS.meshes[0].geometry.attributes.color.array[from + 24 * k]);
+    })(),
+    skids = {before: marks(), locks: 0, rolls: 0, scrubs: 0, was: new Map()};
   // being lapped by a faster class: how much the slower car moves off its own line, and how much of the time they are side
   // by side is in tight corners
   const lapped = {time: 0, moved: 0, beside: 0, tight: 0},
@@ -184,6 +205,14 @@ function lapOf() {
           steer.shake += Math.abs(a - (steer.before.get(c) ?? a)) / dt;
         }
         steer.before.set(c, a);
+        const lock = v.skid?.lock && v.skid.on.includes(0),
+          last = skids.was.get(c);
+        if (v.skid && !v.skid.lock) skids.scrubs++;
+        if (lock) {
+          skids.locks++;
+          if (last?.lock && front.rotation.z !== last.z) skids.rolls++;
+        }
+        skids.was.set(c, {lock, z: front.rotation.z});
       }
       const see = (k, y) => (worst[k] = Math.max(worst[k], y || 0));
       if (!isFinite(x + z + h)) return ['a car is nowhere'];
@@ -219,6 +248,13 @@ function lapOf() {
   if (!(body < wheel * 0.5)) bad.push(`on a kerb the body moves ${(body / wheel).toFixed(2)} times what the wheels do`);
   if (!(bends > 1000 && inward < bends * 0.05)) bad.push(`leaning into the corner ${inward} of ${bends} times`);
   if (!(brakes > 1000 && noseUp < brakes * 0.05)) bad.push(`nose up on the brakes ${noseUp} of ${brakes} times`);
+  const laid = marks() - skids.before;
+  if (!(laid > 200 && laid < 3000 && skids.locks && skids.scrubs))
+    bad.push(`${laid} tyre marks in a lap, 200 to 3000 expected`);
+  const [d0, d1, d2, d3] = bits();
+  if (!(Math.min(d0, d1, d2) < 0.3 && d3 > 0.5))
+    bad.push(`dirt after a lap of the field: ${[d0, d1, d2, d3].map(x => x.toFixed(2))}, not cleaned on the line only`);
+  if (skids.rolls) bad.push(`a locked wheel keeps turning ${skids.rolls} times`);
   const shake = (steer.shake / steer.straight) * 57.3;
   if (!(steer.most > 0.3 && steer.most < 0.38))
     bad.push(`front wheels turn ${steer.most.toFixed(2)} rad in the hairpin`);
@@ -383,7 +419,7 @@ function stops() {
     {t, caut, sc} = R,
     dt = 1 / 30,
     total = 195, // what all the jobs take, with the way through the pit lane
-    seen = cars.map(() => ({lift: 0, off: new Set(), wiped: 0, steer: 0})),
+    seen = cars.map(() => ({lift: 0, off: new Set(), wiped: 0, steer: 0, burn: false})),
     wheels = o => (o.w ? o.w.m.children.filter(w => w.name.startsWith('wheel_')) : []),
     hit = new Set(),
     // the four corners of a car, a bit smaller than it, metres
@@ -451,6 +487,7 @@ function stops() {
       });
     });
     cars.forEach((o, i) => {
+      seen[i].burn ||= !!VIS.get(o.c)?.skid?.burn;
       if (yards[i].lift > seen[i].lift) seen[i].lift = yards[i].lift;
       seen[i].wiped |= yards[i].wiped;
       wheels(o).forEach((w, k) => {
@@ -470,7 +507,9 @@ function stops() {
       }
     });
   }
-  const bad = [];
+  const bad = [],
+    burns = seen.filter(x => x.burn).length;
+  if (burns < 20 || burns > 53) bad.push(`${burns} of 55 cars spin their wheels on the way out of the stall`);
   cars.forEach((o, i) => {
     if (seen[i].lift < 0.1) bad.push(`car ${i} never on its jacks`);
     if (o.w && seen[i].wiped !== 15) bad.push(`car ${i} not all cleaned: ${seen[i].wiped}`); // nose, lights, screen
@@ -757,21 +796,68 @@ async function weekend() {
     for (const e of await pg.evaluate(panels)) errs.push(`race screen: ${e}`);
   }
   await pg.setViewportSize(size);
+  for (const e of await pg.evaluate(surface)) errs.push(`asphalt: ${e}`);
   for (const e of await pg.evaluate(lapOf)) errs.push(`cars: ${e}`);
   for (const e of await pg.evaluate(yellow)) errs.push(`cars: ${e}`);
   for (const e of (await pg.evaluate(stops)).errs) errs.push(`pit stops: ${e}`);
 }
+/** The asphalt of the track and the pit lane gets dark in the rain and dries again; the rubber is on the racing line. */
+function surface() {
+  const {cars, R, placeCars, lineOf} = window.PE,
+    {t, rain} = R,
+    all = cars[0].g.parent.children,
+    roads = all.filter(m => m.renderOrder <= -6 && m.renderOrder >= -8),
+    puddles = all.find(m => m.name === 'puddles'),
+    pools = [],
+    rubber = all.find(m => m.name === 'rubber'),
+    dark = [],
+    look = at => {
+      R.t = at;
+      placeCars(0);
+      pools.push(puddles.visible);
+      dark.push(rubber.material.opacity);
+      return roads.map(m => m.material.color.g);
+    };
+  R.rain = [[1000, 4000]];
+  const [dry, start, wet, drying, after] = [900, 1100, 3000, 4700, 6000].map(look);
+  Object.assign(R, {t, rain});
+  placeCars(0);
+  const {position: p, color: c} = rubber.geometry.attributes,
+    {loop, edge} = TERRAIN,
+    n = loop.length / 2;
+  let off = 0;
+  for (let i = 0; i < n; i += 10) {
+    // the darkest place across the band is on one of the lines
+    let best = [0, 0];
+    for (let k = i * 48; k < i * 48 + 48; k++) if (k % 6 === 0 && c.getW(k) > best[0]) best = [c.getW(k), k];
+    const j = (i + 1) % n,
+      [hx, hz] = [loop[2 * j] - loop[2 * i], loop[2 * j + 1] - loop[2 * i + 1]],
+      lat = ((p.getZ(best[1]) - loop[2 * i + 1]) * hx - (p.getX(best[1]) - loop[2 * i]) * hz) / Math.hypot(hx, hz);
+    if (!['GTP', 'LMP2', 'GTD'].some(k => Math.abs(lineOf(k).lat[i] - lat) < 0.8)) off++;
+    if (lat < edge[2 * i] - 0.2 || lat > edge[2 * i + 1] + 0.2) off++;
+  }
+  return [
+    roads.length !== 6 && `${roads.length} pieces of road get wet, not 6`,
+    roads.some((_, k) => !(dry[k] === 1 && after[k] === 1)) && 'the dry asphalt is not its own colour',
+    roads.some((_, k) => !(wet[k] < 0.6 && start[k] < 1 && start[k] > wet[k])) &&
+      'the asphalt does not darken in the rain',
+    roads.some((_, k) => !(drying[k] > wet[k] && drying[k] < 1)) && 'the asphalt does not dry bit by bit',
+    off && `the rubber is off the racing line at ${off} places`,
+    pools.join() !== 'false,true,true,true,false' && `puddles do not come and go with the rain: ${pools}`,
+    !(dark[2] < dark[0] && dark[4] > dark[3]) && `the rubber does not wash off and build up again: ${dark}`
+  ].filter(Boolean);
+}
 /** Cars that run wide after a mistake: a race of its own, green or under yellow. */
-const slips = under => async () => {
+const inRace = (test, arg) => async () => {
     const pg = await open(SAVE);
     await pg.evaluate("Object.assign(PE.G, {phase: 'arrived', view: 'track'}); PE.tickWeekend()");
     for (let i = 0; i < 3 && (await pg.locator('[data-skip]').count()); i++) await click(pg, '[data-skip]');
     await click(pg, '#cta');
     await pg.waitForTimeout(1500);
-    for (const e of await pg.evaluate(mistakes, under)) errs.push(`cars: ${e}`);
+    for (const e of await pg.evaluate(test, arg)) errs.push(`cars: ${e}`);
   },
-  slipsGreen = slips(false),
-  slipsYellow = slips(true);
+  slipsGreen = inRace(mistakes, false),
+  slipsYellow = inRace(mistakes, true);
 
 try {
   // each on its own page, all at once

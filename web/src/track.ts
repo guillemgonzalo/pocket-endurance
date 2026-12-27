@@ -8,7 +8,7 @@ import {G, R} from './save';
 import {FORM, makeCars, type Car} from './sim';
 import LINE_DATA from './line.json';
 import {MASS, bodyY, ride, still, type Ride, type Shape} from './springs';
-import {dirt, dust} from './dust';
+import {dust, strips} from './dust';
 import {sparks} from './sparks';
 import {drive, kerbRoom, put, wrap, type Body, type Driver, type Way} from './drive';
 /* ================= 3D: circuit ================= */
@@ -475,9 +475,34 @@ export function paint(m: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMater
   m.renderOrder = -2;
   return m;
 }
+const ROADS: THREE.MeshLambertMaterial[] = [], // what the rain darkens: the track and the pit lane, not the kerbs
+  SOAK = 300, // s of rain until the asphalt is as dark as it gets
+  DRY = 1500, // s to dry again
+  POOL = 900, // the same for the puddles: they take longer to fill, and go while the asphalt is still damp
+  DRAIN = 1200,
+  WATER = {pos: [] as number[], alpha: [] as number[]}, // where puddles can form, and how easily (0..1)
+  water = {pool: {value: 0}, drops: {value: 0}, clock: {value: 0}};
+/** How wet the asphalt looks t seconds into the race, 0..1. Only looks: the race engine goes by rainAt(). */
+const wetness = (rain: number[][], t: number, soak = SOAK, dry = DRY) =>
+  Math.max(0, ...rain.map(([a, b]) => Math.min(1, (Math.min(t, b) - a) / soak) - Math.max(0, t - b) / dry));
+const RUBBER: THREE.MeshLambertMaterial[] = [],
+  GREEN = 0.3; // how dark the line is at the start, from practice, and after the rain: 1 = the most
+/** Rubber on the racing line t seconds into the race: it builds up lap after lap and the rain washes it off. */
+function rubbered(rain: number[][], t: number, build = 3 * 3600, wash = 1500) {
+  let a = GREEN,
+    from = 0;
+  const up = (s: number) => Math.min(1, a + Math.max(0, s - from) / build);
+  for (const [s, e] of rain) {
+    if (t < s) break;
+    a = Math.max(GREEN, up(s) - (Math.min(t, e) - s) / wash);
+    from = e;
+  }
+  return up(t);
+}
 /** Asphalt, concrete and kerbs, what paint goes on: almost level with the ground, so they are drawn right after it, in
     this order, without fighting it for depth. */
 function base(order: number, m: ReturnType<typeof ribbon>) {
+  if (order < -5) ROADS.push(m.material);
   Object.assign(m.material, {depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4});
   m.renderOrder = order;
   return m;
@@ -571,6 +596,66 @@ track.add(
   })
 );
 {
+  // rubber: a darker band where the racing lines of all the classes go; the cars leave their own marks on top, see skid()
+  const pos: number[] = [],
+    alpha: number[] = [],
+    all = Object.values(LINES),
+    /** A strip over the points from..to; each column across it is [lateral place, how dark 0..1]. */
+    strip = (from: number, to: number, cols: (i: number) => number[][], out = {pos, alpha}) => {
+      const row = (i: number) =>
+        cols(i).map(([lat, a]) => {
+          const j = i % N,
+            d = Math.max(EDGE[j][0], Math.min(EDGE[j][1], lat));
+          return [PTS[j].x + NOR[j].x * d, PTS[j].z + NOR[j].z * d, a];
+        });
+      let p = row(from);
+      for (let i = from; i < to; i++) {
+        const q = row(i + 1);
+        for (let k = 0; k + 1 < p.length; k++)
+          for (const [x, z, a] of [p[k], q[k], p[k + 1], p[k + 1], q[k], q[k + 1]]) {
+            out.pos.push(x, ROAD_Y, z);
+            out.alpha.push(1, 1, 1, a);
+          }
+        p = q;
+      }
+    };
+  strip(0, N, i => {
+    const at = all.map(l => l.lat[i % N]),
+      [a, b] = [Math.min(...at) - 1.5, Math.max(...at) + 1.5];
+    return Array.from({length: 9}, (_, k) => {
+      const lat = a + ((b - a) * k) / 8;
+      return [lat, k % 8 ? 0.5 * Math.max(...at.map(x => Math.exp(-(((lat - x) / 0.8) ** 2)))) : 0];
+    });
+  });
+  // the cars clear the water off their line
+  const drier = (i: number) =>
+    Array.from({length: 9}, (_, k) => {
+      const [l, r] = EDGE[i % N],
+        lat = l + ((r - l) * k) / 8;
+      return [lat, 1 - Math.max(...all.map(w => Math.exp(-(((lat - w.lat[i % N]) / 1.3) ** 2))))];
+    });
+  strip(0, N, drier, WATER);
+  const g = new THREE.BufferGeometry()
+      .setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+      .setAttribute('color', new THREE.Float32BufferAttribute(alpha, 4))
+      .setAttribute(
+        'normal',
+        new THREE.Float32BufferAttribute(
+          new Float32Array(pos.length).map((_, i) => +(i % 3 === 1)),
+          3
+        )
+      ),
+    m = new THREE.Mesh(
+      g,
+      new THREE.MeshLambertMaterial({color: 0x0c0d0f, vertexColors: true, transparent: true, side: THREE.DoubleSide})
+    );
+  RUBBER.push(m.material);
+  m.name = 'rubber';
+  m.receiveShadow = true;
+  track.add(paint(m));
+  m.renderOrder = -4; // under the paint and the dirt
+}
+{
   // the pit lane: concrete, 13 m between its walls and narrow on the way in and out, then the slab to the garages
   const nor = PITL.map((_, i) => {
       const a = PITL[Math.max(0, i - 1)],
@@ -598,11 +683,14 @@ track.add(
         )
       );
     };
+  const lane = strip(inner, outer(0), ROAD_Y, () => CONCRETE),
+    at = lane.geometry.attributes.position;
+  for (let i = 0; i < at.count; i++) {
+    WATER.pos.push(at.getX(i), at.getY(i), at.getZ(i));
+    WATER.alpha.push(1, 1, 1, 0.7);
+  }
   track.add(
-    base(
-      -7,
-      strip(inner, outer(0), ROAD_Y, () => CONCRETE)
-    ),
+    base(-7, lane),
     base(-8, strip(outer(0), outer(7.6), ROAD_Y, between('#807d75'))),
     bound(() => -3.4 * M),
     bound(outer(-0.4)),
@@ -616,6 +704,43 @@ track.add(
     ) // the driving lane | the stalls
   );
 }
+// puddles: patches of noise over the asphalt, in blocks like the rest of the ground, that spread as the water rises; they
+// show the sky, more so from low down, and the drops break them up while it rains
+const puddles = new THREE.Mesh(
+  new THREE.BufferGeometry()
+    .setAttribute('position', new THREE.Float32BufferAttribute(WATER.pos, 3))
+    .setAttribute('color', new THREE.Float32BufferAttribute(WATER.alpha, 4)),
+  new THREE.MeshBasicMaterial({vertexColors: true, transparent: true, side: THREE.DoubleSide})
+);
+puddles.name = 'puddles';
+puddles.material.onBeforeCompile = sh => {
+  Object.assign(sh.uniforms, water);
+  sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec3 vAt;\nvoid main() {\n  vAt = position;');
+  sh.fragmentShader = sh.fragmentShader
+    .replace(
+      'void main() {',
+      `varying vec3 vAt;
+      uniform float pool, drops, clock;
+      float dot2(vec2 p) { return fract(sin(dot(mod(p, 289.0), vec2(12.9898, 78.233))) * 43758.5453); }
+      float lump(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(dot2(i), dot2(i + vec2(1, 0)), f.x), mix(dot2(i + vec2(0, 1)), dot2(i + 1.0), f.x), f.y);
+      }
+      void main() {`
+    )
+    .replace(
+      '#include <color_fragment>',
+      `vec2 at = floor(vAt.xz * 5.0) / 5.0;
+      float deep = lump(at * 0.32) * 0.7 + lump(at * 0.9 + 40.0) * 0.3 - mix(1.0, 0.61, pool) - (1.0 - vColor.a) * 0.32;
+      if (deep < 0.0) discard;
+      float low = 1.0 - abs(normalize(cameraPosition - vAt).y);
+      diffuseColor.a = mix(0.3, 0.85, low * low) * min(1.0, 0.6 + deep * 8.0);
+      diffuseColor.rgb *= 1.0 + drops * 0.35 * step(0.93, dot2(at * 5.0 + floor(clock * 8.0) * 7.0));`
+    );
+};
+track.add(paint(puddles as any));
+puddles.renderOrder = -3; // over the rubber, under the dirt
 {
   // finish line
   const sf = new THREE.Mesh(
@@ -1194,12 +1319,84 @@ function bump(a: number, lat: number) {
 const SPARKS = sparks();
 track.add(SPARKS.mesh);
 const DUST = dust(),
-  MARKS = dirt(),
+  MARKS = strips(1, 3600, 0.15), // dirt: a couple of dozen wheels clean it
+  SKIDS = strips(20, 3600, 0.015), // rubber left by tyres that lock, slide, scrub or spin: it sticks much longer
+  BLACK = new THREE.Color(0x0c0d0f),
+  SMOKE = new THREE.Color(0xb9bcc0),
   SOIL = {
     g: [0x9a8c62, 0x3d3420].map(c => new THREE.Color(c)), // dry earth and grass, and mud
     d: [0xb9a377, 0x4a3d26].map(c => new THREE.Color(c))
   };
-track.add(DUST.mesh, paint(MARKS.mesh));
+track.add(DUST.mesh, ...MARKS.meshes.map(paint));
+for (const mesh of SKIDS.meshes) {
+  track.add(paint(mesh));
+  mesh.name = 'skids';
+  mesh.renderOrder = -4; // with the rubber of the line: under the paint, the puddles and the dirt
+}
+/** A car's tyres leave rubber: now and then one locks on the brakes (it stops turning, smokes and leaves a black line),
+ *  more in the wet and nearly always in a mistake; braking and cornering hard scrub a bit off, and
+ *  a slide draws two lines; so do the driven wheels when it leaves its stall (putCars). Only looks. `slows` and `turns` = m/s², turns to the right. */
+function skid(v: Seen, c: Car, g: THREE.Group, s: Shape, slows: number, turns: number, dt: number) {
+  const wet = rainAt(R!, R!.t),
+    speed = v.lane ? v.du : v.v,
+    slides = !v.lane && Math.abs(v.yaw) > 0.12,
+    was = v.hard ?? '',
+    now = v.lane
+      ? ''
+      : slows > (was === 'brake' ? 6 : 12)
+        ? 'brake'
+        : Math.abs(turns) > (was === 'turn' ? 10 : 15)
+          ? 'turn'
+          : '';
+  v.hard = now;
+  if (now && now !== was) {
+    const x = Math.random(),
+      one = Math.random() < 0.5 ? 0 : 1;
+    if (now === 'brake' && x < (v.slip || c.hold > 0 ? 0.8 : wet ? 0.09 : 0.05))
+      v.skid = {
+        on: Math.random() < 0.3 ? [0, 1] : [one],
+        dark: wet ? 0.25 : 0.65,
+        left: 0.3 + Math.random() * 0.8,
+        lock: true
+      };
+    else if (!wet && x < 0.1)
+      v.skid = {
+        on: now === 'brake' ? [0, 1] : turns > 0 ? [0, 2] : [1, 3], // in a corner, the outside ones
+        dark: 0.12 + Math.random() * 0.14,
+        left: 0.4 + Math.random() * 1.2
+      };
+  }
+  if (v.skid && ((v.skid.left -= dt) < 0 || (!v.skid.burn && ((!now && !slides) || speed < 3)))) v.skid = undefined;
+  const k = v.skid,
+    on = slides ? [2, 3] : (k?.on ?? []);
+  if (!on.length && !v.rub) return;
+  const h = -g.rotation.y,
+    [x, z] = [Math.cos(h), Math.sin(h)],
+    off = v.h + v.yaw - onTrack(v.a, 0).h,
+    near = g.position.distanceTo(cam.position) < 200;
+  v.rub = [0, 1, 2, 3].map(i => {
+    const f = (i < 2 ? s.front : s.rear) / M_UNIT,
+      side = (i % 2 ? s.half : -s.half) / M_UNIT,
+      p = {x: g.position.x + x * f - z * side, z: g.position.z + z * f + x * side},
+      last = v.rub?.[i],
+      tarmac = () =>
+        v.lane ||
+        !under(
+          v.a + (f * Math.cos(off) - side * Math.sin(off)) / STEP,
+          v.lat + f * Math.sin(off) + side * Math.cos(off)
+        );
+    if (!on.includes(i) || !tarmac()) return undefined;
+    if (near && (k?.lock || k?.burn || slides) && Math.random() < dt * 60)
+      DUST.add(p.x, ROAD_Y, p.z, x * speed * 0.5, z * speed * 0.5, SMOKE, false);
+    if (!last) return p;
+    const far = Math.hypot(p.x - last.x, p.z - last.z);
+    if (far < (v.lane ? 0.5 : 3.5)) return last;
+    if (far < 15)
+      SKIDS.add(...([last.x, last.z, p.x, p.z, ROAD_Y, 0.19, BLACK, slides ? (wet ? 0.2 : 0.5) : k!.dark] as const));
+    return p;
+  });
+  if (!v.rub.some(Boolean)) v.rub = undefined;
+}
 /** What a car's wheels do on loose ground: dust or mud behind them, and dirt on the asphalt until they are clean. */
 function soil(v: Seen, g: THREE.Group, s: {front: number; rear: number; half: number}, dt: number) {
   const h = -g.rotation.y,
@@ -1235,6 +1432,7 @@ function rideCars(dt: number) {
   SPARKS.move(dt, ROAD_Y); // before the new ones: the cars have moved already
   DUST.move(dt, Math.min(1, (sun.intensity + hemi.intensity) / 1.65));
   MARKS.move(dt);
+  SKIDS.move(R && rainAt(R, R.t) ? dt * 4 : dt); // the rain washes them off sooner
   for (const {g, c, w} of carObjs) {
     const file = chassisOf(c).file,
       v = VIS.get(c),
@@ -1261,6 +1459,19 @@ function rideCars(dt: number) {
     ride(v.ride, m, s, 1 - Math.min(1, c.fuel / tankOf(c)), push, speed, road, dt);
     pose(w.m, file, v.ride);
     soil(v, g, s, dt);
+    if (dt > 0) skid(v, c, g, s, -push[0], push[1], dt);
+    // the front wheels clean what they go over (the back ones follow them)
+    const h = -g.rotation.y,
+      [cx, cz, rolled] = [Math.cos(h), Math.sin(h), (speed / M_UNIT) * dt];
+    if (rolled > 0)
+      for (const side of [-s.half / M_UNIT, s.half / M_UNIT]) {
+        const [x, z] = [
+          g.position.x + (cx * s.front) / M_UNIT - cz * side,
+          g.position.z + (cz * s.front) / M_UNIT + cx * side
+        ];
+        MARKS.pass(x, z, rolled);
+        SKIDS.pass(x, z, rolled);
+      }
     const hit = v.ride.hit;
     if (hit && m.skid && speed > 35 && hit[1] > 0.02 && g.position.distanceTo(cam.position) < 200) {
       const h = -g.rotation.y,
@@ -1277,12 +1488,14 @@ function rideCars(dt: number) {
     }
   }
 }
-/** Rolls a model's wheels over some metres of road and points the front ones `steer` radians to the driver's right. */
-export function rollWheels(m: THREE.Object3D, metres: number, steer = 0) {
+/** Rolls a model's wheels, but the `stuck` ones, over some metres of road and points the front ones `steer` radians to the driver's right. */
+export function rollWheels(m: THREE.Object3D, metres: number, steer = 0, stuck: number[] = [], spin = 0) {
   for (const w of m.children) {
     if (!w.name.startsWith('wheel_')) continue;
     w.rotation.order = 'YXZ'; // roll on the axle first, then steer
-    w.rotation.z = (w.rotation.z + metres / w.userData.home[1]) % (2 * Math.PI); // the axle's height at rest = the radius
+    if (!stuck.includes(WHEELS.indexOf(w.name)))
+      w.rotation.z =
+        (w.rotation.z + (metres + (w.name.startsWith('wheel_r') ? spin : 0)) / w.userData.home[1]) % (2 * Math.PI); // the axle's height at rest = the radius
     if (w.name.startsWith('wheel_f')) w.rotation.y = -steer;
   }
 }
@@ -1300,7 +1513,7 @@ function turnWheels(g: THREE.Group, w: Wheels, v: Seen | undefined, dt: number) 
   const ds = Math.hypot(g.position.x - w.x, g.position.z - w.z) * M_UNIT,
     jump = ds > 30; // a skip, the page back in view: not driving
   w.steer = jump || !v ? 0 : w.steer + (steerOf(v) - w.steer) * Math.min(1, dt * 8);
-  rollWheels(w.m, jump ? 0 : ds, w.steer);
+  rollWheels(w.m, jump ? 0 : ds, w.steer, v?.skid?.lock ? v.skid.on : [], v?.skid?.burn ? 15 * dt : 0);
   Object.assign(w, {x: g.position.x, z: g.position.z});
 }
 export function buildCars() {
@@ -1489,9 +1702,14 @@ type Seen = Body & {
   held: number; // seconds its clock had to stand still last frame: more = it has just made a mistake
   was: number; // m/s last frame, -1 = no frame yet
   ride: Ride; // on its springs
+  ready?: boolean; // standing in its stall: it may spin its wheels when it goes
+  hard?: string; // braking or cornering hard, last frame
+  skid?: {on: number[]; dark: number; left: number; lock?: boolean; burn?: boolean}; // the wheels leaving rubber, for `left` s more
+  rub?: ({x: number; z: number} | undefined)[]; // where each of them left the last bit
   feet?: ({x: number; z: number; dirt: number; u: 'g' | 'd'} | undefined)[]; // its wheels while they carry dirt
   ease: number[]; // from the lane to where it was on track, (x, z, heading): fades out
 };
+export {MARKS}; // for tests
 export const VIS = new Map<Car, Seen>();
 /** Units covered in the t seconds next to a point passed at speed v, changing to the lane's speed at a units/s². */
 const rolled = (t: number, v: number, a: number) => {
@@ -1583,6 +1801,14 @@ export function placeCars(dt: number) {
     if (lod) lod.levels[1].distance = FAR_D * zoom; // by its size on screen
   }
   rideCars(dt); // once the wheels have turned
+  const wet = R ? wetness(R.rain, R.t) : 0;
+  for (const m of RUBBER) m.opacity = R ? rubbered(R.rain, R.t) : GREEN;
+  water.pool.value = R ? wetness(R.rain, R.t, POOL, DRAIN) : 0;
+  water.drops.value = R && rainAt(R, R.t) ? 1 : 0;
+  water.clock.value = (water.clock.value + dt) % 100;
+  puddles.visible = water.pool.value > 0;
+  puddles.material.color.copy((track.fog as THREE.Fog).color).multiplyScalar(0.72); // the sky's
+  for (const m of ROADS) m.color.setRGB(1 - 0.48 * wet, 1 - 0.46 * wet, 1 - 0.4 * wet);
   return me;
 }
 /* What is past the asphalt (scripts/data.ts, `npm run data -- verge`): VERGE.room[2 × point + side] = units free of
@@ -1769,6 +1995,12 @@ function putCars(dt: number) {
     }
     v.du += Math.max(-26 * dt, Math.min(9 * dt, want - v.du));
     v.u = Math.min(PLEN, v.u + Math.max(0, v.du) * dt);
+    if (v.du < 0.1 && Math.abs(v.u - box) < 0.3) v.ready = true;
+    else if (v.ready && v.u > box + 0.05) {
+      v.ready = false;
+      if (Math.random() < 0.7 && !rainAt(R!, R!.t))
+        v.skid = {on: [2, 3], dark: 0.4 + Math.random() * 0.3, left: 1 + Math.random() * 0.9, burn: true};
+    }
     const w = lanePoint(v.u, box, v.from);
     v.ease = v.ease.map(x => x * Math.exp(-dt * 2));
     w.x += v.ease[0];

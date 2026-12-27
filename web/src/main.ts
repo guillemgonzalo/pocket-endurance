@@ -51,6 +51,7 @@ import {
   tmpV0,
   track,
   VIS,
+  MARKS,
   lineOf,
   arcAt
 } from './track';
@@ -605,6 +606,7 @@ window.PE = {
   cam,
   placeCars,
   VIS,
+  MARKS,
   crews,
   pits,
   yards,

@@ -53,33 +53,41 @@ export function dust(max = 600) {
   };
 }
 
-const LASTS = 180; // s a mark stays on the asphalt
-/** Dirt the wheels leave on the asphalt when they come back: strips that fade as the traffic cleans them. */
-export function dirt(max = 400) {
-  const geo = new THREE.BufferGeometry()
-      .setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(max * 18), 3))
-      .setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(max * 24), 4))
-      .setAttribute(
-        'normal',
-        new THREE.Float32BufferAttribute(
-          new Float32Array(max * 18).map((_, i) => +(i % 3 === 1)),
-          3
-        )
-      ),
-    mesh = new THREE.Mesh(
-      geo,
-      new THREE.MeshLambertMaterial({vertexColors: true, transparent: true, side: THREE.DoubleSide})
-    ),
-    marks: {a: number; t: number}[] = [];
+/** Marks of wheels on the asphalt, dirt or rubber: strips that the tyres going over them wear off (`wear` = share gone
+ *  each time), and that fade anyway in `lasts` seconds. In batches: each new strip sends its whole batch to the GPU. */
+export function strips(batches: number, lasts: number, wear: number) {
+  const SIZE = 800, // strips in a batch
+    CELL = 4, // units: marks are found by the square of ground they are in
+    mat = new THREE.MeshLambertMaterial({vertexColors: true, transparent: true, side: THREE.DoubleSide}),
+    up = new Float32Array(SIZE * 18).map((_, i) => +(i % 3 === 1)),
+    meshes = Array.from({length: batches}, () => {
+      const m = new THREE.Mesh(
+        new THREE.BufferGeometry()
+          .setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(SIZE * 18), 3))
+          .setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(SIZE * 24), 4))
+          .setAttribute('normal', new THREE.Float32BufferAttribute(up, 3)),
+        mat
+      );
+      m.frustumCulled = false;
+      m.visible = false;
+      return m;
+    }),
+    marks: {a: number; t: number; at: number[]; long: number; keys: number[]}[] = [],
+    ground = new Map<number, Set<number>>(),
+    key = (x: number, z: number) => Math.floor(x / CELL) * 65536 + Math.floor(z / CELL),
+    drop = (i: number) => marks[i]?.keys.forEach(k => ground.get(k)?.delete(i));
   let next = 0,
     wait = 0;
-  mesh.frustumCulled = false;
   return {
-    mesh,
-    /** A strip w units wide between two points of a wheel; a = how much dirt, 0..1. */
+    meshes,
+    /** A strip w units wide between two points of a wheel; a = how dark, 0..1. */
     add(x0: number, z0: number, x1: number, z1: number, y: number, w: number, c: THREE.Color, a: number) {
-      const at = geo.attributes.position as THREE.BufferAttribute,
-        col = geo.attributes.color as THREE.BufferAttribute,
+      // the place of a mark already gone, or else of the oldest around
+      for (let k = 0; k < 200 && marks[next]?.a; k++) next = (next + 1) % (SIZE * batches);
+      const {geometry, visible} = meshes[Math.floor(next / SIZE)],
+        n = (next % SIZE) * 6,
+        at = geometry.attributes.position as THREE.BufferAttribute,
+        col = geometry.attributes.color as THREE.BufferAttribute,
         l = Math.hypot(x1 - x0, z1 - z0) || 1,
         [nx, nz] = [((z1 - z0) / l) * (w / 2), (-(x1 - x0) / l) * (w / 2)],
         q = [
@@ -88,23 +96,46 @@ export function dirt(max = 400) {
           [x1 - nx, z1 - nz],
           [x1 + nx, z1 + nz]
         ];
+      if (!visible) meshes[Math.floor(next / SIZE)].visible = true;
       [0, 1, 2, 0, 2, 3].forEach((j, i) => {
-        at.setXYZ(next * 6 + i, q[j][0], y, q[j][1]);
-        col.setXYZW(next * 6 + i, c.r, c.g, c.b, a);
+        at.setXYZ(n + i, q[j][0], y, q[j][1]);
+        col.setXYZW(n + i, c.r, c.g, c.b, a);
       });
-      marks[next] = {a, t: 0};
-      next = (next + 1) % max;
+      drop(next);
+      const keys = [...new Set([0, 0.5, 1].map(k => key(x0 + (x1 - x0) * k, z0 + (z1 - z0) * k)))];
+      for (const k of keys) ground.set(k, (ground.get(k) ?? new Set()).add(next));
+      marks[next] = {a, t: 0, at: [x0, z0, (x1 - x0) / l, (z1 - z0) / l], long: l, keys};
+      next = (next + 1) % (SIZE * batches);
       at.needsUpdate = col.needsUpdate = true;
+    },
+    /** A wheel rolls d units, to (x, z): it takes some of what is under it. */
+    pass(x: number, z: number, d: number) {
+      for (const i of ground.get(key(x, z)) ?? []) {
+        const m = marks[i],
+          [dx, dz] = [x - m.at[0], z - m.at[1]],
+          on = dx * m.at[2] + dz * m.at[3];
+        if (on > -0.5 && on < m.long + 0.5 && Math.abs(dx * m.at[3] - dz * m.at[2]) < 0.3)
+          m.a *= 1 - wear * Math.min(1, d / m.long);
+      }
     },
     move(dt: number) {
       if (!marks.length || (wait += dt) < 1) return; // they fade slowly: once a second is enough
-      const col = geo.attributes.color as THREE.BufferAttribute;
+      const seen = new Set<number>();
       marks.forEach((m, i) => {
+        if (!m.a) return;
         m.t += wait;
-        for (let j = 0; j < 6; j++) col.setW(i * 6 + j, m.a * Math.max(0, 1 - m.t / LASTS));
+        let a = m.a * Math.max(0, 1 - m.t / lasts);
+        if (a < 0.02) {
+          m.a = a = 0;
+          drop(i);
+        }
+        const b = Math.floor(i / SIZE),
+          col = meshes[b].geometry.attributes.color as THREE.BufferAttribute;
+        for (let j = 0; j < 6; j++) col.setW((i % SIZE) * 6 + j, a);
+        seen.add(b);
       });
       wait = 0;
-      col.needsUpdate = true;
+      for (const b of seen) meshes[b].geometry.attributes.color.needsUpdate = true;
     }
   };
 }
