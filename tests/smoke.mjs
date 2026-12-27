@@ -139,6 +139,9 @@ function lapOf() {
         if (height(body, -1.4, 0) > height(body, 1.4, 0)) ride.noseUp++;
       }
     };
+  // the front wheels as drawn, rad to the right: the most, on the wrong side of a corner, and how they shake on a straight
+  const steer = {most: 0, bends: 0, wrong: 0, straight: 0, shake: 0, before: new Map()},
+    flat = lineOf('GTD').k.map((_, i, k) => [-20, -10, 0, 10, 20].every(j => Math.abs(k[(i + j + n) % n]) < 0.0015));
   // being lapped by a faster class: how much the slower car moves off its own line, and how much of the time they are side
   // by side is in tight corners
   const lapped = {time: 0, moved: 0, beside: 0, tight: 0},
@@ -168,7 +171,21 @@ function lapOf() {
       if (s < 300) continue; // they settle down first
       springs(o, v, (m.v - v.v) / dt, rate);
       const i = Math.floor(v.a),
-        see = (k, y) => (worst[k] = Math.max(worst[k], y || 0));
+        front = o.w?.m.children.find(w => w.name === 'wheel_fl');
+      if (front) {
+        const a = -front.rotation.y;
+        steer.most = Math.max(steer.most, Math.abs(a));
+        if (Math.abs(v.k) > 0.02) {
+          steer.bends++;
+          if (a * v.k < 0) steer.wrong++;
+        }
+        if (flat[i % n]) {
+          steer.straight++;
+          steer.shake += Math.abs(a - (steer.before.get(c) ?? a)) / dt;
+        }
+        steer.before.set(c, a);
+      }
+      const see = (k, y) => (worst[k] = Math.max(worst[k], y || 0));
       if (!isFinite(x + z + h)) return ['a car is nowhere'];
       see('jump', Math.abs(Math.hypot(x - m.x, z - m.z) - v.v * dt));
       see('turn', Math.abs(rate - m.rate));
@@ -202,6 +219,12 @@ function lapOf() {
   if (!(body < wheel * 0.5)) bad.push(`on a kerb the body moves ${(body / wheel).toFixed(2)} times what the wheels do`);
   if (!(bends > 1000 && inward < bends * 0.05)) bad.push(`leaning into the corner ${inward} of ${bends} times`);
   if (!(brakes > 1000 && noseUp < brakes * 0.05)) bad.push(`nose up on the brakes ${noseUp} of ${brakes} times`);
+  const shake = (steer.shake / steer.straight) * 57.3;
+  if (!(steer.most > 0.3 && steer.most < 0.38))
+    bad.push(`front wheels turn ${steer.most.toFixed(2)} rad in the hairpin`);
+  if (steer.wrong || !(steer.bends > 1000))
+    bad.push(`front wheels the wrong way ${steer.wrong} of ${steer.bends} times`);
+  if (!(shake < 0.5)) bad.push(`front wheels shake ${shake.toFixed(2)} degrees a second on the straights`);
   const moved = lapped.moved / lapped.time,
     tight = lapped.tight / lapped.beside;
   if (!(moved < 0.3)) bad.push(`a car being lapped moves ${moved.toFixed(2)} units a second off its line`);
@@ -279,7 +302,7 @@ function mistakes(under) {
     went = new Set(),
     was = new Map(),
     done = new Set(),
-    worst = {jump: 0, wall: -99, out: 0, others: 0, late: 0, hit: 0};
+    worst = {jump: 0, wall: -99, out: 0, others: 0, late: 0, hit: 0, slides: 0, into: 0};
   VIS.clear();
   R.t = 100;
   cars.forEach(({c}, i) =>
@@ -297,8 +320,9 @@ function mistakes(under) {
       if (d >= 1 && i % 6 === 1 && s > 300 && !done.has(i)) (done.add(i), (c.hold = i === 7 ? 90 : 8 + (i % 13)));
     });
     placeCars(dt);
-    for (const {c, g} of cars) {
+    for (const {c, g, w: wheels} of cars) {
       const v = VIS.get(c),
+        front = wheels?.m.children.find(w => w.name === 'wheel_fl'),
         i = Math.floor(v.a) % n,
         side = v.lat < 0 ? 0 : 1,
         out = side ? v.lat - edge[2 * i + 1] : edge[2 * i] - v.lat,
@@ -309,6 +333,10 @@ function mistakes(under) {
       was.set(c, {x, z});
       if (s < 300) continue;
       if (m) worst.jump = Math.max(worst.jump, Math.abs(Math.hypot(x - m.x, z - m.z) - v.v * dt));
+      if (front && Math.abs(v.yaw) > 0.35) {
+        worst.slides++;
+        if (-front.rotation.y * v.yaw > 0) worst.into++; // not against the slide
+      }
       if (off) {
         went.add(c);
         worst.out = Math.max(worst.out, out);
@@ -337,6 +365,7 @@ function mistakes(under) {
     say.jump > 0.3 && `${where} a car jumps ${say.jump.toFixed(2)} units`,
     say.wall > -1 && `a car off the track gets to ${(-say.wall).toFixed(1)} units from something solid`,
     say.others > 2.8 && `${where} a car without a mistake is ${say.others.toFixed(1)} units off the track`,
+    say.into > 0 && `front wheels turned into the slide ${say.into} of ${say.slides} times`,
     say.hit > 0 && `a car comes back onto the track into another`,
     say.late > 4 && `${where} a car is ${say.late.toFixed(1)} s from its place`,
     under
@@ -354,7 +383,7 @@ function stops() {
     {t, caut, sc} = R,
     dt = 1 / 30,
     total = 195, // what all the jobs take, with the way through the pit lane
-    seen = cars.map(() => ({lift: 0, off: new Set(), wiped: 0})),
+    seen = cars.map(() => ({lift: 0, off: new Set(), wiped: 0, steer: 0})),
     wheels = o => (o.w ? o.w.m.children.filter(w => w.name.startsWith('wheel_')) : []),
     hit = new Set(),
     // the four corners of a car, a bit smaller than it, metres
@@ -427,6 +456,8 @@ function stops() {
       wheels(o).forEach((w, k) => {
         const home = w.userData.home;
         if (home && Math.abs(w.position.z - home[2]) > 0.3) seen[i].off.add(k);
+        if (VIS.get(o.c)?.lane && w.name === 'wheel_fl')
+          seen[i].steer = Math.max(seen[i].steer, Math.abs(w.rotation.y));
       });
       const {x, z} = o.g.position,
         r = o.g.rotation.y;
@@ -443,6 +474,7 @@ function stops() {
   cars.forEach((o, i) => {
     if (seen[i].lift < 0.1) bad.push(`car ${i} never on its jacks`);
     if (o.w && seen[i].wiped !== 15) bad.push(`car ${i} not all cleaned: ${seen[i].wiped}`); // nose, lights, screen
+    if (o.w && !(seen[i].steer > 0.25)) bad.push(`car ${i} does not turn its front wheels in the pit lane`);
     if (o.w && seen[i].off.size < 4) bad.push(`car ${i} changed ${seen[i].off.size} wheels`);
     if (
       wheels(o).some(
