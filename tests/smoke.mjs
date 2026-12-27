@@ -162,6 +162,125 @@ function yellow() {
   ].filter(Boolean);
 }
 
+/** Every car stops for all the jobs, one after another down the pit lane: up on its jacks, its four wheels off and all
+    of it back in place, nobody of any crew inside a car, everyone home at the end. */
+function stops() {
+  const {cars, R, placeCars, crews, pits, yards, VIS} = window.PE,
+    M = TERRAIN.scale,
+    kept = cars.map(({c}) => ({...c})),
+    {t, caut, sc} = R,
+    dt = 1 / 30,
+    total = 195, // what all the jobs take, with the way through the pit lane
+    seen = cars.map(() => ({lift: 0, off: new Set()})),
+    wheels = o => (o.w ? o.w.m.children.filter(w => w.name.startsWith('wheel_')) : []),
+    hit = new Set(),
+    // the four corners of a car, a bit smaller than it, metres
+    corners = ({g: {position: q, rotation}}) => {
+      const [c, n] = [Math.cos(rotation.y), -Math.sin(rotation.y)];
+      return [
+        [2.2, 0.9],
+        [2.2, -0.9],
+        [-2.2, -0.9],
+        [-2.2, 0.9]
+      ].map(([a, b]) => [q.x * M + a * c - b * n, q.z * M + a * n + b * c]);
+    },
+    // two cars touch: no side of either has the other wholly beyond it
+    touch = (A, B) =>
+      [A, B].every(P =>
+        [0, 1].every(k => {
+          const [x, z] = [P[k + 1][1] - P[k][1], P[k][0] - P[k + 1][0]],
+            [a, b] = [A, B].map(Q => Q.map(q => q[0] * x + q[1] * z));
+          return Math.max(...a) > Math.min(...b) && Math.max(...b) > Math.min(...a);
+        })
+      ),
+    left = new Set();
+  let slow = 0,
+    frames = 0;
+  R.t = 2000; // the race is on, no formation lap
+  R.caut = [];
+  R.sc = null;
+  VIS.clear();
+  cars.forEach(({c}, i) =>
+    Object.assign(c, {pit: 0, stop: null, in: true, dnf: false, dist: 0.93 - i * 0.012, wave: false})
+  );
+  const state = cars.map(() => 0);
+  for (let s = 0; s < 330 && !(s > 30 && state.every(x => x === 2) && !yards.some(y => y.busy)); s += dt) {
+    R.t += dt;
+    cars.forEach(({c}, i) => {
+      if (state[i] !== 1) c.dist += dt / 115;
+      if (!state[i] && c.dist >= 1) {
+        state[i] = 1;
+        c.dist = 0;
+        c.laps++;
+        Object.assign(c, {in: false, out: c.laps, pit: total});
+        c.stop = {fuel: 40, tyres: 20, driver: 25, repair: 90, t: total};
+      } else if (state[i] === 1 && (c.pit -= dt) <= 0) {
+        c.pit = 0;
+        state[i] = 2;
+      }
+    });
+    placeCars(dt);
+    const a = performance.now();
+    crews(dt);
+    slow += performance.now() - a;
+    frames++;
+    const boxes = cars.map(o => (VIS.get(o.c)?.lane ? corners(o) : null));
+    // in and out of its stall with the cars beside it standing in theirs
+    for (let i = 1; i < boxes.length; i++)
+      if (boxes[i] && boxes[i - 1] && touch(boxes[i], boxes[i - 1])) hit.add(`car ${i} in car ${i - 1}`);
+    const men = yards.flatMap((y, i) => {
+      if (!y.busy) return [];
+      const {x, z, h, side} = pits[i];
+      return y.men.flatMap(({u, w, tall}, k) => {
+        const v = w * side;
+        return tall
+          ? [[i, k, x + (Math.cos(h) * u - Math.sin(h) * v) / M, z + (Math.sin(h) * u + Math.cos(h) * v) / M]]
+          : [];
+      });
+    });
+    cars.forEach((o, i) => {
+      if (yards[i].lift > seen[i].lift) seen[i].lift = yards[i].lift;
+      wheels(o).forEach((w, k) => {
+        const home = w.userData.home;
+        if (home && Math.abs(w.position.z - home[2]) > 0.3) seen[i].off.add(k);
+      });
+      const {x, z} = o.g.position,
+        r = o.g.rotation.y;
+      for (const [j, k, mx, mz] of men) {
+        const [dx, dz] = [(mx - x) * M, (mz - z) * M];
+        if (Math.abs(dx) > 4 || Math.abs(dz) > 4) continue;
+        const u = dx * Math.cos(r) - dz * Math.sin(r),
+          v = dx * Math.sin(r) + dz * Math.cos(r);
+        if (Math.abs(u) < 2.2 && Math.abs(v) < 0.9) hit.add(`man ${k} of stall ${j} in car ${i}`);
+      }
+    });
+  }
+  const bad = [];
+  cars.forEach((o, i) => {
+    if (seen[i].lift < 0.1) bad.push(`car ${i} never on its jacks`);
+    if (o.w && seen[i].off.size < 4) bad.push(`car ${i} changed ${seen[i].off.size} wheels`);
+    if (
+      wheels(o).some(
+        w => w.userData.home && w.position.toArray().some((x, k) => Math.abs(x - w.userData.home[k]) > 0.01)
+      )
+    )
+      left.add(i);
+    if (yards[i].busy || yards[i].tyres.length || yards[i].lift) left.add(i);
+  });
+  cars.forEach(({c}, i) => Object.assign(c, kept[i]));
+  Object.assign(R, {t, caut, sc});
+  VIS.clear();
+  crews(dt);
+  return {
+    ms: slow / frames,
+    errs: [
+      ...bad.slice(0, 3),
+      hit.size && `${hit.size} times someone or another car inside a car: ${[...hit].slice(0, 4).join(', ')}`,
+      left.size && `stops not finished: cars ${[...left].slice(0, 5)}`
+    ].filter(Boolean)
+  };
+}
+
 // via JS: without a GPU each frame takes ~1 s and Playwright's click times out
 const click = (pg, sel) => pg.evaluate(s => document.querySelector(s).click(), sel);
 
@@ -226,6 +345,15 @@ async function newGame() {
   await shot(pg, '1-new');
   if ((await pg.evaluate('PE.G.step')) !== 'team' || !(await pg.locator('#side.intro #tName').count()))
     errs.push('a new game does not start with the team card over the globe');
+  // back on a newer version than the last one seen: it says what changed, once
+  if (await pg.locator('#upd').isVisible()) errs.push('a first visit gets an update notice');
+  const last = await pg.evaluate("fetch('updates.json').then(r => r.json()).then(l => l[1].v)");
+  await pg.evaluate(v => localStorage.setItem('pe-upd', v), last);
+  await pg.reload();
+  await pg.locator('#updGo').click({timeout: 15000});
+  await pg.reload();
+  await pg.waitForFunction('window.BUILD');
+  if (await pg.locator('#upd').isVisible()) errs.push('the update notice comes back after OK');
 }
 
 /** The globe, zooming in until its tiles load. */
@@ -278,6 +406,7 @@ async function weekend() {
   if ((await pg.evaluate('PE.G.phase')) !== 'race') errs.push('startRace did not start the race');
   for (const e of await pg.evaluate(lapOf)) errs.push(`cars: ${e}`);
   for (const e of await pg.evaluate(yellow)) errs.push(`cars: ${e}`);
+  for (const e of (await pg.evaluate(stops)).errs) errs.push(`pit stops: ${e}`);
 }
 
 try {

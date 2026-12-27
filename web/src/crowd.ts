@@ -1,62 +1,19 @@
 import * as THREE from 'three';
-import {PTS, TVS, canvasTex, carObjs, groundY, inShot, pitNow, playerMat, solids, stalls, track} from './track';
+import {PTS, TVS, canvasTex, carObjs, groundY, inShot, playerMat, solids, track} from './track';
+import {TEAM, crewMats, dressCrew, figures, from, pits} from './pitcrew';
 /* ================= race weekend: public, campers, pit crews, signs and lights at night ================= */
 const TER = TERRAIN,
   {M, block, each, add} = solids();
 let seed = 23; // its own dice: the trees keep theirs
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647,
   pick = <T>(l: T[]) => l[Math.floor(rnd() * l.length)];
-/** From (x, z) turned by h: a place u metres ahead and v to the right. */
-const from =
-  (x: number, z: number, h: number) =>
-  (u: number, v: number): [number, number] => [
-    x + (Math.cos(h) * u - Math.sin(h) * v) * M,
-    z + (Math.sin(h) * u + Math.cos(h) * v) * M
-  ];
 
 /* people: a body and a head */
 const SHIRTS = ['#c8453b', '#2f5f9e', '#e8e6df', '#e0a63a', '#3d7a4a', '#2b2e35', '#8d9296', '#d9753a', '#6fa8c9'],
-  SKIN = ['#e3b591', '#c98f66', '#8a5a3c', '#f0c8a6', '#6a432c'],
   people: {x: number; y: number; z: number; h: number; shirt: string}[] = [];
 /** Someone standing at (x, z); up = metres over the ground there. */
 const person = (x: number, z: number, h: number, up = 0, shirt = pick(SHIRTS)) =>
   people.push({x, y: groundY(x, z) + up * M, z, h, shirt});
-const m4 = new THREE.Matrix4(),
-  tall = new THREE.Vector3(1, 1, 1),
-  turn = new THREE.Quaternion(),
-  UP = new THREE.Vector3(0, 1, 0),
-  at = new THREE.Vector3();
-/** n people as two instanced meshes; place(i, x, y, z, heading) puts one. */
-function figures(n: number, shirt: (i: number) => string) {
-  const body = new THREE.BoxGeometry(0.3 * M, 1.45 * M, 0.5 * M).translate(0, 0.725 * M, 0),
-    head = new THREE.BoxGeometry(0.26 * M, 0.3 * M, 0.24 * M).translate(0, 1.6 * M, 0),
-    mat = new THREE.MeshLambertMaterial(),
-    parts = [body, head].map(g => new THREE.InstancedMesh(g, mat, n)),
-    cc = new THREE.Color();
-  for (let i = 0; i < n; i++) {
-    parts[0].setColorAt(i, cc.set(shirt(i)));
-    parts[1].setColorAt(i, cc.set(pick(SKIN)));
-  }
-  parts.forEach(p => {
-    p.castShadow = true;
-    p.frustumCulled = false; // the bounds of one of them, not of all
-  });
-  track.add(...parts);
-  return {
-    mat,
-    dress(i: number, c: THREE.Color) {
-      parts[0].setColorAt(i, c);
-      parts[0].instanceColor!.needsUpdate = true;
-    },
-    place(i: number, x: number, y: number, z: number, h: number) {
-      m4.compose(at.set(x, y, z), turn.setFromAxisAngle(UP, -h), tall);
-      parts.forEach(p => {
-        p.setMatrixAt(i, m4);
-        p.instanceMatrix.needsUpdate = true;
-      });
-    }
-  };
-}
 
 /* lights: lamps that glow and the pools they throw on the ground, both only at night */
 const lamps = solids(),
@@ -161,11 +118,7 @@ each(TER.camps, (x, z, h) => {
   for (let k = Math.floor(rnd() * 4); k > 0; k--) person(...p((rnd() - 0.5) * 6, 1 + rnd() * 3.5), rnd() * 6.3);
 });
 
-/* pit stalls: the team's tent, trolley and tyres against the garages, and its crew */
-const CREW = 5,
-  TEAM = ['#c8453b', '#2f5f9e', '#e0a63a', '#3d7a4a', '#7a4a8c', '#d9753a', '#2b2e35', '#3f9aa8'],
-  pits = stalls(),
-  crew = figures(pits.length * CREW, i => TEAM[Math.floor(i / CREW) % TEAM.length]);
+/* pit stalls: the team's tent, trolley and tyres against the garages; the crews are in pitcrew.ts */
 pits.forEach((s, i) => {
   const q = from(s.x, s.z, s.h),
     p = (u: number, v: number) => q(u, v * s.side), // v metres towards the garages
@@ -183,39 +136,16 @@ pits.forEach((s, i) => {
 });
 const mine = new THREE.Mesh(new THREE.BoxGeometry(4.5 * M, 0.34 * M, 2.7 * M), playerMat); // your tent, in your colour
 track.add(mine);
-const busy: (boolean | null)[] = pits.map(() => null);
-/** The crews wait under their tents and go round the car while they work on it. */
-export function crews() {
-  pits.forEach((s, i) => {
-    const o = carObjs[i];
-    if (o?.c.me && mine.userData.at !== i) {
-      const [x, z] = from(s.x, s.z, s.h)(0, 6 * s.side);
-      mine.userData.at = i;
-      for (let k = 0; k < CREW; k++) crew.dress(i * CREW + k, playerMat.color);
-      mine.position.set(x, groundY(x, z) + 2.65 * M, z);
-      mine.rotation.y = -s.h;
-    }
-    const work = !!o?.c.stop && pitNow(o.c)?.where === 'box';
-    if (work === busy[i]) return;
-    busy[i] = work;
-    const p = from(s.x, s.z, s.h);
-    for (let k = 0; k < CREW; k++) {
-      const side = (k % 2 ? -1 : 1) * s.side,
-        [u, v] = !work
-          ? [k * 0.9 - 1.8, (4.1 + (k % 2) * 0.4) * s.side]
-          : k < 4
-            ? [k < 2 ? 1.5 : -1.5, 1.45 * side]
-            : [-0.4, 1.5 * s.side],
-        [x, z] = p(u, v);
-      crew.place(
-        i * CREW + k,
-        x,
-        groundY(x, z),
-        z,
-        work ? s.h - (Math.PI / 2) * Math.sign(v) : s.h - (Math.PI / 2) * s.side
-      );
-    }
-  });
+/** Your tent and your crew, in your colour, at your stall. */
+export function yours() {
+  const i = carObjs.findIndex(o => o.c.me);
+  if (i < 0 || mine.userData.at === i + playerMat.color.getHexString()) return;
+  const s = pits[i],
+    [x, z] = from(s.x, s.z, s.h)(0, 6 * s.side);
+  mine.userData.at = i + playerMat.color.getHexString();
+  dressCrew(i);
+  mine.position.set(x, groundY(x, z) + 2.65 * M, z);
+  mine.rotation.y = -s.h;
 }
 
 /* the garages' doors, on the side of the long building that faces the pit lane */
@@ -367,5 +297,5 @@ export function lightUp(night: number) {
   light.opacity = night * 0.32;
   glow.visible = night > 0;
   bulbs.color.setScalar(0.25 + night * 0.75); // by day, dark glass
-  for (const m of [things, public_.mat, crew.mat, board]) m.color.setScalar(1 + night);
+  for (const m of [things, public_.mat, ...crewMats, board]) m.color.setScalar(1 + night);
 }

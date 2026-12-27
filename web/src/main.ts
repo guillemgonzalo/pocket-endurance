@@ -48,7 +48,8 @@ import {
   lineOf,
   arcAt
 } from './track';
-import {crews, lightUp} from './crowd';
+import {lightUp, yours} from './crowd';
+import {crews, pits, yards} from './pitcrew';
 import {AMAX, buildMap, clampN, drag, drawRoute, earthReady, frameGlobe, paintEarth, renderMapUI} from './globe';
 import {frameGarage, garageReady} from './garage'; // after track and globe: it uses their renderer
 import {
@@ -211,7 +212,8 @@ function frame(now: number) {
     lighting(R ? raceMs(R.t) : wkNow(), R ? raining(R.t) : false);
     carObjs.forEach(({g, c}) => (g.visible = !c.me || (G.phase !== 'paddock' && G.phase !== 'trip')));
     const me: any = placeCars(dt);
-    crews();
+    yours();
+    crews(dt);
     showDots(G.cam === 'aerial' && VC.ah > 300);
     if (G.cam === 'aerial' || !me) {
       // orbit around the circuit centre: left = rotate, right = pan, wheel = distance
@@ -511,6 +513,9 @@ window.PE = {
   TVS,
   placeCars,
   VIS,
+  crews,
+  pits,
+  yards,
   lineOf,
   arcAt,
   startRace,
