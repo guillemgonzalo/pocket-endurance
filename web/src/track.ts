@@ -1,6 +1,6 @@
 import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {rainAt, stopNow, tankOf, yellowAt} from './race';
-import {SC_LAP} from './rules';
+import {PIT_IN, SC_LAP} from './rules';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {$, CHASSIS, CLASSES, LIVERIES, chassisOf} from './data';
@@ -112,7 +112,9 @@ type XZ = {x: number; z: number};
 /** A fixed TV camera: tower at (x, y, z) looking at (tx, tz) on track point i. */
 type TV = XZ & {i: number; y: number; tx: number; tz: number; yaw: number; pitch: number};
 export function trackPoint2D(c: Car) {
-  if (c.pit > 0) return [362 + ((c.num * 23) % 170), 525];
+  const v = R?.done ? VIS.get(c) : undefined; // after the flag it is wherever it is drawn
+  if (v ? v.lane : c.pit > 0) return [362 + ((c.num * 23) % 170), 525];
+  if (v) return [PTS[Math.floor(v.a) % N].sx, PTS[Math.floor(v.a) % N].sy];
   const d = R && R.t < 0 ? c.dist - 1 + Math.max(0, 1 + R.t / FORM) : c.dist, // formation lap as in 3D
     i = Math.floor(arcAt(lineOf(c.cls), ((d % 1) + 1) % 1)) % N;
   return [PTS[i].sx, PTS[i].sy];
@@ -1788,7 +1790,7 @@ function pitClock(c: Car, i: number, v: Seen) {
 export function pitNow(c: Car) {
   const i = carObjs.findIndex(o => o.c === c),
     v = VIS.get(c);
-  if (i < 0 || !c.stop || !v || !(c.pit > 0)) return null;
+  if (i < 0 || !c.stop || !v || !(c.pit > 0) || R!.done) return null;
   const {tIn, tOut} = pitClock(c, i, v)!;
   return stopNow(c, tIn, tOut);
 }
@@ -1862,23 +1864,37 @@ const FEET = [1, -1].flatMap(on => [-0.5, 0.5].map(side => [on * 0.85, side]));
 const PIT_GAP = 3.5; // units between two cars in the pit lane
 /** How far a car u units along the lane is into its stall, 0..1. */
 const inStall = (v: Seen, box: number) => smooth(Math.max(0, 1 - Math.abs(v.u - box) / SWING));
+const COOL = 165; // s of the lap after the flag, all of them alike
+/** After the flag the places are settled, but the cars drive home: each one finishes its lap, does one more, calmly, and
+ *  comes into the pits. A copy of the car as the engine would have it by then; those already in their stall stay. */
+function homeward(c: Car, v: Seen, box: number): Car {
+  const over = R!.flagMs ? Math.max(0, Date.now() - R!.flagMs) / 1000 : 1e9,
+    leaves = v.lane && v.u > box + 1,
+    e = {...c, pit: 0, hold: 0, stop: undefined, in: false, out: -1, wave: false} as Car;
+  if (!leaves && (c.pit > 0 || (c.in && c.dist >= fAt(lineOf(c.cls), ENDS.in.a))))
+    return Object.assign(e, {in: true, dist: 99});
+  const laps = c.dist + Math.max(0, over - c.pit) / COOL;
+  return Object.assign(e, laps < 1 ? {dist: laps} : {dist: laps - 1, in: laps - 1 >= PIT_IN});
+}
 function putCars(dt: number) {
   let me: {x: number; z: number; h: number} | null = null;
   const run: (Driver & {g: THREE.Group; b: Seen; c: Car})[] = [],
     pits: {c: Car; g: THREE.Group; v: Seen; box: number; to: number}[] = [],
     form = !!R && R.t < 0,
-    yellow = !!R && !form && yellowAt(R, R.t),
-    dry = !!R && !form && !yellow && !rainAt(R, R.t),
+    over = !!R?.done,
+    yellow = !!R && !form && !over && yellowAt(R, R.t),
+    dry = !!R && !form && !over && !yellow && !rainAt(R, R.t),
     show = (c: Car, g: THREE.Group, w: {x: number; z: number; h: number}) => {
       g.position.set(w.x, ROAD_Y, w.z); // tyres on the asphalt
       g.rotation.y = -w.h;
       if (c.me) me = w;
     };
-  carObjs.forEach(({g, c}, i) => {
+  carObjs.forEach(({g, c: car}, i) => {
+    let c = car;
     let v = VIS.get(c);
-    if (!R || R.done || c.dnf) {
+    if (!R || c.dnf) {
       VIS.delete(c);
-      return show(c, g, boxPoint(i)); // before the start, after the flag or retired: in its garage
+      return show(c, g, boxPoint(i)); // before the start or retired: in its garage
     }
     const fresh = !v;
     if (!v)
@@ -1902,9 +1918,10 @@ function putCars(dt: number) {
         } as any as Seen)
       );
     if (fresh) Object.assign(v, {lap: 0, lane: false, u: 0, du: 0, from: 0, ease: [0, 0, 0]});
+    if (over) c = homeward(car, v, slot(i) * PLEN);
     const oops = c.hold > v.held + 1;
     v.held = c.hold;
-    if (!v.lane || !v.lap) v.lap = yellowAt(R, R.t) ? SC_LAP : CLASSES[c.cls].base; // kept for the whole stop
+    if (!v.lane || !v.lap) v.lap = over ? COOL : yellow ? SC_LAP : CLASSES[c.cls].base; // kept for the whole stop
     const t = form ? null : pitClock(c, i, v),
       l = lane(i, v.lap, lineOf(c.cls));
     // it turns in where it really is, not where the timetable has it
@@ -1921,19 +1938,19 @@ function putCars(dt: number) {
     }
     // held up by others on the way out, it still drives to the end of the lane
     if ((t && v.lane) || (v.lane && v.u < PLEN - 0.2 && PLEN - v.u < 250)) {
-      pits.push({c, g, v, box: l.box, to: t ? l.at(t.e, t.r) : PLEN});
+      pits.push({c: car, g, v, box: l.box, to: t ? l.at(t.e, t.r) : PLEN});
       return;
     }
     let f = form ? c.dist - 1 + Math.max(0, 1 + R.t / FORM) : c.dist; // formation lap: a lap behind the grid slot
     f = ((f % 1) + 1) % 1;
     // behind the safety car they all go round alike, one after the other
-    const way = lineOf(yellow ? 'GTD' : c.cls);
+    const way = lineOf(yellow || over ? 'GTD' : c.cls);
     // waved past the queue, and still so until the car itself, not only its timetable, is clear of the front of it
     const clear = R.sc == null || fresh ? 1 : wrap(fAt(way, v.a) - R.sc, 1);
     v.by = yellow && (c.wave || (!!v.by && clear < 0.004));
     const by = v.by;
     const d = {
-      ...{c, g, b: v, way, f, a: arcAt(way, f)},
+      ...{c: car, g, b: v, way, f, a: arcAt(way, f)},
       ...{
         num: c.num,
         lap: c.laps,
@@ -1941,7 +1958,7 @@ function putCars(dt: number) {
         base: CLASSES[c.cls].base,
         bold: c.bold,
         cls: c.cls,
-        file: yellow && !by && !c.in,
+        file: over || (yellow && !by && !c.in),
         wave: yellow && by && !c.in,
         kerbs: dry,
         held: c.hold > 0,

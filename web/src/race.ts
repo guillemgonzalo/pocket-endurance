@@ -168,6 +168,7 @@ export type Race = {
   plan?: Record<number, Order>; // the player's orders by stop number (0 = the first)
   box?: Order; // pit at the end of this lap, with these orders over the plan's
   done: boolean;
+  flagMs?: number; // when the flag fell, real time: the cars drive back to the pits after it (track.ts)
   hist: number[][]; // the player's place in the class, [time, place] every 10 minutes
   marks: [number, string][]; // key moments of the player's race, with their time
   hits: number; // times the player's car was damaged
