@@ -408,6 +408,7 @@ async function turn(pg) {
 async function cameras() {
   const pg = await open(SAVE);
   await pg.evaluate("Object.assign(PE.G, {phase: 'arrived', view: 'track'}); PE.tickWeekend(); PE.renderAll()");
+  await pg.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))'); // the loading screen is up
   await pg.waitForFunction("document.getElementById('load').hidden", null, {timeout: 30000}); // it takes the mouse
   const first = await cams(pg),
     views = ['aerial', 'chase', 'tv', 'tv']; // turning the broadcast takes its tower; TV again: the next one
