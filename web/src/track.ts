@@ -1129,7 +1129,7 @@ for (const file of new Set(Object.values(CHASSIS).flatMap(l => l.map(h => h.file
     buildCars();
   });
 // the wheels of a model (nodes wheel_fl/fr/rl/rr, split by scripts/cars.ts) and how the car last moved
-type Wheels = {m: THREE.Object3D; x: number; z: number; h: number; steer: number};
+type Wheels = {m: THREE.Object3D; x: number; z: number; steer: number};
 const SHAPE: Record<string, Shape> = {}; // by file
 /** Axles and floor of a model, and each wheel's place at rest. */
 function shapeOf(m: THREE.Object3D): Shape {
@@ -1287,22 +1287,21 @@ export function rollWheels(m: THREE.Object3D, metres: number, steer = 0) {
   }
 }
 const WHEELBASE = 2.8, // m
-  LOCK = 0.45; // the most the front wheels turn, rad
+  STEER = 5, // times the true angle (6° at most, in the hairpin), which cannot be seen at this size
+  LOCK = 0.37; // the most the front wheels turn, rad: more and some tyres come out through the bodywork
+/** Angle the front wheels are drawn at, rad to the right: well over the true one, to a believable lock; the small
+ *  corrections of a straight fade out, and in a slide they point where the car is going, not where its nose is. */
+function steerOf(v: Seen) {
+  const a = v.lane && v.du < 1 ? 0 : Math.atan((WHEELBASE * v.k) / M_UNIT) - (v.lane ? 0 : v.yaw / 2);
+  return LOCK * Math.tanh((STEER * a * Math.abs(a)) / (Math.abs(a) + 0.004) / LOCK);
+}
 /** Wheels of a car on the circuit: they roll what it moved since the last frame and steer into the bend it takes. */
-function turnWheels(g: THREE.Group, w: Wheels, dt: number) {
+function turnWheels(g: THREE.Group, w: Wheels, v: Seen | undefined, dt: number) {
   const ds = Math.hypot(g.position.x - w.x, g.position.z - w.z) * M_UNIT,
-    h = -g.rotation.y,
-    dh = Math.atan2(Math.sin(h - w.h), Math.cos(h - w.h));
-  if (ds > 30)
-    w.steer = 0; // a jump (a skip, the page back in view), not driving
-  else {
-    if (ds > 0.01) {
-      const want = Math.max(-LOCK, Math.min(LOCK, Math.atan((WHEELBASE * dh) / ds)));
-      w.steer += (want - w.steer) * Math.min(1, dt * 6);
-    }
-    rollWheels(w.m, ds, w.steer);
-  }
-  Object.assign(w, {x: g.position.x, z: g.position.z, h});
+    jump = ds > 30; // a skip, the page back in view: not driving
+  w.steer = jump || !v ? 0 : w.steer + (steerOf(v) - w.steer) * Math.min(1, dt * 8);
+  rollWheels(w.m, jump ? 0 : ds, w.steer);
+  Object.assign(w, {x: g.position.x, z: g.position.z});
 }
 export function buildCars() {
   carObjs.forEach(o => track.remove(o.g));
@@ -1321,7 +1320,7 @@ export function buildCars() {
       lod.addLevel(FAR[chassisOf(c).file].clone(), FAR_D);
       lod.traverse(o => o.userData.body && ((o as THREE.Mesh).material = mat));
       g.add(lod);
-      w = {m, x: 1e9, z: 0, h: 0, steer: 0};
+      w = {m, x: 1e9, z: 0, steer: 0};
     } else {
       const b = new THREE.Mesh(carGeo, mat),
         cab = new THREE.Mesh(cabGeo, cabMat);
@@ -1580,7 +1579,7 @@ export function placeCars(dt: number) {
   const me = putCars(dt);
   const zoom = Math.tan((55 * Math.PI) / 360) / Math.tan((cam.fov * Math.PI) / 360); // the TV camera's zoom
   for (const {g, c, w, lod} of carObjs) {
-    if (w) turnWheels(g, w, dt);
+    if (w) turnWheels(g, w, VIS.get(c), dt);
     if (lod) lod.levels[1].distance = FAR_D * zoom; // by its size on screen
   }
   rideCars(dt); // once the wheels have turned
