@@ -33,6 +33,7 @@ export type Body = {
   k: number; // curvature it is steering, 1/units
   off: number; // how far off the racing line it means to be, and how fast that changes
   dOff: number;
+  hold?: number; // the place off the line it keeps while a faster car laps it
   rate: number; // laps a second the engine is moving it at
   f: number; // the engine's lap share last frame
   way?: Way; // the line it was following last frame
@@ -45,6 +46,8 @@ export type Driver = {
   place?: number; // a lateral place to go to whatever the line (grid row, pit entry)
   num: number;
   lap: number;
+  run: number; // laps done, with the share of this one
+  base: number; // lap time of its class: less = the faster cars
   bold: number; // 0-1
   kerbs: boolean; // rides them: not on a wet track, nor behind the safety car
   file?: boolean; // yellow flag: single file, in the engine's order, no fighting
@@ -56,6 +59,9 @@ const CAR = 4, // units between the middles of two cars nose to tail (a car is â
   SIDE = 1.9, // and side by side (a car is â‰ˆ 1.25 wide)
   LONG = 3, // the bodywork itself
   WIDE = 1.3,
+  HOLD = 40, // from how far behind a faster car makes the one ahead keep its line
+  TIGHT = 0.02, // curvature of a corner too tight to go into side by side (a radius of 80 m)
+  PATIENCE = 1.2, // seconds a driver waits behind for a clean gap
   ROOM = 90, // from how far the queue moves over for a car waved past it
   G = 9.81 / 1.607;
 export const wrap = (x: number, n: number) => x - Math.round(x / n) * n;
@@ -67,6 +73,12 @@ const at = (l: number[], a: number) => {
   },
   clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x)),
   dice = (a: number, b: number) => Math.abs(Math.sin(a * 12.9898 + b * 78.233) * 43758.5453) % 1;
+
+/** Racing each other for a place: the same class and the same lap. */
+const rivals = (o: Driver, d: Driver) => o.cls === d.cls && Math.abs(o.run - d.run) < 0.5;
+/** Car o is there to lap d: a faster class, or the same pace in another race and quicker right now. */
+const laps = (o: Driver, d: Driver) =>
+  o.base < d.base || (o.base === d.base && !rivals(o, d) && o.b.rate > d.b.rate * 1.002);
 
 /** A car put on its line where the engine has it, at racing speed. */
 export function put(d: Driver, road: Road, rate: number) {
@@ -131,34 +143,60 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
       pace = at(way.v, b.a) * b.rate,
       lag = (wrap(d.a - b.a, n) * step) / Math.max(4, pace), // seconds behind where the engine has it
       ahead = at(way.k, b.a + (b.v * 1.6) / step); // the corner it is coming to
-    // each driver's own line: a slow drift, now and then a corner taken too wide, the inside covered from a rival
-    let want = aim(b.a) + (side ? 0 : 0.22) * Math.sin(t * 0.21 + d.num * 2.1);
-    const part = Math.floor((b.a / n) * 17);
-    if (!calm && dice(d.num + part, d.lap) < 0.05 && Math.abs(at(way.k, b.a)) > 0.01)
-      want -= Math.sign(at(way.k, b.a)) * 0.9;
     // cars around it, in units ahead of it
     const near = [];
     for (const o of all) {
       if (o === d) continue;
       const gap = wrap(o.b.a - b.a, n) * step;
-      if (gap > -14 && gap < 8 + b.v * 0.9) near.push({o, gap, wish: wrap(o.a - d.a, n) * step});
+      if (gap > -HOLD && gap < 8 + b.v * 0.9) near.push({o, gap, wish: wrap(o.a - d.a, n) * step});
     }
+    // about to be lapped: it keeps its line (IMSA 30.2.2: no moving in reaction to the car behind)
+    const lapped = !calm && d.place == null && near.some(({o, gap}) => gap < CAR && laps(o, d));
+    if (!lapped) b.hold = undefined;
+    else {
+      // back to the racing line little by little, never while the other one is close: then it stays where it is
+      const close = near.some(({gap}) => Math.abs(gap) < 3 * CAR);
+      b.hold = b.hold == null || close ? b.off : b.hold * Math.exp(-dt / 3);
+    }
+    // each driver's own line: a slow drift, now and then a corner taken too wide, the inside covered from a rival
+    let want = aim(b.a) + (side ? 0 : 0.22) * Math.sin(t * 0.21 + d.num * 2.1);
+    const part = Math.floor((b.a / n) * 17);
+    if (b.hold != null) want = line + b.hold;
+    else if (!calm && dice(d.num + part, d.lap) < 0.05 && Math.abs(at(way.k, b.a)) > 0.01)
+      want -= Math.sign(at(way.k, b.a)) * 0.9;
     if (
       !calm &&
+      !lapped &&
       d.bold > 0.5 &&
       Math.abs(ahead) > 0.012 &&
       Math.abs(at(way.k, b.a)) < 0.006 &&
-      near.some(x => x.gap < -CAR && x.o.cls === d.cls && x.wish > -10)
+      near.some(x => x.gap < -CAR && x.gap > -14 && rivals(x.o, d) && x.wish > -10)
     )
       want += Math.sign(ahead) * 1.1;
     if (d.place != null) want = d.place;
     // on the asphalt here and in a moment: the edges move in and out
     const room = (x: number) => [0, 0.25, 0.5].reduce((y, s) => road.within(b.a + (b.v * s) / step, y, d.kerbs), x);
+    // that side of a slower car has asphalt for both all the way past it
+    const fits = (o: Driver, way: number) =>
+      [0.5, 1, 1.5].every(s => {
+        const p = b.a + (b.v * s) / step,
+          y = at(o.way.lat, p) + o.b.off + way * SIDE;
+        return Math.abs(road.within(p, y, d.kerbs) - y) < 0.3;
+      });
+    // going by takes a clean gap: not into a tight corner, nor out from behind a car while being lapped itself; once
+    // PATIENCE seconds late it goes anyway
+    const tightAhead = [0, 0.4, 0.8, 1.2].some(s => Math.abs(at(way.k, b.a + (b.v * s) / step)) > TIGHT),
+      waits = ({o, gap}: {o: Driver; gap: number}) =>
+        !calm && d.place == null && gap >= CAR && lag < PATIENCE && (lapped || (tightAhead && laps(d, o)));
     // which of them are in the way: those alongside, and those ahead that it should be past by now
     const by = near.filter(
         ({o, gap, wish}) =>
           (gap > -CAR && gap < CAR) ||
-          (gap > 0 && d.place == null && wish < (d.file ? 0 : 3) && gap < 8 + (b.v - o.b.v) * 3)
+          (gap > 0 &&
+            d.place == null &&
+            !waits({o, gap}) &&
+            wish < (d.file ? 0 : 3) &&
+            gap < 8 + Math.max(0, b.v - o.b.v) * 3)
       ),
       clear = (x: number) => Math.abs(room(x) - x) < 0.01 && by.every(({o}) => Math.abs(x - o.b.lat) >= SIDE - 0.05);
     want = room(want);
@@ -174,7 +212,8 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
         cost = ([x]: number[]) => {
           // changing sides behind a car is cheap, through one that is alongside it cannot be done
           const cross = by.some(({o, gap}) => Math.abs(gap) < CAR && (o.b.lat - b.lat) * (o.b.lat - x) < 0);
-          return Math.abs(x - want) * 0.6 + Math.abs(x - b.lat) + (cross ? 50 : 0);
+          const shut = by.some(({o, gap}) => gap >= CAR && laps(d, o) && !fits(o, Math.sign(x - o.b.lat)));
+          return Math.abs(x - want) * 0.6 + Math.abs(x - b.lat) + (cross ? 50 : 0) + (shut ? 8 : 0);
         };
       [want, drift] = spots.length ? spots.reduce((m, x) => (cost(x) < cost(m) ? x : m)) : [room(b.lat), 0];
     }
@@ -185,6 +224,13 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
       const p = b.a + (b.v * s) / step,
         x = held ? want + drift * Math.min(s, 0.3) : aim(p) + want - now;
       want += road.within(p, x, d.kerbs) - x;
+      // racing room (IMSA 30.2.1): whoever is alongside also needs asphalt
+      if (calm) continue;
+      for (const {o, gap} of near)
+        if (Math.abs(gap) < CAR && Math.abs(o.b.lat - b.lat) > SIDE / 2) {
+          const y = x + Math.sign(o.b.lat - b.lat) * SIDE;
+          want += road.within(p, y, d.kerbs) - y;
+        }
     }
     // speed: the line's at this point, a bit more or less to be where the engine wants it, never into the car ahead
     // slower inside the line, where the corner is tighter
@@ -194,9 +240,12 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
       // single file: a car it belongs behind goes first, even from alongside
       if (calm && d.file === o.file && d.wave === o.wave && wish > 0 && gap > -2 * CAR)
         v = Math.min(v, Math.max(pace * 0.4, o.b.v + (gap - CAR - b.v * 0.06) * 1.4));
+      // two cars side by side with a faster one behind: the one that belongs behind tucks in and leaves it room
+      if (lapped && wish > 0 && Math.abs(gap) < CAR && !laps(o, d) && !laps(d, o)) v = Math.min(v, o.b.v * 0.96);
       if (gap < 0 || (gap === 0 && o.num > d.num)) continue;
       const side = Math.abs(o.b.lat - b.lat);
-      if (side < SIDE - 0.4) v = Math.min(v, Math.max(0, o.b.v + (gap - CAR - b.v * 0.06) * 1.4));
+      if (side < SIDE - 0.4 || (wish < 3 && gap < CAR + b.v * 0.3 && waits({o, gap})))
+        v = Math.min(v, Math.max(0, o.b.v + (gap - CAR - b.v * 0.06) * 1.4));
     }
     // side by side and too close: quick hands
     const tight = near.some(({o, gap}) => Math.abs(gap) < CAR + 1 && Math.abs(o.b.lat - b.lat) < SIDE);

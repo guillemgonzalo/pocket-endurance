@@ -139,6 +139,10 @@ function lapOf() {
         if (height(body, -1.4, 0) > height(body, 1.4, 0)) ride.noseUp++;
       }
     };
+  // being lapped by a faster class: how much the slower car moves off its own line, and how much of the time they are side
+  // by side is in tight corners
+  const lapped = {time: 0, moved: 0, beside: 0, tight: 0},
+    bend = lineOf('GTD').k;
   for (let s = 0; s < 125 * 60; s++) {
     for (const {c} of cars) c.dist = (c.dist + dt / base[c.cls] + 1) % 1;
     aimTV(placeCars(dt), dt);
@@ -170,6 +174,16 @@ function lapOf() {
       see('turn', Math.abs(rate - m.rate));
       see('off', Math.max(TERRAIN.edge[2 * i] - v.lat, v.lat - TERRAIN.edge[2 * i + 1]));
       for (const {g: o} of s % 3 ? [] : cars) if (o !== g) see('through', deep(g, o));
+      for (const {c: o} of cars) {
+        if (base[o.cls] >= base[c.cls]) continue;
+        const gap = (wrap(VIS.get(o).a - v.a, n) * 5917) / 1.607 / n;
+        if (gap < -12 || gap > 4) continue;
+        lapped.time += dt;
+        lapped.moved += Math.abs(v.dOff) * dt;
+        if (Math.abs(gap) > 3) continue;
+        lapped.beside++;
+        if (Math.abs(bend[i]) > 0.02) lapped.tight++;
+      }
       see('late', Math.abs(wrap((v.a - arcAt(lineOf(c.cls), c.dist)) / n, 1)) * base[c.cls]);
     }
   }
@@ -188,6 +202,10 @@ function lapOf() {
   if (!(body < wheel * 0.5)) bad.push(`on a kerb the body moves ${(body / wheel).toFixed(2)} times what the wheels do`);
   if (!(bends > 1000 && inward < bends * 0.05)) bad.push(`leaning into the corner ${inward} of ${bends} times`);
   if (!(brakes > 1000 && noseUp < brakes * 0.05)) bad.push(`nose up on the brakes ${noseUp} of ${brakes} times`);
+  const moved = lapped.moved / lapped.time,
+    tight = lapped.tight / lapped.beside;
+  if (!(moved < 0.3)) bad.push(`a car being lapped moves ${moved.toFixed(2)} units a second off its line`);
+  if (!(tight < 0.1)) bad.push(`${(tight * 100).toFixed(0)} % of the lapping side by side is in tight corners`);
   if (ride.poke > 0.001) bad.push(`a wheel ${(ride.poke * 100).toFixed(1)} cm through its arch`);
   return bad;
 }
