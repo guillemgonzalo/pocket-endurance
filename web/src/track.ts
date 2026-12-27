@@ -507,10 +507,10 @@ const MOUTH = [0, 1].map(s =>
 track.add(
   ...ROAD.map((c, q) => {
     const at = (f: number) => (i: number) => EDGE[i][0] + (EDGE[i][1] - EDGE[i][0]) * f;
-    return ribbon(at(q / 4), at((q + 1) / 4), ROAD_Y, i => c[i]); // the road at its real width, 9 to 23 m
+    return base(ribbon(at(q / 4), at((q + 1) / 4), ROAD_Y, i => c[i])); // the road at its real width, 9 to 23 m
   }),
-  ribbon(edge(0, 0.1), edge(0, 0.35), 0.3, limit(0)),
-  ribbon(edge(1, -0.35), edge(1, -0.1), 0.3, limit(1)),
+  paint(ribbon(edge(0, 0.1), edge(0, 0.35), ROAD_Y, limit(0))),
+  paint(ribbon(edge(1, -0.35), edge(1, -0.1), ROAD_Y, limit(1))),
   ribbon(edge(0, -1), edge(0), 0.28, kerb(0)),
   ribbon(edge(1), edge(1, 1), 0.28, kerb(1))
 );
@@ -533,11 +533,13 @@ track.add(
     // the lane's limits from the track to the track, dashed while still on the track's asphalt
     bound = (at: Lat) => {
       const road = PITL.map((p, i) => onRoad(p.x + nor[i].x * at(i), p.z + nor[i].z * at(i)));
-      return strip(
-        i => at(i) - 0.15 * M,
-        i => at(i) + 0.15 * M,
-        0.31,
-        i => (road[i] && i % 2 ? null : '#f4f4f4')
+      return paint(
+        strip(
+          i => at(i) - 0.15 * M,
+          i => at(i) + 0.15 * M,
+          ROAD_Y,
+          i => (road[i] && i % 2 ? null : '#f4f4f4')
+        )
       );
     };
   track.add(
@@ -545,11 +547,13 @@ track.add(
     base(strip(outer(0), outer(7.6), ROAD_Y - 0.03, between('#807d75'))),
     bound(() => -3.4 * M),
     bound(outer(-0.4)),
-    strip(
-      () => 3.4 * M,
-      () => 3.7 * M,
-      0.3,
-      between('#f4f4f4')
+    paint(
+      strip(
+        () => 3.4 * M,
+        () => 3.7 * M,
+        ROAD_Y,
+        between('#f4f4f4')
+      )
     ) // the driving lane | the stalls
   );
 }
@@ -569,8 +573,8 @@ track.add(
   );
   sf.rotation.x = -Math.PI / 2;
   sf.rotation.z = Math.atan2(-NOR[0].z, NOR[0].x);
-  sf.position.set(PTS[0].x, 0.4, PTS[0].z);
-  track.add(sf); // the width (local x axis) crosses the track along the normal
+  sf.position.set(PTS[0].x, ROAD_Y, PTS[0].z);
+  track.add(paint(sf)); // the width (local x axis) crosses the track along the normal
 }
 // TV cameras on towers, placed like a broadcast: platforms outside the 6 tightest corners (≈ 55 m from the track),
 // finish line from the grandstand side (opposite the pits) and pit entry/exit from the wall, between pit lane and track; more along the lap until some tower sees every bit of it
