@@ -7,6 +7,17 @@ export type Road = {
   step: number; // units between two of them
   bend: (a: number) => number; // heading of the track at a float point
   within: (a: number, lat: number, kerbs: boolean) => number; // that lateral place, kept on the asphalt and the kerbs
+  room: (a: number, side: number) => number; // units free of anything solid past the edge of the asphalt, −1 left, 1 right
+  loose: (a: number, lat: number, h: number) => number; // grip a car there loses to what is under its wheels, 0..1
+};
+/** A driver's mistake: the engine has stopped the car's clock and it has seconds to lose out here. It drives on to a
+    corner with room to run wide, goes off, waits for its time and a gap, comes back and pays what is left. */
+export type Slip = {
+  stage: 'soon' | 'off' | 'back' | 'pay' | 'limp'; // limp = a puncture: slow, on its edge
+  at: number; // track point where it runs wide
+  side: number; // to the left (−1) or the right (1)
+  far: number; // how far past the edge it means to end up, units
+  t: number; // seconds in this stage
 };
 /** How far over each edge of the asphalt the kerbs let a car go at each point, units: the wheels of one side run on the
     kerb, and it gets on and off it little by little. kerbs = [side −1/1, from, to] in points of the n round the lap. */
@@ -37,6 +48,9 @@ export type Body = {
   rate: number; // laps a second the engine is moving it at
   f: number; // the engine's lap share last frame
   way?: Way; // the line it was following last frame
+  slip?: Slip;
+  yaw: number; // the nose off the way it is going, in a slide, and how fast that changes
+  dYaw: number;
 };
 export type Driver = {
   b: Body;
@@ -53,6 +67,7 @@ export type Driver = {
   file?: boolean; // yellow flag: single file, in the engine's order, no fighting
   wave?: boolean; // yellow flag: waved past the queue, on the left of it
   cls: string;
+  held: boolean; // the engine keeps its clock still, after a mistake
   quick: number; // how readily it turns in, 1 = average (by where its weight is)
 };
 const CAR = 4, // units between the middles of two cars nose to tail (a car is ≈ 3)
@@ -63,6 +78,7 @@ const CAR = 4, // units between the middles of two cars nose to tail (a car is �
   TIGHT = 0.02, // curvature of a corner too tight to go into side by side (a radius of 80 m)
   PATIENCE = 1.2, // seconds a driver waits behind for a clean gap
   ROOM = 90, // from how far the queue moves over for a car waved past it
+  CLEAR = 1.8, // units from the middle of a car off the track to anything solid, whichever way it points
   G = 9.81 / 1.607;
 export const wrap = (x: number, n: number) => x - Math.round(x / n) * n;
 const at = (l: number[], a: number) => {
@@ -91,12 +107,57 @@ export function put(d: Driver, road: Road, rate: number) {
     v: at(way.v, d.a) * rate,
     off: lat - at(way.lat, d.a),
     dOff: 0,
-    rate
+    rate,
+    slip: undefined,
+    yaw: 0,
+    dYaw: 0
   });
   b.h = road.bend(d.a) + (d.place == null ? slope(way, d.a, road) : 0);
 }
 const slope = (way: Way, a: number, road: Road) =>
   Math.atan((at(way.lat, a + 1) - at(way.lat, a - 1)) / (2 * road.step));
+
+/** How much the track turns at a point, per unit. */
+const bendAt = (road: Road, a: number) => wrap(road.bend(a + 2) - road.bend(a - 2), 2 * Math.PI) / (4 * road.step);
+/** Off the track after a mistake: nobody on it takes it into account. */
+const isOff = (b: Body) => b.slip?.stage === 'off';
+/** Where the middle of a car that ran wide is to be at a point, `far` units past the edge: less where a wall is near. */
+function outside(road: Road, a: number, {side, far}: Slip) {
+  const free = [0, 5, 10, 15, 20, 25, 30].reduce((m, i) => Math.min(m, road.room(a + i, side)), 99);
+  return road.within(a, side * 99, false) + side * (0.85 + Math.min(far, free - CLEAR));
+}
+/** What a car does after a mistake, dt seconds on: where to go (null = its line) and how fast. lag as in tick(). */
+function err(d: Driver, all: Driver[], road: Road, pace: number, lag: number, dt: number) {
+  const b = d.b,
+    s = b.slip!,
+    next = (stage: Slip['stage']) => Object.assign(s, {stage, t: 0});
+  s.t += dt;
+  const edge = road.within(b.a, s.side * 99, false),
+    over = b.lat * s.side > edge * s.side + 0.3; // still off the track
+  if (s.stage === 'soon') {
+    if (d.file || d.wave)
+      next('pay'); // nobody runs wide in the queue
+    else if (wrap(b.a - s.at, road.n) >= 0) next('off');
+  } else if (s.stage === 'off') {
+    // it has lost what it had to, less what getting back up to speed takes, and nobody is coming (or it waited enough)
+    const due = lag > -3 && s.t > 2.5 && !d.held;
+    if (!due) s.t = Math.min(s.t, 2.5);
+    const coming = all.some(({b: o}) => {
+      const gap = wrap(o.a - b.a, road.n) * road.step;
+      return o !== b && !isOff(o) && gap < 6 && gap > -8 - o.v * 2.5;
+    });
+    if (due && (!coming || s.t > 10)) next('back');
+  } else if (s.stage === 'back') {
+    if (!over && b.v > pace * 0.6) next('pay');
+  } else if (lag > -1.5 && !d.held) b.slip = undefined;
+  if (s.stage === 'off')
+    // too fast at first; then it slows down on the grass, to a crawl until it can come back
+    return {place: outside(road, b.a, s), v: s.t < 0.6 && b.v > 8 ? pace : 1.5};
+  if (s.stage === 'back') return {place: edge, v: over ? Math.min(12, pace) : pace};
+  // limping home on the edge of the track, out of everybody's way
+  if (s.stage === 'limp' && lag < -1.5) return {place: edge, v: pace * 0.5};
+  return {place: null, v: Infinity};
+}
 
 /** Moves every car on track by dt seconds (t = race time, for the drivers' whims). */
 export function drive(all: Driver[], road: Road, t: number, dt: number) {
@@ -114,8 +175,9 @@ export function drive(all: Driver[], road: Road, t: number, dt: number) {
     d.b.way = d.way;
     // the engine jumped (a skip, the page back in view) or runs faster than cars can (Time ×60): straight to its place
     const late = wrap(d.a - d.b.a, n) / (n * Math.max(d.b.rate, 1 / 300)); // seconds, near enough
-    if (go > 0.03 || late > 20 || late < -4) put(d, road, clamp(go, 0, 1 / 95) || 1 / 120);
-    else d.b.rate += (Math.max(0, go) - d.b.rate) * Math.min(1, dt * 2);
+    if (go > 0.03 || late > 20 || (late < -4 && !d.b.slip)) put(d, road, clamp(go, 0, 1 / 95) || 1 / 120);
+    // (its clock stands still after a mistake, the car does not)
+    else if (!d.b.slip || go > d.b.rate / 2) d.b.rate += (Math.max(0, go) - d.b.rate) * Math.min(1, dt * 2);
   }
   for (let left = dt; left > 1e-6; left -= 1 / 60) tick(all, road, t, Math.min(left, 1 / 60));
 }
@@ -141,12 +203,19 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
       aim = (a: number) => (side ? edge(side, a) : at(way.lat, a)),
       line = at(way.lat, b.a),
       pace = at(way.v, b.a) * b.rate,
-      lag = (wrap(d.a - b.a, n) * step) / Math.max(4, pace), // seconds behind where the engine has it
+      late = (wrap(d.a - b.a, n) * step) / Math.max(4, pace), // seconds behind where the engine has it
+      oops = b.slip && err(d, all, road, pace, late, dt),
+      lag = b.slip?.stage === 'soon' ? 0 : late,
       ahead = at(way.k, b.a + (b.v * 1.6) / step); // the corner it is coming to
     // cars around it, in units ahead of it
     const near = [];
+    if (oops && isOff(b)) {
+      const p = b.a + 1,
+        drift = (b.v * (outside(road, p, b.slip!) - oops.place!)) / step;
+      return {want: oops.place!, v: oops.v, line, slip: drift - b.v * Math.sin(slope(way, b.a, road)), w: 1.6};
+    }
     for (const o of all) {
-      if (o === d) continue;
+      if (o === d || isOff(o.b)) continue;
       const gap = wrap(o.b.a - b.a, n) * step;
       if (gap > -HOLD && gap < 8 + b.v * 0.9) near.push({o, gap, wish: wrap(o.a - d.a, n) * step});
     }
@@ -174,6 +243,7 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     )
       want += Math.sign(ahead) * 1.1;
     if (d.place != null) want = d.place;
+    if (oops?.place != null) want = oops.place;
     // on the asphalt here and in a moment: the edges move in and out
     const room = (x: number) => [0, 0.25, 0.5].reduce((y, s) => road.within(b.a + (b.v * s) / step, y, d.kerbs), x);
     // that side of a slower car has asphalt for both all the way past it
@@ -236,6 +306,7 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     // slower inside the line, where the corner is tighter
     const inside = Math.max(0, at(way.k, b.a + (b.v * 0.4) / step) * b.off);
     let v = pace * (1 + clamp(lag * 0.3, -0.35, lag > 3 ? 0.12 : 0.07)) * (1 - Math.min(0.15, inside * 0.8));
+    if (oops) v = Math.min(v, oops.v);
     for (const {o, gap, wish} of near) {
       // single file: a car it belongs behind goes first, even from alongside
       if (calm && d.file === o.file && d.wave === o.wave && wish > 0 && gap > -2 * CAR)
@@ -254,9 +325,13 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
   all.forEach((d, i) => {
     const {b, way} = d,
       {want, v, line, slip, w} = plans[i],
-      grip = (way.mu + way.down * (b.v * 1.607) ** 2) * G * 1.25;
+      hold = 1 - road.loose(b.a, b.lat, b.h + b.yaw),
+      grip = (way.mu + way.down * (b.v * 1.607) ** 2) * G * 1.25 * hold,
+      // with wheels on the grass it lifts: no faster than what grip is left lets it turn with the track, here and ahead
+      bends = hold < 1 ? Math.max(0.01, ...[0, 6, 12].map(j => Math.abs(bendAt(road, b.a + j)))) : 0,
+      top = hold < 1 ? Math.min(v, Math.sqrt((0.7 * grip) / bends)) : v;
     // brakes and engine
-    b.v = Math.max(0, b.v + clamp((v - b.v) * 6, -Math.min(grip, 22), 9) * dt);
+    b.v = Math.max(0, b.v + clamp((top - b.v) * 6, -Math.min(grip, 22), 9 * hold) * dt);
     // moving off the line and back, smoothly
     const move = clamp((want - line - b.off) * w * w + 2 * w * (slip - b.dOff), -12, 12);
     b.dOff += move * dt;
@@ -266,7 +341,8 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     const reach = Math.max(4, b.v * 0.3),
       path = road.bend(b.a) + slope(way, b.a, road) + Math.atan2(b.dOff, Math.max(6, b.v)),
       turn = wrap(b.h - path, 2 * Math.PI),
-      most = Math.min(0.22, grip / Math.max(1, b.v * b.v)),
+      // with no mistake it only brushes the grass: it slows, but the wheels on the asphalt still turn it back
+      most = Math.min(0.22, grip / (b.slip ? 1 : hold) / Math.max(1, b.v * b.v)),
       k =
         at(way.k, b.a + (b.v * 0.07) / step) +
         move / Math.max(60, b.v * b.v) -
@@ -281,6 +357,17 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
       curve = wrap(road.bend(b.a + 0.5) - road.bend(b.a - 0.5), 2 * Math.PI) / step;
     b.a = (b.a + (b.v * Math.cos(off) * dt) / (step * Math.max(0.3, 1 - curve * b.lat)) + n) % n;
     b.lat += b.v * Math.sin(off) * dt;
+    const s = b.slip;
+    if (s && (s.stage === 'off' || s.stage === 'back')) {
+      // the last resort: a wall is never gone through
+      const wall = road.within(b.a, s.side * 99, false) + s.side * (0.85 + road.room(b.a, s.side) - CLEAR * 0.8);
+      if (b.lat * s.side > wall * s.side) b.lat = wall;
+    }
+    // the tail steps out as it runs wide and swings until the tyres bite again
+    const aim = s?.stage === 'off' ? -s.side * (0.5 + 0.35 * dice(d.num, d.lap)) * clamp((b.v - 5) / 10, 0, 1) : 0;
+    b.dYaw += ((aim - b.yaw) * 14 - b.dYaw * 3) * dt;
+    b.yaw += b.dYaw * dt;
+    if (!s && Math.abs(b.yaw) + Math.abs(b.dYaw) < 1e-3) b.yaw = b.dYaw = 0;
   });
   touch(all, road, dt);
 }
@@ -294,7 +381,7 @@ function clash(p: Body, q: Body, road: Road) {
     t = wrap(road.bend(p.a) - h, 2 * Math.PI) || 1e-6,
     x = (s * Math.sin(t)) / t - p.lat * Math.sin(t),
     y = (s * (1 - Math.cos(t))) / t + p.lat * Math.cos(t) - q.lat,
-    axes = [p.h - h, q.h - h].flatMap(a => [
+    axes = [p.h + p.yaw - h, q.h + q.yaw - h].flatMap(a => [
       [Math.cos(a), Math.sin(a), LONG / 2],
       [-Math.sin(a), Math.cos(a), WIDE / 2]
     ]);
@@ -325,7 +412,7 @@ function touch(all: Driver[], road: Road, dt: number) {
         const s = Math.sign(hit.across);
         let left = Math.min(hit.deep, (3 + 10 * hit.deep) * dt);
         const lean = (b: Body, way: number, by: number) => {
-          const moved = Math.max(0, (road.within(b.a, b.lat + way * by, true) - b.lat) * way);
+          const moved = clamp((road.within(b.a, b.lat + way * by, true) - b.lat) * way, 0, by);
           b.lat += way * moved;
           b.off += way * moved;
           if (b.dOff * way < 0) b.dOff = 0;

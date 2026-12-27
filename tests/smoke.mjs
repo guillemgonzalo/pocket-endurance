@@ -265,6 +265,86 @@ function yellow() {
   ].filter(Boolean);
 }
 
+/** Mistakes: some cars are held on the line, as the race engine does. They run wide where there is room, never jump, never
+    reach a wall, come back without driving into anybody and end up where the engine has them; nobody else goes off.
+    Under yellow nobody runs wide at all. */
+function mistakes(under) {
+  const {cars, R, placeCars, VIS, lineOf, arcAt} = window.PE,
+    base = {GTP: 108.5, LMP2: 111.5, 'GTD PRO': 122, GTD: 122},
+    kept = cars.map(({c}) => ({...c})),
+    {t, caut, sc} = R,
+    dt = 1 / 60,
+    n = TERRAIN.loop.length / 2,
+    {edge, verge} = TERRAIN,
+    went = new Set(),
+    was = new Map(),
+    done = new Set(),
+    worst = {jump: 0, wall: -99, out: 0, others: 0, late: 0, hit: 0};
+  VIS.clear();
+  R.t = 100;
+  cars.forEach(({c}, i) =>
+    Object.assign(c, {pit: 0, hold: 0, stop: null, in: false, dnf: false, wave: false, dist: (i * 0.618) % 1})
+  );
+  const secs = under ? 100 : 270;
+  for (let s = 0; s < secs * 60; s++) {
+    R.caut = under && s > 1200 ? [[0, 1000]] : [];
+    R.sc = 0.5;
+    cars.forEach(({c}, i) => {
+      if (c.hold > 0) return void (c.hold = Math.max(0, c.hold - dt));
+      const d = c.dist + dt / (under && s > 1200 ? 220 : base[c.cls]);
+      c.dist = d % 1;
+      // one in six gets it wrong, once; one of them has a puncture
+      if (d >= 1 && i % 6 === 1 && s > 300 && !done.has(i)) (done.add(i), (c.hold = i === 7 ? 90 : 8 + (i % 13)));
+    });
+    placeCars(dt);
+    for (const {c, g} of cars) {
+      const v = VIS.get(c),
+        i = Math.floor(v.a) % n,
+        side = v.lat < 0 ? 0 : 1,
+        out = side ? v.lat - edge[2 * i + 1] : edge[2 * i] - v.lat,
+        {x, z} = g.position,
+        m = was.get(c),
+        off = v.slip?.stage === 'off' || v.slip?.stage === 'back',
+        late = ((((c.dist - v.a / n) % 1) + 1.5) % 1) - 0.5;
+      was.set(c, {x, z});
+      if (s < 300) continue;
+      if (m) worst.jump = Math.max(worst.jump, Math.abs(Math.hypot(x - m.x, z - m.z) - v.v * dt));
+      if (off) {
+        went.add(c);
+        worst.out = Math.max(worst.out, out);
+        if (out > 0) worst.wall = Math.max(worst.wall, out - verge.room[2 * i + side]);
+      } else worst.others = Math.max(worst.others, out);
+      if (off && v.slip.stage === 'back')
+        for (const {c: o} of cars)
+          if (o !== c) {
+            const w = VIS.get(o),
+              gap = Math.abs(w.a - v.a - Math.round((w.a - v.a) / n) * n) * (5917 / 1.607 / n);
+            if (gap < 2.5 && Math.abs(w.lat - v.lat) < 0.8) worst.hit++;
+          }
+      if (s > (secs - 5) * 60 && !under && c.hold <= 0)
+        worst.late = Math.max(
+          worst.late,
+          Math.abs((((v.a - arcAt(lineOf(c.cls), c.dist)) / n + 1.5) % 1) - 0.5) * base[c.cls]
+        );
+    }
+  }
+  cars.forEach(({c}, i) => Object.assign(c, kept[i]));
+  Object.assign(R, {t, caut, sc});
+  VIS.clear();
+  const say = {...worst, went: went.size, held: done.size},
+    where = under ? 'under yellow' : 'after mistakes';
+  return [
+    say.jump > 0.3 && `${where} a car jumps ${say.jump.toFixed(2)} units`,
+    say.wall > -1 && `a car off the track gets to ${(-say.wall).toFixed(1)} units from something solid`,
+    say.others > 2.8 && `${where} a car without a mistake is ${say.others.toFixed(1)} units off the track`,
+    say.hit > 0 && `a car comes back onto the track into another`,
+    say.late > 4 && `${where} a car is ${say.late.toFixed(1)} s from its place`,
+    under
+      ? say.went > 0 && 'a car runs wide under yellow'
+      : say.went < say.held - 1 && `only ${say.went} of ${say.held - 1} mistakes run wide`
+  ].filter(Boolean);
+}
+
 /** Every car stops for all the jobs, one after another down the pit lane: up on its jacks, its four wheels off and all
     of it back in place, nobody of any crew inside a car, everyone home at the end. */
 function stops() {
@@ -649,14 +729,25 @@ async function weekend() {
   for (const e of await pg.evaluate(yellow)) errs.push(`cars: ${e}`);
   for (const e of (await pg.evaluate(stops)).errs) errs.push(`pit stops: ${e}`);
 }
+/** Cars that run wide after a mistake: a race of its own, green or under yellow. */
+const slips = under => async () => {
+    const pg = await open(SAVE);
+    await pg.evaluate("Object.assign(PE.G, {phase: 'arrived', view: 'track'}); PE.tickWeekend()");
+    for (let i = 0; i < 3 && (await pg.locator('[data-skip]').count()); i++) await click(pg, '[data-skip]');
+    await click(pg, '#cta');
+    await pg.waitForTimeout(1500);
+    for (const e of await pg.evaluate(mistakes, under)) errs.push(`cars: ${e}`);
+  },
+  slipsGreen = slips(false),
+  slipsYellow = slips(true);
 
 try {
   // each on its own page, all at once
   await Promise.all(
-    [newGame, globe, city, cameras, weekend].map(async part => {
+    Object.entries({newGame, globe, city, cameras, weekend, slipsGreen, slipsYellow}).map(async ([name, part]) => {
       const t = Date.now();
-      await part().catch(e => errs.push(`${part.name}: ${e.message}`)); // the others still get to finish
-      console.log(`${part.name} ${((Date.now() - t) / 1000).toFixed(1)} s`);
+      await part().catch(e => errs.push(`${name}: ${e.message}`)); // the others still get to finish
+      console.log(`${name} ${((Date.now() - t) / 1000).toFixed(1)} s`);
     })
   );
 } finally {

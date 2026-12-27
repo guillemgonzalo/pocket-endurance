@@ -1151,13 +1151,99 @@ async function buildTerrain() {
   );
 }
 
+/** What is beside the track, read from the ground as painted and the scene as built: for each point and side (left,
+    right), how many units past the asphalt are free of anything solid (`room`, up to 20) and what the ground is made of
+    2, 5 and 8 units out (`kind`: g = grass, d = dirt, c = concrete, a = asphalt). */
+async function buildVerge() {
+  const file = join(WEB, 'terrain.js'),
+    T = new Function('window', readFileSync(file, 'utf8') + ';return window.TERRAIN')({}),
+    n = T.loop.length / 2,
+    at = (i: number): C => [T.loop[2 * ((i + n) % n)], T.loop[2 * ((i + n) % n) + 1]],
+    /** The point `lat` units to the right of point i. */
+    beside = (i: number, lat: number): C => {
+      const [a, b, p] = [at(i - 1), at(i + 1), at(i)],
+        l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      return [p[0] - ((b[1] - a[1]) / l) * lat, p[1] + ((b[0] - a[0]) / l) * lat];
+    },
+    solid: number[][] = [], // x0, z0, x1, z1, and the track point it is the edge of
+    line = (l: number[], by = 2) => {
+      for (let j = 0; j + by + 1 < l.length; j += by) solid.push([l[j], l[j + 1], l[j + by], l[j + by + 1], NaN]);
+    };
+  for (const b of T.barriers) line(b[1]);
+  for (const b of T.buildings) if (!(b[3] > 0)) line([...b[2], ...b[2].slice(0, 2)]);
+  for (const b of T.bridges) line(b[3], 3);
+  line(T.pit);
+  for (let i = 0; i < n; i += 2)
+    for (const e of [0, 1])
+      solid.push([...beside(i, T.edge[2 * i + e]), ...beside(i + 2, T.edge[2 * ((i + 2) % n) + e]), i]);
+  const side = TILE * 2 ** (LEVELS - 1),
+    tiles = new Map<string, Img>(),
+    dull = T.tint.reduce((s: number, v: number) => s + v) / 3,
+    palette: [string, number[]][] = [
+      ...[...GRASS, FOREST].map((c): [string, number[]] => ['g', c.map((v, k) => v * T.tint[k])]),
+      ['d', SAND.map(v => v * dull)],
+      ['d', DIRT],
+      ['c', CONCRETE.map(v => v * dull)],
+      ['c', CONCRETE],
+      ['a', ASPHALT],
+      ['a', RUNWAY]
+    ],
+    off = (p: number[], q: number[]) => p.reduce((s, v, k) => s + (v - q[k]) ** 2, 0),
+    /** What the ground is painted as at a point: the commonest of the pixels around it. */
+    kindAt = async ([x, z]: C) => {
+      const votes: Record<string, number> = {};
+      for (let k = 0; k < 9; k++) {
+        const [px, py] = [x + (k % 3) - 1, z + Math.floor(k / 3) - 1].map(v =>
+            Math.floor(((v + EXT) / (2 * EXT)) * side)
+          ),
+          name = `${LEVELS - 1}_${Math.floor(px / TILE)}_${Math.floor(py / TILE)}.jpg`;
+        if (!tiles.has(name)) tiles.set(name, await read(join(WEB, 'ground', name)));
+        const p = ((py % TILE) * TILE + (px % TILE)) * 3,
+          [r, g, b] = tiles.get(name)!.d.subarray(p, p + 3),
+          // the nearest colour of the palette, as natural() and paint() tint it
+          is = palette.reduce((m, q) => (off(q[1], [r, g, b]) < off(m[1], [r, g, b]) ? q : m))[0];
+        votes[is] = (votes[is] ?? 0) + 1;
+      }
+      return Object.entries(votes).reduce((m, v) => (v[1] > m[1] ? v : m))[0];
+    },
+    room: number[] = [];
+  let kind = '';
+  for (let i = 0; i < n; i++)
+    for (const e of [0, 1]) {
+      const edge = T.edge[2 * i + e],
+        way = e ? 1 : -1,
+        [o, far] = [beside(i, edge), beside(i, edge + way)],
+        d = [far[0] - o[0], far[1] - o[1]];
+      let free = 20;
+      for (const [x0, z0, x1, z1, of] of solid) {
+        const apart = Math.abs(of - i);
+        if (Math.min(apart, n - apart) < 30) continue; // its own edge
+        const [ex, ez] = [x1 - x0, z1 - z0],
+          den = d[0] * ez - d[1] * ex,
+          t = ((x0 - o[0]) * ez - (z0 - o[1]) * ex) / den,
+          u = ((x0 - o[0]) * d[1] - (z0 - o[1]) * d[0]) / den;
+        if (t > 0 && u >= 0 && u <= 1) free = Math.min(free, t);
+      }
+      room.push(rd(free, 1));
+      for (const out of [2, 5, 8]) kind += await kindAt(beside(i, edge + way * out));
+    }
+  write(file, 'TERRAIN', {...T, verge: {room, kind}});
+  console.log(
+    `verge: ${[...'gdca'].map(k => `${k} ${kind.split(k).length - 1}`).join(', ')} -> ${file} (${kb(file)} KB)`
+  );
+}
+
 const [cmd, flag] = process.argv.slice(2),
   run = {
     fetch: () => fetchAll(flag === '--force'),
-    terrain: buildTerrain,
+    terrain: async () => {
+      await buildTerrain();
+      await buildVerge();
+    },
+    verge: buildVerge,
     airports: async () => buildAirports(),
     cities: buildCities,
     earth: buildEarth
   }[cmd ?? ''];
-if (!run) throw new Error('usage: npm run data -- fetch [--force] | terrain | airports | cities | earth');
+if (!run) throw new Error('usage: npm run data -- fetch [--force] | terrain | verge | airports | cities | earth');
 await run();
