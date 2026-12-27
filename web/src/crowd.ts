@@ -26,7 +26,7 @@ const pool = (x: number, z: number, r: number) => {
     [1, -1],
     [1, 1],
     [-1, 1]
-  ].map(([u, v]) => [x + u * r * M, groundY(x, z) + 0.4, z + v * r * M, (u + 1) / 2, (v + 1) / 2]);
+  ].map(([u, v]) => [x + u * r * M, groundY(x, z) + 0.17, z + v * r * M, (u + 1) / 2, (v + 1) / 2]);
   for (const k of [0, 2, 1, 0, 3, 2]) {
     pools.push(...c[k].slice(0, 3));
     poolUv.push(...c[k].slice(3));
