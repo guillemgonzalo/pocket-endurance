@@ -3,6 +3,8 @@
 
    npm run cars              every model in web/public/models/vehicles/race/ that is not done yet
    npm run cars -- DIR       the same for another folder
+   npm run cars -- DIR FULL.glb   needed for the cars in FULL: their body comes from the full model (recut()), their
+                             wheels from the model in DIR as it was before clean() (gt3_3: git 2428968)
 
    1. split(): the tyres are loose pieces of the "dark" mesh and the rims of the "rim" mesh. Each wheel becomes one mesh
       (tyre + rim, their colours per vertex: one draw call), node wheel_fl/fr/rl/rr with its origin on the axle.
@@ -394,7 +396,7 @@ const HEADS: Record<string, [number, number, number][]> = {
       ],
       wide: true
     },
-    gt3_3: {red: [bar(0, 0.025, 0.49, 0.55)]},
+    gt3_3: {red: [bar(0, 0.049, 0.498, 0.557)]},
     // a short bar by the middle, a lying Y along the struts, and the rain light
     gtp_3: {
       red: [
@@ -462,36 +464,27 @@ const EVERY: Box = [-9, 9, -9, 9, 0, 9],
       }
     },
     gt3_3: {
-      move: [['taillight', '', [2.1, 2.3, 0.45, 0.75, 0, 0.08]]],
+      move: [['body', 'glass', [0.73, 0.834, 0.517, 0.686, 0.887, 0.9285]]], // inside the intakes ahead of the rear wheels
       paint: [
-        // the grille from lamp to lamp, and the whole lower intake
+        // the sun strip over the windscreen
         [
           'body',
           'glass',
-          -1.6,
+          -0.105,
           [
-            [0, 0.48],
-            [0.42, 0.455],
-            [0.5, 0.46],
-            [0.57, 0.52],
-            [0.52, 0.6],
-            [0, 0.605]
+            [0, 1.04],
+            [0.64, 1.04],
+            [0.655, 1.065],
+            [0.6, 1.128],
+            [0.55, 1.159],
+            [0.5, 1.168],
+            [0.4, 1.177],
+            [0.3, 1.184],
+            [0.2, 1.188],
+            [0, 1.191]
           ]
         ],
-        [
-          'body',
-          'glass',
-          -1.6,
-          [
-            [0, 0],
-            [0.86, 0],
-            [0.84, 0.15],
-            [0.7, 0.3],
-            [0.6, 0.39],
-            [0, 0.395]
-          ]
-        ],
-        // the panel between the tail lights, the bumper's lower half, and the bars across the lights
+        // the panel between the tail lights
         [
           'body',
           'glass',
@@ -504,31 +497,40 @@ const EVERY: Box = [-9, 9, -9, 9, 0, 9],
             [0, 0.745]
           ]
         ],
+        // three leaning bars, all else that was red is their dark housing
         [
-          'body',
           'glass',
+          'taillight',
           1.7,
           [
-            [0, 0.3],
-            [0.38, 0.3],
-            [0.38, 0.44],
-            [0.26, 0.56],
-            [0, 0.56]
+            [0.492, 0.6625],
+            [0.543, 0.6625],
+            [0.5215, 0.795],
+            [0.4715, 0.795]
           ]
         ],
         [
-          'body',
           'glass',
+          'taillight',
           1.7,
           [
-            [0.38, 0.1],
-            [0.86, 0.1],
-            [0.74, 0.43],
-            [0.38, 0.44]
+            [0.58, 0.6635],
+            [0.631, 0.6635],
+            [0.6095, 0.7925],
+            [0.5595, 0.7925]
           ]
         ],
-        ['taillight', 'glass', 1.7, bar(0.515, 0.53, 0.6, 0.85)],
-        ['taillight', 'glass', 1.7, bar(0.6, 0.615, 0.6, 0.85)]
+        [
+          'glass',
+          'taillight',
+          1.7,
+          [
+            [0.667, 0.6645],
+            [0.717, 0.6645],
+            [0.697, 0.784],
+            [0.6485, 0.784]
+          ]
+        ]
       ]
     },
     gt3_4: {
@@ -1091,6 +1093,325 @@ function wheel(r: number, w: number, s: number, front: boolean, [n, fork]: [numb
   return {turn, caliper};
 }
 
+// Cars whose bodywork is cut down here from their full model (npm run cars -- DIR FULL.glb), because the simplified one
+// they came as was too crumpled. s, at: full model to game, [-s·z, s·y, s·x] + at. meshes: which of its meshes are what;
+// the rest is not there. goal: triangles, near and far. small: loose bits up to that size (m) are left out.
+// shut: small holes in the body to close: what lies inside the box goes and the body around it meets in the middle.
+// side: whose side is kept (1 = the driver's left), the other one is its mirror image.
+type Part = Tri & {m: string};
+const GAP = 0.015; // m: panels closer than this are joined
+type Full = {
+  s: number;
+  at: V3;
+  side: number;
+  meshes: Record<string, number[]>;
+  goal: [number, number];
+  small: number;
+  shut: Box;
+};
+const FULL: Record<string, Full | undefined> = {
+  gt3_3: {
+    s: 0.76961,
+    at: [0.08352, 0.00439, 0.00029],
+    side: -1, // no roof hatch nor aerial on that one
+    meshes: {
+      body: [2, 50, 72],
+      glass: [0, 1, 8, 16, 17, 18, 19, 34, 35, 36, 46, 48, 49, 51, 52, 53, 54, 73, 74],
+      dark: [9, 14, 32, 33, 37, 38, 39, 40, 42, 44, 45, 47]
+    },
+    goal: [13000, 2600],
+    small: 0.09,
+    shut: [2, 2.4, 0.497, 0.578, 0.33, 0.54] // a tow eye's slot and a round socket in the rear bumper
+  }
+};
+
+/** The triangles of a full model that FULL asks for, where the game wants them. */
+function readFull(file: string, {s, at, side, meshes}: Full): Part[] {
+  const b = readFileSync(file),
+    n = b.readUInt32LE(12),
+    json = JSON.parse(b.toString('utf8', 20, 20 + n)),
+    bin = b.subarray(28 + n),
+    out: Part[] = [];
+  const numbers = (acc: number, size: number) => {
+    const a = json.accessors[acc],
+      v = json.bufferViews[a.bufferView],
+      bytes = a.componentType === 5123 ? 2 : 4,
+      from = (v.byteOffset || 0) + (a.byteOffset || 0);
+    return (i: number, k = 0) => {
+      const o = from + i * (v.byteStride || bytes * size) + k * bytes;
+      return a.componentType === 5126 ? bin.readFloatLE(o) : bytes === 2 ? bin.readUInt16LE(o) : bin.readUInt32LE(o);
+    };
+  };
+  const walk = (i: number, up: (v: V3, w: number) => V3) => {
+    const node = json.nodes[i],
+      m: number[] = node.matrix || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      put = (v: V3, w: number): V3 =>
+        up([0, 1, 2].map(a => m[a] * v[0] + m[4 + a] * v[1] + m[8 + a] * v[2] + m[12 + a] * w) as V3, w),
+      name = Object.keys(meshes).find(k => meshes[k].includes(node.mesh));
+    if (node.rotation || node.translation || node.scale) throw new Error(`${file}: expected matrices`);
+    if (name)
+      for (const {attributes, indices} of json.meshes[node.mesh].primitives) {
+        const [p, q, t] = [numbers(attributes.POSITION, 3), numbers(attributes.NORMAL, 3), numbers(indices, 1)],
+          vec = (of: typeof p, i: number): V3 => [of(i, 0), of(i, 1), of(i, 2)];
+        for (let j = 0; j < json.accessors[indices].count; j += 3) {
+          const ids = [t(j), t(j + 1), t(j + 2)];
+          out.push({m: name, p: ids.map(i => put(vec(p, i), 1)), n: ids.map(i => norm(put(vec(q, i), 0)))});
+        }
+      }
+    for (const c of node.children || []) walk(c, put);
+  };
+  for (const r of json.scenes[json.scene || 0].nodes)
+    walk(r, ([x, y, z], w) => [-s * z + at[0] * w, s * y + at[1] * w, side * (s * x + at[2] * w)]);
+  // the side it is drawn from is the one its shading says
+  for (const t of out)
+    if (dot(face(t.p), t.n[0]) + dot(face(t.p), t.n[1]) + dot(face(t.p), t.n[2]) < 0) {
+      t.p.reverse();
+      t.n.reverse();
+    }
+  return out;
+}
+
+/** The same surface in about `goal` triangles (quadric error, Garland & Heckbert): corners slide onto a neighbour, the
+ *  cheapest first, so those left lie on the full model. Open edges and the line between two materials
+ *  only slide along themselves; `rough` (the far version) lets them close up too. */
+function reduce(l: Part[], goal: number, rough: boolean): Part[] {
+  const ids = new Map<string, number>(),
+    pos: V3[] = [],
+    had = new Set<string>();
+  let f = l
+    .map(({p, m}) => ({
+      m,
+      v: p.map(v => {
+        const k = v.map(x => Math.round(x * 5000)).join();
+        let id = ids.get(k);
+        if (id === undefined) ids.set(k, (id = pos.push(v) - 1));
+        return id;
+      })
+    }))
+    .filter(({v}) => {
+      const k = [...v].sort().join();
+      return new Set(v).size === 3 && !had.has(k) && had.add(k);
+    });
+  type Face = (typeof f)[0];
+  const q = pos.map(() => new Float64Array(10)),
+    normal = (v: number[]) => face(v.map(i => pos[i])),
+    weight = (m: string) => ({body: rough ? 0.25 : 0.03, dark: 0.08, taillight: 20})[m] ?? 1,
+    plane = (i: number, n: V3, at: V3, w: number) => {
+      const p = [...n, -dot(n, at)];
+      for (let a = 0, k = 0; a < 4; a++) for (let b = a; b < 4; b++) q[i][k++] += w * p[a] * p[b];
+    },
+    error = (i: number, j: number, [x, y, z]: V3) => {
+      const e = [x, y, z, 1];
+      let sum = 0;
+      for (let a = 0, k = 0; a < 4; a++)
+        for (let b = a; b < 4; b++, k++) sum += (a === b ? 1 : 2) * (q[i][k] + q[j][k]) * e[a] * e[b];
+      return Math.max(0, sum);
+    },
+    /** Every edge, its two ends and the faces on it. */
+    edges = () => {
+      const m = new Map<number, {a: number; b: number; f: Face[]}>();
+      for (const t of f)
+        t.v.forEach((a, i) => {
+          const b = t.v[(i + 1) % 3],
+            k = Math.min(a, b) * pos.length + Math.max(a, b),
+            e = m.get(k);
+          if (e) e.f.push(t);
+          else m.set(k, {a, b, f: [t]});
+        });
+      return [...m.values()];
+    },
+    rim = (e: {f: Face[]}) => e.f.length !== 2 || e.f[0].m !== e.f[1].m;
+  for (const {v, m} of f) {
+    const n = normal(v),
+      area = Math.hypot(...n) / 2;
+    for (const i of v) plane(i, norm(n), pos[i], area * weight(m) + 1e-7);
+  }
+  for (const e of edges())
+    if (rim(e))
+      for (const t of e.f) {
+        const along = sub(pos[e.b], pos[e.a]),
+          n = norm(cross(along, normal(t.v)));
+        for (const i of [e.a, e.b]) plane(i, n, pos[e.a], 4 * weight(t.m) * dot(along, along));
+      }
+  let stuck = 0; // when none of the cheapest can go, all get their turn once
+  while (f.length > goal) {
+    const all = edges(),
+      on: Face[][] = pos.map(() => []),
+      rims = new Uint8Array(pos.length),
+      busy = new Uint8Array(pos.length),
+      gone = new Set<Face>();
+    for (const t of f) for (const i of t.v) on[i].push(t);
+    for (const e of all)
+      if (rim(e)) {
+        rims[e.a]++;
+        rims[e.b]++;
+      }
+    const moves = all
+      .flatMap(e =>
+        [
+          [e.a, e.b],
+          [e.b, e.a]
+        ].flatMap(([u, v]) =>
+          !rims[u] || ((rims[u] === 2 || rough) && rim(e))
+            ? [
+                {
+                  u,
+                  v,
+                  cost: error(u, v, pos[v])
+                }
+              ]
+            : []
+        )
+      )
+      .sort((a, b) => a.cost - b.cost);
+    let left = f.length;
+    for (const {u, v} of moves.slice(0, stuck ? moves.length : Math.ceil(moves.length / 4))) {
+      if (left <= goal) break;
+      if (busy[u] || busy[v]) continue;
+      const ring = new Set(on[u].flatMap(t => t.v)),
+        both = on[u].filter(t => t.v.includes(v)),
+        stay = on[u].filter(t => !t.v.includes(v));
+      // the two ends may share no other neighbour than the far corners of the faces between them, and nothing may fold
+      const shared = new Set(on[v].flatMap(t => t.v).filter(i => ring.has(i) && i !== u && i !== v));
+      if (!rough && shared.size > both.length) continue;
+      if (
+        stay.some(t => {
+          const a = normal(t.v),
+            b = normal(t.v.map(i => (i === u ? v : i)));
+          return dot(a, b) <= 0.5 * Math.hypot(...a) * Math.hypot(...b);
+        })
+      )
+        continue;
+      for (const t of stay) {
+        t.v = t.v.map(i => (i === u ? v : i));
+        on[v].push(t);
+      }
+      for (const t of both) gone.add(t);
+      q[u].forEach((x, k) => (q[v][k] += x));
+      left -= both.length;
+      for (const i of ring) busy[i] = 1;
+    }
+    if (left === f.length) stuck++;
+    if (stuck > 1) break;
+    f = f.filter(t => !gone.has(t));
+  }
+  return f.map(({v, m}) => ({m, ...flat(v.map(i => pos[i]))}));
+}
+
+/** The driver's left half of a car in half as many triangles, and its mirror image. */
+function halved(l: Part[], goal: number, rough = false): Part[] {
+  const flip = (q: V3[]) => q.map(([x, y, z]): V3 => [x, y, -z]).reverse();
+  return reduce(
+    l.flatMap(t => carve(t, [[2, 2, 1, 0, 0]]).inside.map((c): Part => ({...c, m: t.m}))),
+    goal / 2,
+    rough
+  ).flatMap(t => [t, {m: t.m, p: flip(t.p), n: flip(t.n)}]);
+}
+
+/** Strips over the gaps between panels: too thin to draw, they came out as rows of black dots. Every open edge of the
+ *  body with another one less than GAP away is joined to it. */
+function caulk(l: Tri[]): Tri[] {
+  const key = (v: V3) => v.map(x => Math.round(x * 5000)).join(),
+    open = new Map<string, {a: V3; b: V3; n: V3}>();
+  for (const {p} of l)
+    for (const i of [0, 1, 2]) {
+      const [a, b] = [p[i], p[(i + 1) % 3]],
+        back = key(b) + ' ' + key(a);
+      if (!open.delete(back)) open.set(key(a) + ' ' + key(b), {a, b, n: norm(face(p))});
+    }
+  const rims = [...open.values()];
+  return rims.flatMap(e => {
+    const other = rims.filter(o => ![o.a, o.b].some(v => [key(e.a), key(e.b)].includes(key(v)))),
+      // the nearest spot on another edge
+      over = (v: V3) => {
+        let best = GAP,
+          at: V3 | undefined;
+        for (const {a, b} of other) {
+          const ab = sub(b, a),
+            k = Math.max(0, Math.min(1, dot(sub(v, a), ab) / (dot(ab, ab) || 1))),
+            q = a.map((x, i) => x + ab[i] * k) as V3,
+            d = Math.hypot(...sub(q, v));
+          if (d < best && d > 1e-5) [best, at] = [d, q];
+        }
+        return at;
+      },
+      [a, b] = [over(e.a), over(e.b)];
+    return [...(a ? [flat([e.b, e.a, a])] : []), ...(b ? [flat([e.b, a || e.a, b])] : [])].map(t => ({
+      p: dot(t.n[0], e.n) < 0 ? [...t.p].reverse() : t.p,
+      n: [e.n, e.n, e.n]
+    }));
+  });
+}
+
+/** The body of a model again, from its full model; its wheels stay. */
+function recut(file: string, from: string, full: Full) {
+  const car = file.replace('.glb', ''),
+    {json, tris} = read(DIR + file),
+    set: Record<string, Tri[]> = {body: [], glass: [], dark: [], light: [], taillight: []};
+  for (const t of readFull(from, full)) set[t.m].push(t);
+  for (const n of Object.keys(set))
+    set[n] = pieces(set[n])
+      .filter(({lo, hi}) => Math.hypot(...sub(hi, lo)) > full.small)
+      .flatMap(q => q.tris);
+  const within = (t: Tri, [x0, x1, y0, y1, z0, z1]: Box) =>
+      t.p.every(([x, y, z]) => x > x0 && x < x1 && y > y0 && y < y1 && z > z0 && z < z1),
+    boxed = (t: Tri) => within(t, full.shut),
+    side = (t: Tri, i: number, back = false) => {
+      const q = [t.p[i], t.p[(i + 1) % 3]].map(v => v.map(c => c.toFixed(4)).join());
+      return (back ? q.reverse() : q).join();
+    },
+    inner = new Set(set.body.filter(boxed).flatMap(t => [0, 1, 2].map(i => side(t, i, true))));
+  for (const m of Object.keys(set)) set[m] = set[m].filter(t => !boxed(t));
+  const edge = set.body.flatMap(t =>
+      [0, 1, 2].filter(i => inner.has(side(t, i))).map((i): [V3, V3] => [t.p[(i + 1) % 3], t.p[i]])
+    ),
+    hub = [0, 1, 2].map(a => edge.reduce((k, e) => k + e[0][a], 0) / edge.length) as V3;
+  set.body.push(...edge.map(([a, b]) => flat([a, b, hub])));
+  for (const [a, b, box] of FIXES[car].move || []) {
+    set[b].push(...set[a].filter(t => within(t, box)));
+    set[a] = set[a].filter(t => !within(t, box));
+  }
+  for (const [a, b, x, shape] of FIXES[car].paint || []) {
+    const {inside, rest} = stencil(set[a], Math.sign(x), x, shape, 1);
+    set[a] = rest;
+    set[b].push(...inside);
+  }
+  const l = Object.keys(set).flatMap(m => set[m].map((t): Part => ({m, p: t.p, n: t.n}))),
+    wheels = json.meshes.filter((m: any) => m.name.startsWith('wheel_')),
+    at = (m: any): V3 => json.nodes.find((n: any) => n.name === m.name).translation;
+  // only what can be seen, and what touches it: nothing inside
+  const block = core(
+      l,
+      wheels.map((m: any) => ({at: at(m), r: at(m)[1]}))
+    ),
+    {seen} = look([...l, ...block], t => (l[t]?.m === 'dark' ? BACK : 0)),
+    key = (v: V3) => v.map(x => Math.round(x * 5000)).join(),
+    near = new Set(l.flatMap((t, i) => (seen[i] ? t.p.map(key) : [])));
+  const less = halved(
+    l.filter(t => t.p.some(v => near.has(key(v)))),
+    full.goal[0]
+  );
+  const strips = caulk(less.filter(t => t.m === 'body'));
+  const {add, save} = writer(json, DIR + file);
+  for (const m of Object.keys(set))
+    add(
+      m,
+      json.materials.findIndex((x: any) => x.name === m),
+      [...less.filter(t => t.m === m), ...(m === 'body' ? strips : [])]
+    );
+  for (const m of wheels) {
+    const o = at(m);
+    add(
+      m.name,
+      m.primitives[0].material,
+      tris(m).map(t => ({...t, p: t.p.map(v => v.map((x, a) => x + o[a]) as V3)})),
+      o
+    );
+  }
+  save();
+  console.log(`${file}: ${l.length} triangles in the full model, ${less.length} left`);
+}
+
 function clean(file: string) {
   const {json, tris, vec} = read(DIR + file),
     mat = (name: string) => json.materials.findIndex((m: any) => m.name === name),
@@ -1098,6 +1419,7 @@ function clean(file: string) {
     at = (m: any): V3 => json.nodes.find((n: any) => n.name === m.name).translation,
     set: Record<string, Tri[]> = {};
   for (const m of json.meshes) set[m.name] = tris(m);
+  set.light ||= [];
   const wheels = json.meshes.filter((m: any) => m.name.startsWith('wheel_')),
     sizes = wheels.map((m: any) => {
       const [x, y, z] = at(m);
@@ -1129,7 +1451,9 @@ function clean(file: string) {
 
   const car = file.replace('.glb', ''),
     fix = FIXES[car] || {},
+    full = FULL[car],
     paint = (dir: number) => {
+      if (full) return; // recut() did
       for (const [from, to, x, shape] of (fix.paint || []).filter(p => p[2] * dir > 0))
         for (const s of [1, -1]) {
           const {inside, rest} = stencil(set[from], dir, x, shape, s);
@@ -1154,9 +1478,9 @@ function clean(file: string) {
     }
 
   // tail lights: the dark glass over them goes, and the ones in the tables are drawn new
-  set.glass = set.glass.filter(t => Math.min(...t.p.map(v => v[0])) < 1.95);
+  if (!full) set.glass = set.glass.filter(t => Math.min(...t.p.map(v => v[0])) < 1.95);
   set.taillight = (set.taillight || []).filter(t => Math.max(...t.p.map(v => v[0])) > 1.7); // red specks on a flank
-  for (const [from, to, [x0, x1, y0, y1, z0, z1]] of fix.move || []) {
+  for (const [from, to, [x0, x1, y0, y1, z0, z1]] of (!full && fix.move) || []) {
     const hit = (t: Tri) =>
         t.p.every(([x, y, z]) => x > x0 && x < x1 && y > y0 && y < y1 && Math.abs(z) >= z0 && Math.abs(z) < z1),
       l = set[from].filter(hit);
@@ -1279,6 +1603,17 @@ function clean(file: string) {
       far[n].push(flat(ks.map(k => mid.get(k)!)));
     }
   }
+  if (full) {
+    const l = Object.keys(far).flatMap(m =>
+      pieces(set[m] || [])
+        .filter(({lo, hi}) => m !== 'light' && Math.hypot(...sub(hi, lo)) > ({taillight: 0, dark: 0.7}[m] ?? 0.25))
+        .flatMap(q => q.tris.map((t): Part => ({m, ...t})))
+    );
+    for (const m of Object.keys(far)) far[m] = [];
+    for (const t of halved(l, full.goal[1], true)) far[t.m].push(t);
+    // the lamps whole, and further out: the glass under them is not where it was
+    far.light = set.light.map(t => ({...t, p: t.p.map(([x, y, z]): V3 => [x - 0.015, y, z])}));
+  }
   const drum: Tri[] = [],
     hub: Tri[] = [];
   for (const m of wheels) {
@@ -1340,6 +1675,14 @@ function clean(file: string) {
 
 for (const f of readdirSync(DIR).filter(f => f.endsWith('.glb'))) {
   if (!read(DIR + f).json.nodes.some((n: any) => n.name === 'wheel_fl')) split(f);
-  if (read(DIR + f).json.asset.extras?.clean) console.log(`${f}: done already`);
-  else clean(f);
+  if (read(DIR + f).json.asset.extras?.clean) {
+    console.log(`${f}: done already`);
+    continue;
+  }
+  const full = FULL[f.replace('.glb', '')];
+  if (full) {
+    if (!process.argv[3]) throw new Error(`${f}: needs its full model, npm run cars -- DIR FULL.glb`);
+    recut(f, process.argv[3], full);
+  }
+  clean(f);
 }
