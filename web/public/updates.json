@@ -1,4 +1,5 @@
 [
+  {"v": "2026-12-27.17", "changes": ["Lapping as in real endurance racing: slower classes keep their line and never defend, the faster car picks its side and waits for a clean gap in tight corners", "Cars side by side always leave each other room on the asphalt"]},
   {"v": "2026-12-27.16", "changes": ["Wheels no longer poke through the bodywork when a car leans or runs over a kerb"]},
   {"v": "2026-12-27.15", "changes": ["Sparks are brighter, last longer and trail behind the car"]},
   {"v": "2026-12-27.14", "changes": ["Every car now has its own weight, fuel load and engine position: front, middle or behind the rear axle", "Suspension: on a kerb only the wheels on it go up, and the body stays calm", "Cars dip their nose on the brakes, sit back on power and lean out of corners, not into them", "Wheels tremble on the old concrete, and prototypes throw sparks when the floor touches the track"]},

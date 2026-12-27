@@ -1612,6 +1612,8 @@ function putCars(dt: number) {
       ...{
         num: c.num,
         lap: c.laps,
+        run: c.laps + c.dist,
+        base: CLASSES[c.cls].base,
         bold: c.bold,
         cls: c.cls,
         file: yellow && !by && !c.in,
