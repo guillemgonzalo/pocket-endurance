@@ -107,37 +107,59 @@ function lapOf() {
     .map(k => `${k} ${worst[k].toFixed(2)}, over ${limit[k]}`);
 }
 
-/* Yellow flag: a mixed pack running two by two falls in line within 25 s, then does a lap with nobody beside anybody. */
+/* Yellow flag: a mixed pack running two by two falls in line within 25 s, then does a lap with nobody beside anybody.
+   A minute in, some are waved past the queue: they go by on its left, and nobody jumps across the track. */
 function yellow() {
   const {cars, R, placeCars, VIS} = window.PE,
     kept = cars.map(({c}) => ({...c})),
-    {t, caut} = R,
+    {t, caut, sc} = R,
     dt = 1 / 60,
     n = TERRAIN.loop.length / 2,
     unit = 5917 / 1.607 / n; // units a point
-  let beside = 0;
+  let beside = 0,
+    wrong = 0,
+    passes = 0,
+    quick = 0;
+  const was = new Map();
   VIS.clear();
   R.t = 100;
   for (let s = 0; s < 255 * 60; s++) {
     const green = s < 600;
     R.caut = green ? [] : [[0, 1000]];
+    R.sc = 0.6025 + Math.min(s, 600) * (dt / 120) + Math.max(0, s - 600) * (dt / 220);
     cars.forEach(({c}, i) => {
       const k = (i * 23) % cars.length, // place in the queue
         dist =
-          0.6 - (green ? k - (k % 2) : k) * 0.0025 + Math.min(s, 600) * (dt / 120) + Math.max(0, s - 600) * (dt / 220);
-      Object.assign(c, {pit: 0, stop: null, in: false, dnf: false, wave: false, dist: dist % 1});
+          0.6 - (green ? k - (k % 2) : k) * 0.0025 + Math.min(s, 600) * (dt / 120) + Math.max(0, s - 600) * (dt / 220),
+        gain = k % 9 === 4 ? Math.max(0, s - 3600) * dt * (1 / 170 - 1 / 220) : 0,
+        wave = gain > 0 && gain < (k + 1.01) * 0.0025;
+      Object.assign(c, {pit: 0, stop: null, in: false, dnf: false, wave, dist: (dist + gain) % 1});
     });
     placeCars(dt);
     if (s < 35 * 60 || s % 6) continue;
-    const at = cars.map(({c}) => VIS.get(c).a);
-    at.forEach((a, i) =>
-      at.slice(i + 1).forEach(b => (beside += Math.abs(a - b - Math.round((a - b) / n) * n) * unit < 2.5))
-    );
+    const at = cars.map(({c}) => ({...VIS.get(c), wave: VIS.get(c).by}));
+    at.forEach((a, i) => {
+      quick = Math.max(quick, Math.abs(a.lat - (was.get(i) ?? a.lat)) / 0.1); // units/s across the track
+      was.set(i, a.lat);
+      for (const b of at.slice(i + 1)) {
+        if (Math.abs(a.a - b.a - Math.round((a.a - b.a) / n) * n) * unit >= 2.5) continue;
+        if (a.wave === b.wave) beside++;
+        else {
+          passes++;
+          wrong += a.wave ? a.lat > b.lat : b.lat > a.lat;
+        }
+      }
+    });
   }
   cars.forEach(({c}, i) => Object.assign(c, kept[i]));
-  Object.assign(R, {t, caut});
+  Object.assign(R, {t, caut, sc});
   VIS.clear();
-  return beside ? [`${beside} times side by side under yellow`] : [];
+  return [
+    beside && `${beside} times side by side under yellow`,
+    wrong && `${wrong} times waved past the queue on the right`,
+    !passes && 'nobody waved past the queue',
+    quick > 6.5 && `a car crossing the track at ${quick.toFixed(1)} units/s under yellow`
+  ].filter(Boolean);
 }
 
 // via JS: without a GPU each frame takes ~1 s and Playwright's click times out

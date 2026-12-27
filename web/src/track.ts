@@ -1186,6 +1186,7 @@ type Seen = Body & {
   u: number;
   du: number;
   from: number;
+  by?: boolean; // being waved past the queue under yellow
   ease: number[]; // from the lane to where it was on track, (x, z, heading): fades out
 };
 export const VIS = new Map<Car, Seen>();
@@ -1332,9 +1333,21 @@ function putCars(dt: number) {
     f = ((f % 1) + 1) % 1;
     // behind the safety car they all go round alike, one after the other
     const way = lineOf(yellow ? 'GTD' : c.cls);
+    // waved past the queue, and still so until the car itself, not only its timetable, is clear of the front of it
+    const clear = R.sc == null || fresh ? 1 : wrap(fAt(way, v.a) - R.sc, 1);
+    v.by = yellow && (c.wave || (!!v.by && clear < 0.004));
+    const by = v.by;
     const d = {
       ...{c, g, b: v, way, f, a: arcAt(way, f)},
-      ...{num: c.num, lap: c.laps, bold: c.bold, cls: c.cls, file: yellow && !c.wave && !c.in, kerbs: dry},
+      ...{
+        num: c.num,
+        lap: c.laps,
+        bold: c.bold,
+        cls: c.cls,
+        file: yellow && !by && !c.in,
+        wave: yellow && by && !c.in,
+        kerbs: dry
+      },
       place: form ? (i % 2 ? 2.2 : -2.2) : c.in ? ENDS.in.lat : undefined // grid two by two; over to the pit entry
     };
     if (v.lane) {

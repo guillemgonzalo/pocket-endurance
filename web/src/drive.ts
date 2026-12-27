@@ -49,12 +49,14 @@ export type Driver = {
   bold: number; // 0-1
   kerbs: boolean; // rides them: not on a wet track, nor behind the safety car
   file?: boolean; // yellow flag: single file, in the engine's order, no fighting
+  wave?: boolean; // yellow flag: waved past the queue, on the left of it
   cls: string;
 };
 const CAR = 4, // units between the middles of two cars nose to tail (a car is ≈ 3)
   SIDE = 1.9, // and side by side (a car is ≈ 1.25 wide)
   LONG = 3, // the bodywork itself
   WIDE = 1.3,
+  ROOM = 90, // from how far the queue moves over for a car waved past it
   G = 9.81 / 1.607;
 export const wrap = (x: number, n: number) => x - Math.round(x / n) * n;
 const at = (l: number[], a: number) => {
@@ -107,16 +109,32 @@ export function drive(all: Driver[], road: Road, t: number, dt: number) {
 }
 function tick(all: Driver[], road: Road, t: number, dt: number) {
   const {n, step} = road;
+  // the edge of the track to keep to while cars are waved past the queue (−1 left, 1 right), smoothed along the way
+  const edge = (side: number, a: number) =>
+    [-12, -6, 0, 6, 12].reduce((x, u) => x + road.within(a + u / step, side * 99, false) / 5, 0);
   const plans = all.map(d => {
     const {b, way} = d,
+      calm = d.file || d.wave,
+      // under yellow the queue keeps right for those waved past it, who go by on the left
+      side = !calm
+        ? 0
+        : all.some(o => {
+              const gap = wrap(o.b.a - b.a, n) * step * (d.wave ? 1 : -1); // from the waved car forward to the other
+              return (d.wave ? o.file : o.wave) && gap > -10 && gap < ROOM;
+            })
+          ? d.wave
+            ? -1
+            : 1
+          : 0,
+      aim = (a: number) => (side ? edge(side, a) : at(way.lat, a)),
       line = at(way.lat, b.a),
       pace = at(way.v, b.a) * b.rate,
       lag = (wrap(d.a - b.a, n) * step) / Math.max(4, pace), // seconds behind where the engine has it
       ahead = at(way.k, b.a + (b.v * 1.6) / step); // the corner it is coming to
     // each driver's own line: a slow drift, now and then a corner taken too wide, the inside covered from a rival
-    let want = line + 0.22 * Math.sin(t * 0.21 + d.num * 2.1);
+    let want = aim(b.a) + (side ? 0 : 0.22) * Math.sin(t * 0.21 + d.num * 2.1);
     const part = Math.floor((b.a / n) * 17);
-    if (!d.file && dice(d.num + part, d.lap) < 0.05 && Math.abs(at(way.k, b.a)) > 0.01)
+    if (!calm && dice(d.num + part, d.lap) < 0.05 && Math.abs(at(way.k, b.a)) > 0.01)
       want -= Math.sign(at(way.k, b.a)) * 0.9;
     // cars around it, in units ahead of it
     const near = [];
@@ -126,7 +144,7 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
       if (gap > -14 && gap < 8 + b.v * 0.9) near.push({o, gap, wish: wrap(o.a - d.a, n) * step});
     }
     if (
-      !d.file &&
+      !calm &&
       d.bold > 0.5 &&
       Math.abs(ahead) > 0.012 &&
       Math.abs(at(way.k, b.a)) < 0.006 &&
@@ -146,8 +164,9 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     want = room(want);
     // how fast that place moves across the track: with the line, or with the car it keeps clear of
     const slide = (o: Driver) => o.b.v * Math.sin(o.b.h - road.bend(o.b.a)),
-      swing = b.v * Math.sin(slope(way, b.a, road));
-    let drift = d.place == null ? swing : 0;
+      swing = b.v * Math.sin(slope(way, b.a, road)),
+      flow = d.place != null ? 0 : side ? (b.v * (aim(b.a + 1) - aim(b.a - 1))) / (2 * step) : swing;
+    let drift = flow;
     if (by.length) {
       const spots = [[want, drift], ...by.flatMap(({o}) => [-SIDE, SIDE].map(x => [o.b.lat + x, slide(o)]))].filter(
           ([x]) => clear(x)
@@ -160,10 +179,11 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
       [want, drift] = spots.length ? spots.reduce((m, x) => (cost(x) < cost(m) ? x : m)) : [room(b.lat), 0];
     }
     // the line swings across the track and the edges move: keep to what still fits a moment ahead
-    const held = drift !== swing;
+    const held = drift !== flow || d.place != null,
+      now = aim(b.a);
     for (const s of [1.2, 0.9, 0.6, 0.3, 0]) {
       const p = b.a + (b.v * s) / step,
-        x = held ? want + drift * Math.min(s, 0.3) : at(way.lat, p) + want - line;
+        x = held ? want + drift * Math.min(s, 0.3) : aim(p) + want - now;
       want += road.within(p, x, d.kerbs) - x;
     }
     // speed: the line's at this point, a bit more or less to be where the engine wants it, never into the car ahead
@@ -172,7 +192,7 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     let v = pace * (1 + clamp(lag * 0.3, -0.35, lag > 3 ? 0.12 : 0.07)) * (1 - Math.min(0.15, inside * 0.8));
     for (const {o, gap, wish} of near) {
       // single file: a car it belongs behind goes first, even from alongside
-      if (d.file && o.file && wish > 0 && gap > -2 * CAR)
+      if (calm && d.file === o.file && d.wave === o.wave && wish > 0 && gap > -2 * CAR)
         v = Math.min(v, Math.max(pace * 0.4, o.b.v + (gap - CAR - b.v * 0.06) * 1.4));
       if (gap < 0 || (gap === 0 && o.num > d.num)) continue;
       const side = Math.abs(o.b.lat - b.lat);
@@ -180,7 +200,7 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     }
     // side by side and too close: quick hands
     const tight = near.some(({o, gap}) => Math.abs(gap) < CAR + 1 && Math.abs(o.b.lat - b.lat) < SIDE);
-    return {want, v, line, slip: drift - swing, w: tight ? 4 : 1.9};
+    return {want, v, line, slip: drift - swing, w: tight ? 4 : calm ? 1 : 1.9};
   });
   all.forEach((d, i) => {
     const {b, way} = d,

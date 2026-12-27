@@ -214,6 +214,18 @@ function checkQueue() {
   }
   if (!spread.length || causes.length !== R.caut.length) throw new Error('A safety car without a cause');
   if (mean(spread) > 0.35) throw new Error(`The field does not bunch up: 80% of it in ${mean(spread)} laps`);
+  // waved cars close to each other, in steps as short as the game's: once past the safety car none falls back behind it
+  const W = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 2, 7),
+    back = (c: Car) => (((W.sc! - c.dist) % 1) + 1) % 1;
+  Object.assign(W, {t: 5000, sc: 0.5, caut: [[4700, 5600]]});
+  W.cars.forEach((c, i) => Object.assign(c, {dist: 0.5 - (i + 1) * 0.0008, wave: i % 3 !== 1}));
+  const waved = W.cars.filter(c => c.wave);
+  while (W.t < 5120) {
+    stepRace(W, 0.1, host);
+    const fell = waved.find(c => !c.wave && !c.pit && !c.hold && !c.dnf && back(c) < 0.5);
+    if (fell) throw new Error(`#${fell.num} went past the safety car and fell back behind it`);
+  }
+  if (waved.some(c => c.wave && !c.dnf)) throw new Error('Waved cars that never get past the safety car');
 }
 
 /** A faster car stays behind a rival until its luck comes, lapping costs both cars time, and AI teams do not all run alike. */
