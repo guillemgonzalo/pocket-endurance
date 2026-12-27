@@ -51,7 +51,8 @@ function checkLines() {
 /** Every car once round the track in one go, at its class's pace: no jumps in place or heading, on the asphalt, on time.
     The classes start mixed up, so they lap each other all the way, and no car may go through another. */
 function lapOf() {
-  const {cars, R, placeCars, VIS, lineOf, arcAt} = window.PE,
+  const {cars, R, placeCars, VIS, lineOf, arcAt, VC, TVS, aimTV, cam} = window.PE,
+    tv = {tv: VC.tv, zoom: VC.tvs[0].zoom}, // the broadcast must keep your car in the picture
     base = {GTP: 108.5, LMP2: 111.5, 'GTD PRO': 122, GTD: 122},
     worst = {jump: 0, turn: 0, off: 0, late: 0, through: 0},
     // units, degrees a second from one frame to the next, units, seconds, units inside another car (they are 1.2 wide)
@@ -78,9 +79,28 @@ function lapOf() {
     Object.assign(c, {pit: 0, stop: null, in: false, dnf: false, dist: ((i * 7919) % cars.length) / cars.length})
   );
   VIS.clear();
+  VC.tv = 0;
+  VC.tvs[0].zoom = 1;
+  const me = cars.find(({c}) => c.me);
+  let on = -1,
+    cut = -999,
+    cuts = 0,
+    quick = 0,
+    lost = 0;
   for (let s = 0; s < 125 * 60; s++) {
     for (const {c} of cars) c.dist = (c.dist + dt / base[c.cls] + 1) % 1;
-    placeCars(dt);
+    aimTV(placeCars(dt), dt);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    const at = me.g.position.clone().project(cam),
+      tower = TVS.findIndex(c => c.x === cam.position.x && c.z === cam.position.z);
+    if (s > 300 && !(Math.abs(at.x) < 0.9 && Math.abs(at.y) < 0.9 && at.z < 1)) lost++;
+    if (tower !== on) {
+      if (s - cut < 120) quick++;
+      cuts++;
+      if (s) cut = s; // the first one may still be a tower from before
+      on = tower;
+    }
     for (const {c, g} of cars) {
       const {x, z} = g.position,
         h = -g.rotation.y,
@@ -102,9 +122,14 @@ function lapOf() {
   cars.forEach(({c}, i) => Object.assign(c, kept[i]));
   R.t = t;
   VIS.clear();
-  return Object.keys(limit)
+  VC.tv = tv.tv;
+  VC.tvs[0].zoom = tv.zoom;
+  const bad = Object.keys(limit)
     .filter(k => worst[k] > limit[k])
     .map(k => `${k} ${worst[k].toFixed(2)}, over ${limit[k]}`);
+  if (lost || quick || cuts < TVS.length / 3)
+    bad.push(`TV: your car out of the picture ${lost} frames, ${cuts} cuts, ${quick} of them within 2 s`);
+  return bad;
 }
 
 /* Yellow flag: a mixed pack running two by two falls in line within 25 s, then does a lap with nobody beside anybody.
@@ -358,6 +383,66 @@ async function newGame() {
   if (await pg.locator('#upd').isVisible()) errs.push('the update notice comes back after OK');
 }
 
+/** Every camera's place as the game saves it (it does when the page hides), rounded. */
+const cams = pg =>
+  pg.evaluate(() => {
+    dispatchEvent(new Event('pagehide'));
+    const c = JSON.parse(localStorage.getItem('pe-cam'));
+    return Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v.map(n => +n.toFixed(2)).join()]));
+  });
+/** Fails when a camera is not where it was left, but for those named in `but`. */
+function same(was, now, when, but = []) {
+  for (const k in was)
+    if (!but.includes(k) && was[k] !== now[k]) errs.push(`camera ${k} moved ${when}: ${was[k]} -> ${now[k]}`);
+}
+/** Turns and zooms the camera on screen, with the mouse. */
+async function turn(pg) {
+  await pg.mouse.move(250, 200);
+  await pg.mouse.down();
+  await pg.mouse.move(280, 215, {steps: 3});
+  await pg.mouse.up();
+  await pg.mouse.wheel(0, -120);
+  await pg.waitForTimeout(200);
+}
+/** Cameras stay where they are left, also after a reload; only their reset button puts them back. */
+async function cameras() {
+  const pg = await open(SAVE);
+  await pg.evaluate("Object.assign(PE.G, {phase: 'arrived', view: 'track'}); PE.tickWeekend(); PE.renderAll()");
+  await pg.waitForFunction("document.getElementById('load').hidden", null, {timeout: 30000}); // it takes the mouse
+  const first = await cams(pg),
+    views = ['aerial', 'chase', 'tv', 'tv']; // turning the broadcast takes its tower; TV again: the next one
+  for (const k of views) {
+    await click(pg, `[data-vm=${k}]`);
+    await turn(pg);
+  }
+  const was = await cams(pg);
+  for (const k of ['aerial', 'chase']) if (was[k] === first[k]) errs.push(`camera ${k} does not turn`);
+  const turned = Object.keys(was).filter(k => /^tv\d/.test(k) && was[k] !== first[k]);
+  if (turned.length !== 2) errs.push(`2 TV towers turned, but these changed: ${turned}`);
+  for (const k of ['aerial', 'map', 'chase', 'tv']) await click(pg, `[data-vm=${k}]`);
+  same(was, await cams(pg), 'on picking other views');
+  await pg.evaluate("PE.G.view = 'globe'; PE.renderAll()");
+  await turn(pg);
+  const all = await cams(pg);
+  if (all.globe === was.globe) errs.push('the globe does not turn');
+  await pg.reload();
+  await pg.waitForFunction('window.PE');
+  await pg.waitForTimeout(500);
+  same(all, await cams(pg), 'on reloading');
+  await pg.evaluate("PE.G.view = 'track'; PE.renderAll()");
+  await click(pg, '[data-vm=aerial]');
+  await click(pg, '#vmenu [data-reset]');
+  const back = await cams(pg);
+  if (back.aerial !== first.aerial) errs.push('reset does not put AERIAL back');
+  same(all, back, 'on resetting AERIAL', ['aerial', 'view']);
+  // saved numbers that make no sense: the first framing
+  await pg.addInitScript(() => localStorage.setItem('pe-cam', '{"chase":[0,99,null,1],"tv":[500],"globe":"x"}'));
+  await pg.reload();
+  await pg.waitForFunction('window.PE');
+  const fresh = await cams(pg);
+  for (const k of ['chase', 'tv', 'tv0']) if (fresh[k] !== first[k]) errs.push(`camera ${k} starts at a bad place`);
+}
+
 /** The globe, zooming in until its tiles load. */
 async function globe() {
   const pg = await open(SAVE);
@@ -378,6 +463,16 @@ async function city() {
   // the map itself, to the horizon (the loading screen is not up yet on the first frame)
   await pg.waitForFunction("PE.siteReady() && document.getElementById('load').hidden", null, {timeout: 120000});
   await shot(pg, '2-site');
+  const site = Object.keys(await cams(pg)).find(k => k.startsWith('site:')),
+    first = (await cams(pg))[site];
+  await turn(pg);
+  const was = await cams(pg);
+  if (was[site] === first) errs.push('the city map does not turn');
+  await pg.reload();
+  await pg.waitForFunction('window.PE');
+  await pg.evaluate("PE.G.view = 'globe'; PE.G.step = 'base'; PE.G.site = true; PE.renderAll()");
+  await pg.waitForFunction('PE.siteReady()', null, {timeout: 120000});
+  same({[site]: was[site]}, await cams(pg), 'on reloading');
   await pg.evaluate("PE.G.step = 'class'; PE.G.site = false; PE.renderAll()");
   await click(pg, '[data-ib=menu]');
   await pg.waitForTimeout(300);
@@ -400,7 +495,7 @@ async function weekend() {
     await shot(pg, `3-${k}`);
     if (k !== 'map') await click(pg, '[data-reset]');
   }
-  for (let i = await pg.evaluate('PE.TVS.length'); i--;) {
+  for (let i = await pg.evaluate('PE.TVS.length + 2'); i--;) {
     await click(pg, '[data-vm=tv]');
     await pg.waitForTimeout(300);
   }
@@ -414,7 +509,7 @@ async function weekend() {
 try {
   // each on its own page, all at once
   await Promise.all(
-    [newGame, globe, city, weekend].map(async part => {
+    [newGame, globe, city, cameras, weekend].map(async part => {
       const t = Date.now();
       await part().catch(e => errs.push(`${part.name}: ${e.message}`)); // the others still get to finish
       console.log(`${part.name} ${((Date.now() - t) / 1000).toFixed(1)} s`);

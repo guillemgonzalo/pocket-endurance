@@ -22,9 +22,10 @@ import {
 } from './data';
 import {G, hm, intro, showroom, persist, save} from './save';
 import {garageDrag, garageZoom} from './garage';
-import {siteDrag, siteHover, sitePick, siteTurn, siteView, siteZoom} from './site';
+import {resetSite, siteDrag, siteHover, sitePick, siteTurn, siteView, siteZoom} from './site';
 import {TER, cam, gcam, globe, renderer, rnd} from './track';
-import {VC, viewOffset} from './main';
+import {TV_ZOOM, VC, holdTV, tvOf, viewOffset} from './main';
+import {TURN, keep, kept} from './cams';
 /* ================= 3D: world map (globe) =================
    Imagery: NASA Blue Marble (web/public/earth.jpg + tiles web/public/earth/). Coastlines and borders: Natural Earth 1:50m (web/public/world.js). Airports: OurAirports (web/public/airports.js).
    Level of detail: as you zoom in, tier 1 and 2 airports and more labels appear (those that don't overlap). */
@@ -332,6 +333,7 @@ function roadGeom(b: Base) {
     });
 }
 export function buildRoute(recenter = true) {
+  if (recenter) flyKey = '';
   const b: LatLon & {geom?: number[][]} = save.base || SEB,
     v1 = ll(b.lat, b.lon).normalize(),
     v2 = ll(SEB.lat, SEB.lon).normalize(),
@@ -454,7 +456,8 @@ function zoomBy(f: number, x: number, y: number) {
     faceGlobe(la + a[0] - b[0], lo + ((a[1] - b[1] + 540) % 360) - 180);
   } else if (G.cam === 'aerial') {
     VC.ah = clampN(VC.ah / f, 60, AMAX);
-  } else if (G.cam === 'tv') VC.fov = clampN(VC.fov / f, 8, 60);
+  } else if (G.cam === 'tv')
+    tvOf().zoom = clampN(tvOf().zoom / f, tvOf().own ? TV_ZOOM[0] : 0.3, tvOf().own ? 2 : TV_ZOOM[1]);
   else VC.dist = clampN(VC.dist / f, 3, 400);
 }
 $('gl').addEventListener('pointerdown', (e: PointerEvent) => {
@@ -519,10 +522,14 @@ addEventListener('pointermove', e => {
       VC.apitch = clampN(VC.apitch + dy * 0.006, 0.12, 1.5);
     } // left button: orbit
     else if (G.cam === 'tv') {
-      VC.tvYaw += (dx * 0.003 * VC.fov) / 30;
-      VC.tvPitch = clampN(VC.tvPitch - (dy * 0.003 * VC.fov) / 30, -0.8, 0.6);
+      if (!tvOf().own && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6) return; // a click is not a turn
+      const t = holdTV();
+      t.yaw += dx * 0.003 * t.zoom;
+      t.pitch = clampN(t.pitch - dy * 0.003 * t.zoom, -0.8, 0.6);
     } else {
-      VC.yaw += dx * 0.008;
+      VC.yaw += VC.spin + dx * 0.008;
+      VC.spin = 0;
+      VC.own = true;
       VC.pitch = clampN(VC.pitch + dy * 0.006, 0.05, 1.45);
     }
     return;
@@ -557,8 +564,15 @@ function centerLatLon(): [number, number] {
 /* "Map layers" panel and zoom, bottom left */
 export function renderMapUI() {
   const ui = $('mapui');
-  ui.hidden = G.view !== 'globe' || showroom() || siteView();
+  ui.hidden = G.view !== 'globe' || showroom();
   if (ui.hidden) return;
+  const reset = `<button class="lb" data-reset aria-label="Reset camera" title="Reset camera">${ICON.reset}</button>`;
+  if (siteView()) {
+    // the 3D maps: only the way back to the first framing
+    ui.innerHTML = `<div class="mbar">${reset}</div>`;
+    ui.querySelector('[data-reset]').onclick = resetSite;
+    return;
+  }
   const seg = (key: string, opts: string[][]) =>
     `<div class="lrow">${opts.map(([v, t]) => `<button class="${MAP[key] === v ? 'on' : ''}" data-set="${key}" data-v="${v}" aria-pressed="${MAP[key] === v}">${t}</button>`).join('')}</div>`;
   const tog = (k: string) =>
@@ -576,7 +590,7 @@ export function renderMapUI() {
     </div>`
       : '') +
     `<div class="mbar"><button class="lb ${mapView.open ? 'on' : ''}" data-open aria-label="Map layers" aria-expanded="${mapView.open}">${ICON.layers}</button>
-      <button class="zb" data-zoom="1.6" aria-label="Zoom in">+</button><button class="zb" data-zoom="0.625" aria-label="Zoom out">−</button><span class="coords" id="coords"></span></div>`;
+      <button class="zb" data-zoom="1.6" aria-label="Zoom in">+</button><button class="zb" data-zoom="0.625" aria-label="Zoom out">−</button>${reset}<span class="coords" id="coords"></span></div>`;
   ui.querySelectorAll('[data-set]').forEach(
     (b: HTMLElement) =>
       (b.onclick = () => {
@@ -600,6 +614,7 @@ export function renderMapUI() {
   ui.querySelectorAll('[data-zoom]').forEach(
     (b: HTMLElement) => (b.onclick = () => setZoom(mapView.zoom * Number(b.dataset.zoom)))
   );
+  ui.querySelector('[data-reset]').onclick = resetGlobe;
   ui.querySelector('[data-open]').onclick = () => {
     mapView.open = !mapView.open;
     renderMapUI();
@@ -784,13 +799,41 @@ function infoCard(screen: (v: THREE.Vector3) => number[] | null, out: string[]) 
   out.push(`<div class="ginfo" style="left:${s[0]}px;top:${s[1]}px">${rows.join('<br>')}</div>`);
 }
 /** Transport step: when the part changes the globe glides to frame its leg (start to end; Mode: the whole trip).
-    A drag or the wheel stops it. */
+    A drag or the wheel stops it. flyKey = the leg framed last: coming back to it, the globe stays where it was left
+    ('' = frame it again, null = back from a reload: the leg on screen counts as framed). */
 let fly: {lat: number; lon: number; z: number} | null = null,
+  flyKey: string | null = '';
+export function keepGlobe() {
+  keep('globe', fly ? [fly.lat, fly.lon, fly.z] : [...centerLatLon(), mapView.zoom]);
+}
+export function restoreGlobe() {
+  const c = kept('globe', [[-90, 90], TURN, [1, 1e6]]);
+  if (!c) return;
+  faceGlobe(c[0], c[1]);
+  setZoom(c[2]);
+  flyKey = null;
+}
+/** The globe on a place, whatever the player was looking at. */
+export function goTo(lat: number, lon: number) {
+  fly = null;
   flyKey = '';
+  faceGlobe(lat, lon);
+}
+/** Back to the first framing: the leg on the Transport step, else the whole globe on the route. */
+function resetGlobe() {
+  fly = null;
+  if (G.phase === 'paddock' && G.step === 'transport') return void (flyKey = '');
+  buildRoute();
+  setZoom(1);
+}
 function legFrame(dt: number) {
   const b = save.base;
-  if (G.phase !== 'paddock' || G.step !== 'transport' || !b) return void (flyKey = '');
-  const k = `${G.mode}:${G.leg}:${apFrom(b)}:${apTo()}`;
+  if (G.phase !== 'paddock' || G.step !== 'transport' || !b) {
+    flyKey ??= '';
+    return;
+  }
+  const k = `${b.n}:${G.mode}:${G.leg}:${apFrom(b)}:${apTo()}`;
+  flyKey ??= k;
   if (k !== flyKey) {
     flyKey = k;
     const [f, t] = G.mode && G.leg >= 0 ? legEnds(b, G.mode, G.leg) : [b.site || b, SEB],

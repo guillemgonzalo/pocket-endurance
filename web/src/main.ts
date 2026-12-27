@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './update';
 import {revive} from './race';
+import {TURN, keep, kept, storeCams} from './cams';
 import {$, DRIVERS, ICON, PRESETS, RACE, STEPS, plan} from './data';
 import {
   G,
@@ -25,7 +26,12 @@ import {
   N,
   PTS,
   SUN_DIR,
+  TER,
   TVS,
+  TV_REACH,
+  sees,
+  shotAt,
+  smooth,
   buildCars,
   cam,
   carObjs,
@@ -50,13 +56,26 @@ import {
 } from './track';
 import {lightUp, yours} from './crowd';
 import {crews, pits, yards} from './pitcrew';
-import {AMAX, buildMap, clampN, drag, drawRoute, earthReady, frameGlobe, paintEarth, renderMapUI} from './globe';
+import {
+  AMAX,
+  buildMap,
+  clampN,
+  drag,
+  drawRoute,
+  earthReady,
+  frameGlobe,
+  keepGlobe,
+  paintEarth,
+  renderMapUI,
+  restoreGlobe
+} from './globe';
 import {frameGarage, garageReady} from './garage'; // after track and globe: it uses their renderer
 import {
   O,
   cars as traffic,
   chunks,
   frameSite,
+  keepSite,
   siteReady,
   siteSpot,
   siteView,
@@ -77,23 +96,97 @@ track.add(wetSky.drops);
 let wet = 0; // how hard it rains on the circuit (0-1), easing in and out
 const skyRain = new THREE.Color(0x7b8794),
   tmpC = new THREE.Color();
+/** Each view's first framing. */
+const CHASE0 = {yaw: 0, pitch: 0.32, dist: 20, spin: 0, own: false},
+  AERIAL0 = {ax: 0, az: 0, ah: 1150, ayaw: Math.PI / 2, apitch: 0.95},
+  TV0 = {yaw: 0, pitch: 0, zoom: 1, own: false};
+export const TV_ZOOM = [0.05, 4];
+/** The circuit's cameras, where the player left them. spin: how far CHASE has turned by itself off the race, until the
+    player turns it (own). tv: 0 = the broadcast, cutting from tower to tower with your car; n = always tower n, which
+    follows your car when it goes by, until the player turns it (own): then it stays there. */
 export const VC = {
     tv: 0,
-    tvYaw: 0,
-    tvPitch: 0,
-    fov: 30,
-    yaw: 0,
-    pitch: 0.32,
-    dist: 20,
-    ax: 0,
-    az: 0,
-    ah: 1150,
-    ayaw: Math.PI / 2,
-    apitch: 0.95,
-    cx: 0,
-    cz: 0
+    tvs: [TV0, ...TVS].map(() => ({...TV0})),
+    ...CHASE0,
+    ...AERIAL0
   },
   tmpV = new THREE.Vector3();
+export const tvOf = () => VC.tvs[VC.tv];
+/** The TV picture: tower, aim, field of view (degrees), whether it follows the car and for how long (s) it has been on
+    this tower and following or not; off: what is left of the last aim, so that it turns to the new one in a second. */
+const pic = {i: -1, a: 0, p: 0, f: 30, on: false, shot: 0, t: 0, off: [0, 0, 0]};
+const turnTo = (a: number) => a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
+/** Points the TV camera at the car at `me`, or where the player left it. */
+function aimTV(me: {x: number; z: number; h: number}, dt: number) {
+  const o = tvOf();
+  pic.shot += dt;
+  pic.t += dt;
+  const i = VC.tv ? VC.tv - 1 : pic.i < 0 || pic.shot > 2 ? shotAt(me.x, me.z) : pic.i,
+    s = TVS[i],
+    cut = i !== pic.i,
+    d = Math.hypot(me.x - s.x, me.z - s.z),
+    on = !o.own && (!VC.tv || (cut || pic.t > 1 ? d < TV_REACH * (pic.on ? 1.15 : 1) && sees(s, me.x, me.z) : pic.on)),
+    x = me.x + Math.cos(me.h) * 1.5, // a little ahead of the car
+    z = me.z + Math.sin(me.h) * 1.5;
+  const a = on ? Math.atan2(z - s.z, x - s.x) : s.yaw + o.yaw,
+    p = on ? Math.atan2(groundY(me.x, me.z) + 0.6 - s.y, d) : s.pitch + o.pitch,
+    f = clampN((on ? (2 * Math.atan(5.5 / d) * 180) / Math.PI : 30) * o.zoom, 1.5, 60); // 11 units tall at the car
+  if (cut || o.own) pic.off = [0, 0, 0];
+  else if (on !== pic.on) pic.off = [turnTo(pic.a - a), pic.p - p, Math.log(pic.f / f)];
+  if (cut) pic.shot = 0;
+  if (cut || on !== pic.on) pic.t = 0;
+  const left = 1 - smooth(Math.min(1, pic.t));
+  Object.assign(pic, {
+    i,
+    on,
+    a: a + pic.off[0] * left,
+    p: p + pic.off[1] * left,
+    f: f * Math.exp(pic.off[2] * left)
+  });
+  cam.position.set(s.x, s.y, s.z);
+  cam.lookAt(s.x + Math.cos(pic.p) * Math.cos(pic.a), s.y + Math.sin(pic.p), s.z + Math.cos(pic.p) * Math.sin(pic.a));
+  cam.fov = pic.f;
+}
+/** The player takes the tower on screen: from now on it stays where they leave it. */
+export function holdTV() {
+  if (!tvOf().own && pic.i >= 0) {
+    const s = TVS[pic.i];
+    VC.tv = pic.i + 1;
+    Object.assign(tvOf(), {yaw: turnTo(pic.a - s.yaw), pitch: pic.p - s.pitch, zoom: pic.f / 30, own: true});
+    renderVM();
+  }
+  return tvOf();
+}
+const VIEWS = ['map', 'aerial', 'chase', 'tv'];
+function keepCams() {
+  keep('view', [VIEWS.indexOf(G.cam)]);
+  keep('chase', [VC.yaw, VC.pitch, VC.dist, +VC.own]);
+  keep('aerial', [VC.ax, VC.az, VC.ah, VC.ayaw, VC.apitch]);
+  keep('tv', [VC.tv]);
+  // with its tower: a framing from a tower that has moved since is no use
+  VC.tvs.forEach((c, i) => keep(`tv${i}`, [TVS[i - 1]?.x ?? 0, TVS[i - 1]?.z ?? 0, c.yaw, c.pitch, c.zoom, +c.own]));
+  keepGlobe();
+  keepSite();
+  storeCams();
+}
+/** Puts them back; true when the view itself was saved. */
+function restoreCams() {
+  const far = [-TER.far, TER.far],
+    c = kept('chase', [TURN, [0.05, 1.45], [3, 400], [0, 1]]),
+    a = kept('aerial', [far, far, [60, AMAX], TURN, [0.12, 1.5]]),
+    v = kept('view', [[0, VIEWS.length - 1]]);
+  if (c) Object.assign(VC, {yaw: c[0], pitch: c[1], dist: c[2], own: !!c[3]});
+  if (a) Object.assign(VC, {ax: a[0], az: a[1], ah: a[2], ayaw: a[3], apitch: a[4]});
+  VC.tv = kept('tv', [[0, TVS.length]])?.[0]! | 0;
+  VC.tvs.forEach((o, i) => {
+    const near = (n = 0) => [n - 1, n + 1],
+      t = kept(`tv${i}`, [near(TVS[i - 1]?.x), near(TVS[i - 1]?.z), TURN, [-0.8, 0.6], TV_ZOOM, [0, 1]]);
+    if (t) Object.assign(o, {yaw: t[2], pitch: t[3], zoom: t[4], own: !!t[5]});
+  });
+  restoreGlobe();
+  if (v) G.cam = VIEWS[v[0]] || G.cam;
+  return !!v;
+}
 let planT = 0; // circuit camera
 {
   let sx = 0,
@@ -102,8 +195,8 @@ let planT = 0; // circuit camera
     sx += p.x;
     sz += p.z;
   }
-  VC.ax = VC.cx = sx / N;
-  VC.az = VC.cz = sz / N;
+  VC.ax = AERIAL0.ax = sx / N;
+  VC.az = AERIAL0.az = sz / N;
 }
 let lastF = performance.now(),
   uiT = 0,
@@ -185,9 +278,10 @@ function frame(now: number) {
     let n = 0;
     while (R.t < target - 1e-6 && !R.done && n++ < 400) step(Math.min(10, target - R.t));
   }
-  if (now - saveT > 5000 && (G.phase === 'race' || G.phase === 'trip')) {
+  if (now - saveT > 5000) {
     saveT = now;
-    persistState();
+    keepCams();
+    if (G.phase === 'race' || G.phase === 'trip') persistState();
   }
   if (G.phase === 'trip') tickTrip(dt);
   if (G.phase === 'arrived') tickWeekend();
@@ -226,16 +320,13 @@ function frame(now: number) {
       else cam.position.lerp(want, drag ? 0.5 : 0.2);
       cam.lookAt(VC.ax, 0, VC.az);
     } else if (G.cam === 'tv') {
-      // fixed camera on a tower outside the corner; left = turn the camera, wheel = zoom
-      const s = TVS[VC.tv % TVS.length],
-        a = s.yaw + VC.tvYaw,
-        p = s.pitch + VC.tvPitch;
-      cam.position.set(s.x, s.y, s.z);
-      cam.lookAt(s.x + Math.cos(p) * Math.cos(a), s.y + Math.sin(p), s.z + Math.cos(p) * Math.sin(a));
+      aimTV(me, dt);
     } else {
       // chase: behind the car; drag = orbit, wheel = distance. In the paddock it rotates by itself
-      if (G.phase !== 'race' && !drag) VC.yaw += dt * 0.05;
-      const a = me.h + Math.PI + VC.yaw,
+      // until the player turns it
+      if (G.phase === 'race') VC.spin = 0;
+      else if (!VC.own && !drag) VC.spin += dt * 0.05;
+      const a = me.h + Math.PI + VC.yaw + VC.spin,
         d = VC.dist,
         up = Math.min(1, 0.4 + d * 0.03), // aim: the middle of the car up close
         go = Math.max(0, 1 - d / 20), // up close the camera goes with the car: trailing it would undo the zoom
@@ -257,7 +348,7 @@ function frame(now: number) {
         $('plan').innerHTML = G.ring ? ringSVG(R ? R.cars : preview) : miniSVG(R ? R.cars : preview, true);
       }
     } else {
-      cam.fov = G.cam === 'tv' ? VC.fov : 55;
+      if (G.cam !== 'tv') cam.fov = 55;
       viewOffset(cam);
       fitSun();
       wet = clampN(wet + (R && raining(R.t) ? dt : -dt) / 2, 0, 1);
@@ -338,7 +429,7 @@ export function renderVM() {
       ['map', 'MAP'],
       ['aerial', 'AERIAL'],
       ['chase', 'CHASE'],
-      ['tv', G.cam === 'tv' ? `TV ${(VC.tv % TVS.length) + 1}/${TVS.length}` : 'TV']
+      ['tv', G.cam === 'tv' ? (VC.tv ? `TV ${VC.tv}/${TVS.length}` : 'TV AUTO') : 'TV']
     ]
       .map(([k, t]) => `<button data-vm="${k}" class="${G.cam === k ? 'on' : ''}">${t}</button>`)
       .join('') +
@@ -348,15 +439,8 @@ export function renderVM() {
   const rs = vm.querySelector('[data-reset]');
   if (rs)
     rs.onclick = () =>
-      // puts the current camera back to its initial framing
-      Object.assign(
-        VC,
-        G.cam === 'aerial'
-          ? {ax: VC.cx, az: VC.cz, ah: 1150, ayaw: Math.PI / 2, apitch: 0.95}
-          : G.cam === 'tv'
-            ? {tvYaw: 0, tvPitch: 0, fov: 30}
-            : {yaw: 0, pitch: 0.32, dist: 20}
-      );
+      // puts the current camera back to its first framing: nothing else does
+      G.cam === 'tv' ? Object.assign(tvOf(), TV0) : Object.assign(VC, G.cam === 'aerial' ? AERIAL0 : CHASE0);
   vm.querySelectorAll('[data-ring]').forEach(
     (b: HTMLElement) =>
       (b.onclick = () => {
@@ -368,17 +452,10 @@ export function renderVM() {
   vm.querySelectorAll('[data-vm]').forEach(
     (b: HTMLElement) =>
       (b.onclick = () => {
-        // AERIAL re-centres the circuit; TV again = next camera
+        // TV again = next camera; after the last, the broadcast
         const k = b.dataset.vm!;
-        if (k === 'tv') {
-          if (G.cam === 'tv') VC.tv++;
-          Object.assign(VC, {tvYaw: 0, tvPitch: 0, fov: 30});
-        }
+        if (k === 'tv' && G.cam === 'tv') VC.tv = (VC.tv + 1) % VC.tvs.length;
         G.cam = k;
-        if (k === 'aerial') {
-          VC.ax = VC.cx;
-          VC.az = VC.cz;
-        }
         renderVM();
         if (G.phase === 'race') renderRaceUI(); // MINI hides in MAP
       })
@@ -396,7 +473,7 @@ export function renderAll() {
     renderTL();
   }
 }
-function restore() {
+function restore(viewed: boolean) {
   let st: any = null;
   try {
     st = JSON.parse(localStorage.getItem('pe-state') || 'null');
@@ -458,7 +535,7 @@ function restore() {
     R.me = R.cars.find(c => c.me)!;
     revive(R);
     G.phase = 'results';
-    G.cam = 'aerial';
+    if (!viewed) G.cam = 'aerial';
   } else if ((g.phase === 'trip' || g.phase === 'arrived') && g.trip && G.trans) {
     G.trip = g.trip;
     G.phase = g.phase;
@@ -487,7 +564,10 @@ $('tags').addEventListener('pointerdown', (e: PointerEvent) => {
   const t = (e.target as Element).closest<HTMLElement>('[data-ci]');
   if (t) markBase(Number(t.dataset.ci), false);
 });
-addEventListener('pagehide', persistState);
+addEventListener('pagehide', () => {
+  persistState();
+  keepCams();
+});
 addEventListener('pe-road', () => {
   // a road route came in: its real km change the transport's prices
   if (G.phase === 'paddock' && G.step === 'transport') {
@@ -496,12 +576,14 @@ addEventListener('pe-road', () => {
   }
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) persistState();
+  if (!document.hidden) return;
+  persistState();
+  keepCams();
 });
 resize();
 paintEarth();
 buildMap();
-restore();
+restore(restoreCams());
 if (G.phase === 'paddock' || G.phase === 'trip') G.view = 'globe';
 buildCars();
 renderAll();
@@ -511,6 +593,8 @@ window.PE = {
   save,
   VC,
   TVS,
+  aimTV,
+  cam,
   placeCars,
   VIS,
   crews,

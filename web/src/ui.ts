@@ -92,7 +92,7 @@ import {
   toPaddock
 } from './sim';
 import {GFX, PTS, TRACK, paintPlayer, pitNow, trackPoint2D, setGfx} from './track';
-import {buildRoute, faceGlobe, raceOn} from './globe';
+import {buildRoute, goTo, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
 import {BRONZE_MIN, bronzeTime, forecast, fuelLaps, rivals, setOrder, stintLaps, type Car, type Order} from './race';
 import {LEARN_H, PACES, PREP, QUALI, SC_LAP, SESSIONS, SC_SAVE, TYRES, tyresOf} from './rules';
@@ -864,7 +864,7 @@ function bindPicker() {
 export function markBase(i: number, recenter = true) {
   if (i === G.cand) return chooseBase();
   G.cand = i;
-  if (recenter) faceGlobe(CITIES.c[i][2], CITIES.c[i][3]);
+  if (recenter) goTo(CITIES.c[i][2], CITIES.c[i][3]);
   renderAll();
 }
 /** The marked city becomes the base, and its 3D map opens. */

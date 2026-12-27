@@ -1,4 +1,6 @@
 [
+  {"v": "2026-12-27.9", "changes": ["The TV view follows your car like a broadcast, cutting from camera to camera", "Press TV again to stay on one camera; turn it and it stays where you leave it"]},
+  {"v": "2026-12-27.8", "changes": ["Every camera stays where you leave it (circuit, globe and 3D maps), also after closing the game", "New button on the globe and the 3D maps to put the camera back"]},
   {"v": "2026-12-27.7", "changes": ["GTD and GTD PRO cars now perform the same: only the drivers make the difference"]},
   {"v": "2026-12-27.6", "changes": ["During a pit stop someone cleans the front of the car: air intakes, headlights and windscreen"]},
   {"v": "2026-12-27.5", "changes": ["Pit stalls now run along the whole pit wall, about 8.5 m apart: cars drive in and out without going through their neighbours"]},

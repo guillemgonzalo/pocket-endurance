@@ -572,8 +572,77 @@ track.add(
   sf.position.set(PTS[0].x, 0.4, PTS[0].z);
   track.add(sf); // the width (local x axis) crosses the track along the normal
 }
-// fixed TV cameras, placed like a broadcast: platforms outside the 6 tightest corners (≈ 55 m from the track),
-// finish line from the grandstand side (opposite the pits) and pit entry/exit from the wall, between pit lane and track; 8 units (≈ 13 m) high
+// TV cameras on towers, placed like a broadcast: platforms outside the 6 tightest corners (≈ 55 m from the track),
+// finish line from the grandstand side (opposite the pits) and pit entry/exit from the wall, between pit lane and track; more along the lap until some tower sees every bit of it
+// from TV_REACH units or less; 8 units (≈ 13 m) high
+export const TV_REACH = 140,
+  LOOK = 10; // track points between two places the cameras are planned for
+const inPoly = (x: number, z: number, q: number[]) => {
+    let o = false;
+    for (let a = 0, b = q.length - 2; a < q.length; b = a, a += 2)
+      if (q[a + 1] > z !== q[b + 1] > z && x < ((q[b] - q[a]) * (z - q[a + 1])) / (q[b + 1] - q[a + 1]) + q[a]) o = !o;
+    return o;
+  },
+  UNIT = 1 / TER.scale, // a metre
+  /** The plan of a box: centre, heading, length and width. */
+  plan = (x: number, z: number, a: number, l: number, w: number) => {
+    const u = [Math.cos(a) * l * 0.5, Math.sin(a) * l * 0.5],
+      v = [-Math.sin(a) * w * 0.5, Math.cos(a) * w * 0.5];
+    return [
+      [1, 1],
+      [1, -1],
+      [-1, -1],
+      [-1, 1]
+    ].flatMap(([s, t]) => [x + u[0] * s + v[0] * t, z + u[1] * s + v[1] * t]);
+  },
+  // what hides a car, with its height, plan and the circle around it: buildings, grandstands with their people, and the
+  // ramps of the bridges (a deck only hides it for a moment)
+  BLOCKS = [
+    ...(TER.buildings as [number, unknown, number[]][]).map(([h, , q]) => ({h, q})),
+    ...(TER.rows as number[]).map((l, i) => {
+      const [x, z, a] = TER.stands.slice(3 * i);
+      return {h: 6.5 * UNIT, q: plan(x, z, a, l, 8 * UNIT)};
+    }),
+    ...(TER.bridges as [number, number, number, number[]][]).flatMap(([w, from, to, r]) =>
+      Array.from({length: r.length / 3 - 1}, (_, i) => i)
+        .filter(i => i < from || i >= to)
+        .map(i => {
+          const [x, z, h, x2, z2, h2] = r.slice(3 * i, 3 * i + 6);
+          return {
+            h: Math.max(h, h2) + 1.3 * UNIT,
+            q: plan((x + x2) / 2, (z + z2) / 2, Math.atan2(z2 - z, x2 - x), Math.hypot(x2 - x, z2 - z) + 0.5, w + 0.3)
+          };
+        })
+    )
+  ].map(({h, q}) => {
+    const xs = q.filter((_, i) => i % 2 === 0),
+      zs = q.filter((_, i) => i % 2),
+      x = (Math.min(...xs) + Math.max(...xs)) / 2,
+      z = (Math.min(...zs) + Math.max(...zs)) / 2;
+    return {h, q, x, z, r: Math.max(...xs.map((a, i) => Math.hypot(a - x, zs[i] - z)))};
+  });
+/** Plan distance from a place to a camera's line of sight to (tx, tz). */
+const segD = (x: number, z: number, c: XZ, tx: number, tz: number) => {
+  const vx = tx - c.x,
+    vz = tz - c.z,
+    u = Math.min(1, Math.max(0, ((x - c.x) * vx + (z - c.z) * vz) / (vx * vx + vz * vz || 1)));
+  return Math.hypot(x - c.x - vx * u, z - c.z - vz * u);
+};
+/** Whether no building hides (tx, tz) from a tower; air: units to keep over the roofs. */
+export function sees(c: XZ & {y: number}, tx: number, tz: number, air = 0) {
+  const near = BLOCKS.filter(b => segD(b.x, b.z, c, tx, tz) < b.r),
+    n = near.length && Math.ceil(Math.hypot(tx - c.x, tz - c.z) / 3), // a sample every ~3 units
+    ty = groundY(tx, tz) + 1;
+  for (let s = 1; s < n; s++) {
+    const t = s / n,
+      x = c.x + (tx - c.x) * t,
+      z = c.z + (tz - c.z) * t,
+      y = c.y + (ty - c.y) * t;
+    if (near.some(b => b.h + (air || groundY(x, z)) > y && inPoly(x, z, b.q))) return false;
+  }
+  return true;
+}
+const inReach = (c: TV, p: XZ) => Math.hypot(p.x - c.x, p.z - c.z) < TV_REACH && sees(c, p.x, p.z);
 export const TVS = (() => {
   let cx = 0,
     cz = 0;
@@ -590,28 +659,10 @@ export const TVS = (() => {
     return {i, x, y, z, tx, tz, yaw: Math.atan2(tz - z, tx - x), pitch: Math.atan2(groundY(tx, tz) + 1 - y, d)};
   };
   const side = (p: XZ, nx: number, nz: number) => ((p.x - cx) * nx + (p.z - cz) * nz > 0 ? [nx, nz] : [-nx, -nz]); // normal pointing out of the circuit
-  const inPoly = (x: number, z: number, q: number[]) => {
-    let o = false;
-    for (let a = 0, b = q.length - 2; a < q.length; b = a, a += 2)
-      if (q[a + 1] > z !== q[b + 1] > z && x < ((q[b] - q[a]) * (z - q[a + 1])) / (q[b + 1] - q[a + 1]) + q[a]) o = !o;
-    return o;
-  };
-  const clear = (c: TV) => {
-    // no building blocks the line of sight (samples every ~3 units)
-    const n = Math.ceil(Math.hypot(c.tx - c.x, c.tz - c.z) / 3);
-    for (let s = 1; s < n; s++) {
-      const t = s / n,
-        x = c.x + (c.tx - c.x) * t,
-        z = c.z + (c.tz - c.z) * t,
-        y = c.y + (groundY(c.tx, c.tz) + 1 - c.y) * t;
-      if (TER.buildings.some(([bh, , q]: [number, unknown, number[]]) => bh + 14 > y && inPoly(x, z, q))) return false;
-    }
-    return true;
-  };
   const best = (tx: number, tz: number, dx: number, dz: number, d: number, i: number) => {
     // preferred distance and alternatives
     const cs = [d, d * 0.75, d * 1.4, d * 0.5].map(e => cam(tx, tz, dx, dz, e, i));
-    return cs.find(clear) || cs[0]; // always on its side; if something blocks, closer or further
+    return cs.find(c => sees(c, tx, tz, 14)) || cs[0]; // always on its side; if something blocks, closer or further
   };
   const w = 45,
     k = PTS.map((_, i) => {
@@ -634,6 +685,18 @@ export const TVS = (() => {
       c = PTS[(i + w) % N];
     out.push(best(b.x, b.z, b.x - (a.x + c.x) / 2, b.z - (a.z + c.z) / 2, 35, i)); // outside the apex
   }
+  // the rest of the lap: a tower a little ahead of each bit that none sees
+  for (let i = 0; i < N; i += LOOK) {
+    if (out.some(c => inReach(c, PTS[i]))) continue;
+    const c = [50, 25, 0]
+      .flatMap(a => [1, -1].map(s => ({j: (i + a) % N, s})))
+      .map(({j, s}) => {
+        const [nx, nz] = side(PTS[j], NOR[j].x, NOR[j].z);
+        return best(PTS[j].x, PTS[j].z, nx * s, nz * s, 35, j);
+      })
+      .find(c => inReach(c, PTS[i]) && [...PTS, ...PITL].every(p => Math.hypot(p.x - c.x, p.z - c.z) > 12));
+    if (c) out.push(c);
+  }
   out.sort((a, b) => a.i - b.i);
   const m = PITL.length - 1,
     pit = (p: XZ, f: XZ, i: number) => {
@@ -653,15 +716,39 @@ export const TVS = (() => {
   const [from, to] = TER.garages.map((g: number) => Math.round(g * m)); // where the wall starts and ends
   return [...out, pit(PITL[from], PITL[from + 3], N), pit(PITL[to], PITL[to - 3], N + 1)]; // pit entry and exit at the end
 })();
-/** Plan distance from a place to a TV camera's line of sight. */
-const segD = (x: number, z: number, c: TV) => {
-  const vx = c.tx - c.x,
-    vz = c.tz - c.z,
-    u = Math.min(1, Math.max(0, ((x - c.x) * vx + (z - c.z) * vz) / (vx * vx + vz * vz)));
-  return Math.hypot(x - c.x - vx * u, z - c.z - vz * u);
-};
+/** The broadcast's plan: which tower shows each place of the lap and of the pit lane. A tower keeps the car while it
+ *  sees it, then the picture cuts to the one that will see it for longest. */
+const SHOTS = [PTS, PITL].flatMap(line => {
+  const spots = line.filter((_, i) => i % LOOK === 0 || line === PITL),
+    seen = TVS.map(c => spots.map(p => inReach(c, p)));
+  let on = -1;
+  return spots.map(({x, z}, i) => {
+    if (!seen[on]?.[i]) {
+      const run = seen.map(s => (s.indexOf(false, i) + 1 || s.length + 1) - 1 - i),
+        far = TVS.map(c => Math.hypot(c.x - x, c.z - z));
+      on = Math.max(...run) ? run.indexOf(Math.max(...run)) : far.indexOf(Math.min(...far));
+    }
+    return {x, z, on};
+  });
+});
+/** The tower that shows a car at (x, z). */
+export const shotAt = (x: number, z: number) =>
+  SHOTS.reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a)).on;
 /** Whether something at (x, z) would stand in a TV camera's way. */
-export const inShot = (x: number, z: number) => TVS.some(c => segD(x, z, c) < 9);
+export const inShot = (() => {
+  const CELL = 4,
+    key = (x: number, z: number) => Math.round(x / CELL) * 1e5 + Math.round(z / CELL),
+    way = new Set<number>(); // the ground under every line of sight, 9 units to each side
+  for (const s of [...SHOTS, ...TVS.map((c, on) => ({x: c.tx, z: c.tz, on}))]) {
+    const c = TVS[s.on],
+      n = Math.ceil(Math.hypot(s.x - c.x, s.z - c.z) / CELL);
+    for (let k = 0; k <= n; k++)
+      for (let u = -8; u <= 8; u += CELL)
+        for (let w = -8; w <= 8; w += CELL)
+          if (Math.hypot(u, w) < 9) way.add(key(c.x + ((s.x - c.x) * k) / n + u, c.z + ((s.z - c.z) * k) / n + w));
+  }
+  return (x: number, z: number) => way.has(key(x, z));
+})();
 type P = [number, number, number, number]; // x, z, bottom, top
 /** A builder of plain shapes, all in two meshes: solid parts and see-through wire. */
 export function solids() {
@@ -1144,7 +1231,7 @@ const lerpP = (a: {x: number; z: number; h: number}, b: {x: number; z: number; h
   dh -= Math.round(dh / (2 * Math.PI)) * 2 * Math.PI;
   return {x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u, h: a.h + dh * u};
 };
-const smooth = (u: number) => u * u * (3 - 2 * u);
+export const smooth = (u: number) => u * u * (3 - 2 * u);
 /** A place u units along the pit lane for a car with its garage at `box`: it swings into its stall and out of it, and
     between the track and the lane over MERGE units at each end. lat = where on the track it left the track. */
 function lanePoint(u: number, box: number, lat = ENDS.in.lat) {
