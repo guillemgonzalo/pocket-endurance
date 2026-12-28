@@ -1,4 +1,6 @@
 [
+  {"v": "2026-12-28.31", "changes": ["A car about to be lapped no longer slows down in front of the faster one to make room for a third car"]},
+  {"v": "2026-12-28.30", "changes": ["Blue flags: a car about to be lapped by a faster one less than 2 seconds behind keeps its line and stops defending", "The light panels round the circuit blink blue for it, and your car panel says BLUE FLAG when it is yours"]},
   {"v": "2026-12-28.29", "changes": ["Faster cars run into the back of slower classes less often when lapping them"]},
   {"v": "2026-12-28.28", "changes": ["Cars side by side in a corner no longer slow each other down almost to a stop"]},
   {"v": "2026-12-28.27", "changes": ["The cameras of TV MANUAL stand still: they only move when you move them"]},

@@ -1655,7 +1655,7 @@ function flagPanels() {
       flagLights(now);
       return PANELS.map((_, i) => {
         const [r, g] = [col[3 * i], col[3 * i + 1]];
-        return g < 0.3 ? '' : r > 0.5 ? 'y' : 'g';
+        return col[3 * i + 2] > 0.8 ? 'b' : g < 0.3 ? '' : r > 0.5 ? 'y' : 'g';
       });
     },
     count = (now, f) => lit(now).filter(x => x === f).length;
@@ -1675,6 +1675,31 @@ function flagPanels() {
     at = l.indexOf('y');
   if (l.join('') !== 'yyg' || l[at + 2] !== 'g') bad.push(`a local yellow lights ${l.join('') || 'nothing'}`);
   R.local = [];
+  // the blue one: to a GTD with a GTP less than 2 s behind, on the panel ahead of it
+  const {placeCars, VIS} = window.PE,
+    [slow, fast] = ['GTD', 'GTP'].map(k => cars.find(({c}) => c.cls === k).c),
+    kept = cars.map(({c}) => ({...c}));
+  for (const [behind, wanted] of [
+    [1.6, true],
+    [4, false]
+  ]) {
+    cars.forEach(({c}) =>
+      Object.assign(c, {dnf: true, crash: false, stopped: 0, pit: 0, hold: 0, in: false, wave: false})
+    );
+    Object.assign(slow, {dnf: false, dist: 0.3});
+    Object.assign(fast, {dnf: false, dist: 0.3});
+    VIS.clear();
+    placeCars(1 / 60);
+    const [s, f] = [VIS.get(slow), VIS.get(fast)];
+    f.a = s.a - (behind * f.v * 1.607) / (5917 / (TERRAIN.loop.length / 2));
+    placeCars(1 / 60);
+    const lights = lit(0),
+      next = PANELS.findIndex(p => p.i > s.a);
+    if (!!s.blue !== wanted || f.blue || lights.join('') !== (wanted ? 'b' : '') || (wanted && lights[next] !== 'b'))
+      bad.push(`a GTP ${behind} s behind a GTD: blue flag ${!!s.blue}, panels ${lights.join('') || 'off'}`);
+  }
+  cars.forEach(({c}, i) => Object.assign(c, kept[i]));
+  VIS.clear();
   return bad;
 }
 
