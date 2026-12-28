@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {PTS, N, TER, TVS, arcAt, groundY, lineOf, track} from './track';
+import {PTS, N, TER, TVS, VIS, arcAt, groundY, lineOf, track} from './track';
 import {G, R} from './save';
 import {yellowAt} from './race';
 import {LOCAL_ZONE} from './rules';
@@ -59,7 +59,7 @@ const box = (w: number, h: number, d: number, color: number) =>
     PANELS.length
   ),
   OFF = new THREE.Color(0x23272c),
-  ON = {yellow: new THREE.Color(0xffc400), green: new THREE.Color(0x22e05a)};
+  ON = {yellow: new THREE.Color(0xffc400), green: new THREE.Color(0x22e05a), blue: new THREE.Color(0x1e6bff)};
 faces.name = 'panels';
 PANELS.forEach(({x, z, h}, i) => {
   const o = new THREE.Object3D(),
@@ -96,7 +96,8 @@ function flagOf(share: (at: number) => number, i: number): keyof typeof ON | '' 
   return flag;
 }
 let shown = '';
-/** Lights them for this moment; the yellow ones blink all together. */
+/** Lights them for this moment; the yellow and blue ones blink all together. A slower car about to be lapped gets the blue
+    on the next panel ahead of it, unless that one has another flag to show. */
 export function flagLights(now: number) {
   const on = Math.floor(now / 1000 / BLINK) % 2 === 0,
     /** A place of the lap in panels: 3.4 = past panel 3, on the way to the 4th. */
@@ -106,7 +107,20 @@ export function flagLights(now: number) {
         n = k < 0 ? PANELS.length : k;
       return n - 0.5;
     },
-    flags = PANELS.map((_, i) => flagOf(share, i)),
+    blue = new Set(
+      [...VIS.values()].flatMap(v =>
+        v.blue && !v.lane
+          ? [
+              Math.max(
+                0,
+                PANELS.findIndex(p => p.i > v.a)
+              )
+            ]
+          : []
+      )
+    ),
+    racing = !!R && G.phase === 'race' && !R.done && R.t >= 0,
+    flags = PANELS.map((_, i) => flagOf(share, i) || (racing && blue.has(i) ? 'blue' : '')),
     key = flags.join() + on;
   if (key === shown) return;
   shown = key;

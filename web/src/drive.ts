@@ -61,6 +61,7 @@ export type Body = {
   off: number; // how far off the racing line it means to be, and how fast that changes
   dOff: number;
   hold?: number; // the place off the line it keeps while a faster car laps it
+  blue?: boolean; // it is shown the blue flag: a faster car is about to lap it
   rate: number; // laps a second the engine is moving it at
   f: number; // the engine's lap share last frame
   way?: Way; // the line it was following last frame
@@ -97,7 +98,8 @@ const CAR = 4, // units between the middles of two cars nose to tail (a car is �
   SIDE = 1.9, // and side by side (a car is ≈ 1.25 wide)
   LONG = 3, // the bodywork itself
   WIDE = 1.3,
-  HOLD = 40, // from how far behind a faster car makes the one ahead keep its line
+  HOLD = 40, // from how far behind a faster car makes the one ahead stay where it is across the track
+  BLUE = 2, // seconds behind from where it brings out the blue flag: the one ahead goes on along the racing line and does not defend
   TIGHT = 0.02, // curvature of a corner too tight to go into side by side (a radius of 80 m)
   PATIENCE = 1.2, // seconds a driver waits behind for a clean gap
   ROOM = 90, // from how far the queue moves over for a car waved past it
@@ -219,6 +221,7 @@ export function drive(all: Driver[], road: Road, t: number, dt: number) {
   const {n, step} = road;
   for (const d of all) {
     d.b.rubs = d.b.knock = undefined;
+    d.b.blue = false;
     const go = wrap(d.f - d.b.f, 1) / dt;
     d.b.f = d.f;
     // another line to follow (yellow flag, green flag): it closes on it from where it is
@@ -238,7 +241,8 @@ export function drive(all: Driver[], road: Road, t: number, dt: number) {
   for (let left = dt; left > 1e-6; left -= 1 / 60) tick(all, road, t, Math.min(left, 1 / 60));
 }
 /** Giving way, a car goes no slower than this share of its pace: two that wait for each other would end up stopped. */
-const YIELD = 0.6;
+const YIELD = 0.6,
+  CHASED = 0.9; // and no slower than this with a faster car right behind it: nobody brakes in front of it
 function tick(all: Driver[], road: Road, t: number, dt: number) {
   const {n, step} = road;
   // the edge of the track to keep to while cars are waved past the queue (−1 left, 1 right), smoothed along the way
@@ -275,7 +279,7 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     for (const o of all) {
       if (o === d || isAway(o.b, road)) continue;
       const gap = wrap(o.b.a - b.a, n) * step;
-      if (gap > -HOLD && gap < 8 + b.v * (isStuck(o.b) ? 1.8 : 0.9))
+      if (gap > -Math.max(HOLD, o.b.v * BLUE) && gap < 8 + b.v * (isStuck(o.b) ? 1.8 : 0.9))
         near.push({o, gap, wish: wrap(o.a - d.a, n) * step});
     }
     // it does not see it in time: up to the back of the other one, a bit to one side
@@ -291,7 +295,8 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
       return {want, v: Math.max(0, prey.b.v + (beside ? 0 : shut)), line, slip: 0, w: now ? 4 : 2.5};
     }
     // about to be lapped: it keeps its line (IMSA 30.2.2: no moving in reaction to the car behind)
-    const lapped = !calm && d.place == null && near.some(({o, gap}) => gap < CAR && laps(o, d));
+    b.blue = !calm && d.place == null && near.some(({o, gap}) => gap < CAR && laps(o, d));
+    const lapped = b.blue && near.some(({o, gap}) => gap > -HOLD && gap < CAR && laps(o, d));
     if (!lapped) b.hold = undefined;
     else {
       // back to the racing line little by little, never while the other one is close: then it stays where it is
@@ -302,11 +307,11 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     let want = aim(b.a) + (side ? 0 : 0.22) * Math.sin(t * 0.21 + d.num * 2.1);
     const part = Math.floor((b.a / n) * 17);
     if (b.hold != null) want = line + b.hold;
-    else if (!calm && dice(d.num + part, d.lap) < 0.05 && Math.abs(at(way.k, b.a)) > 0.01)
+    else if (!calm && !b.blue && dice(d.num + part, d.lap) < 0.05 && Math.abs(at(way.k, b.a)) > 0.01)
       want -= Math.sign(at(way.k, b.a)) * 0.9;
     if (
       !calm &&
-      !lapped &&
+      !b.blue &&
       d.bold > 0.5 &&
       Math.abs(ahead) > 0.012 &&
       Math.abs(at(way.k, b.a)) < 0.006 &&
@@ -395,7 +400,13 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     // speed: the line's at this point, a bit more or less to be where the engine wants it, never into the car ahead
     // slower inside the line, where the corner is tighter
     const inside = Math.max(0, at(way.k, b.a + (b.v * 0.4) / step) * b.off);
-    let v = pace * (1 + clamp(lag * 0.3, -0.35, lag > 3 ? 0.12 : 0.07)) * (1 - Math.min(0.15, inside * 0.8));
+    const chased =
+        !calm && near.some(({o, gap}) => gap < 0 && gap > -HOLD && laps(o, d) && Math.abs(o.b.lat - b.lat) < SIDE),
+      least = pace * (chased ? CHASED : YIELD);
+    let v =
+      pace *
+      (1 + clamp(lag * 0.3, chased ? CHASED - 1 : -0.35, lag > 3 ? 0.12 : 0.07)) *
+      (1 - Math.min(0.15, inside * 0.8));
     if (oops) v = Math.min(v, oops.v);
     for (const {o, gap, wish} of near) {
       // single file: a car it belongs behind goes first, even from alongside
@@ -403,7 +414,7 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
         v = Math.min(v, Math.max(pace * 0.4, o.b.v + (gap - CAR - b.v * 0.06) * 1.4));
       // two cars side by side with a faster one behind: the one that belongs behind tucks in and leaves it room
       if (lapped && wish > 0 && Math.abs(gap) < CAR && !laps(o, d) && !laps(d, o))
-        v = Math.min(v, Math.max(pace * YIELD, o.b.v * 0.96));
+        v = Math.min(v, Math.max(least, o.b.v * 0.96));
       // side by side into a corner that the other one leaves by this side of the track: no room for both, and
       // the one that belongs behind gives way
       const by = Math.sign(b.lat - o.b.lat);
@@ -416,7 +427,7 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
         tightAhead &&
         !fits(o, by)
       )
-        v = Math.min(v, Math.max(pace * YIELD, o.b.v * 0.9));
+        v = Math.min(v, Math.max(least, o.b.v * 0.9));
       if (gap < 0 || (gap === 0 && o.num > d.num)) continue;
       const side = Math.abs(o.b.lat - b.lat);
       // going by a slower car, and both its own plan and the way the two are moving close the gap: it lifts in time

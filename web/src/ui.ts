@@ -93,7 +93,7 @@ import {
   tankOf,
   toPaddock
 } from './sim';
-import {GFX, MODEL, PTS, TRACK, paintPlayer, pitNow, trackPoint2D, setGfx, zone2D} from './track';
+import {GFX, MODEL, PTS, TRACK, VIS, paintPlayer, pitNow, trackPoint2D, setGfx, zone2D} from './track';
 import {buildRoute, goTo, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
 import {BRONZE_MIN, bronzeTime, forecast, fuelLaps, rivals, setOrder, stintLaps, type Car, type Order} from './race';
@@ -1297,9 +1297,11 @@ export function renderRaceUI() {
         ? ['t-amber', R.t < -FORM ? 'GRID' : 'FORM.']
         : y
           ? ['t-amber', 'FCY']
-          : rain
-            ? ['t-blue', 'RAIN']
-            : ['t-green', 'GREEN'];
+          : VIS.get(c)?.blue
+            ? ['t-blue', 'BLUE FLAG']
+            : rain
+              ? ['t-blue', 'RAIN']
+              : ['t-green', 'GREEN'];
   const hud: HTMLElement = $('hud');
   hud.hidden = false;
   hud.style.right = G.wall && innerWidth > 760 ? 'calc(min(440px,46vw) + 10px)' : '10px';
