@@ -57,6 +57,7 @@ import {
   arcAt
 } from './track';
 import {lightUp, yours} from './crowd';
+import {PANELS, flagLights} from './lights';
 import {crews, pits, yards} from './pitcrew';
 import {
   AMAX,
@@ -221,6 +222,7 @@ function lighting(ms: number, rain: boolean) {
   for (const m of Object.values(classMat)) m.emissive.set(m.color).multiplyScalar(night * 0.5);
   playerMat.emissive.set(playerMat.color).multiplyScalar(night * 0.5);
   lightUp(night);
+  flagLights(performance.now());
 }
 function fitSun() {
   // the shadow covers what the camera sees: centred where the view hits the ground, sized by distance
@@ -607,6 +609,8 @@ window.PE = {
   cam,
   placeCars,
   VIS,
+  PANELS,
+  flagLights,
   WRECK,
   MARKS,
   crews,

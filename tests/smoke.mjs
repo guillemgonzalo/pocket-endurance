@@ -1126,6 +1126,94 @@ function contacts() {
   return bad;
 }
 
+/** A local yellow: faster cars that catch slower ones there stay behind them on the screen until it ends. */
+function localYellow() {
+  const {cars, R, placeCars, VIS} = window.PE,
+    at = 0.3,
+    dt = 1 / 60,
+    n = TERRAIN.loop.length / 2,
+    wrap = x => x - Math.round(x);
+  let passes = 0,
+    calm = 0,
+    after = 0;
+  VIS.clear();
+  Object.assign(R, {t: 5000, caut: [], sc: null, local: [{num: -1, at, from: 0, to: 1e6}]});
+  const pairs = Array.from({length: 12}, (_, k) => ({slow: cars[2 * k].c, fast: cars[2 * k + 1].c, was: -1})),
+    inZone = c => c.dist > at - 0.025 && c.dist < at + 0.008;
+  cars.forEach(({c}, i) =>
+    Object.assign(c, {pit: 0, stop: null, in: false, hold: 0, wave: false, dnf: i >= 24, stopped: 0, dist: 0.9})
+  );
+  pairs.forEach(({slow, fast}, k) => {
+    slow.dist = 0.255 - k * 0.018;
+    fast.dist = slow.dist - 0.0045 - k * 0.0033 - (k % 4) * 0.0008; // they meet in the zone
+  });
+  for (let s = 0; s < 60 * 60; s++) {
+    R.t += dt;
+    for (const p of pairs) {
+      p.slow.dist += (dt / 128) * (inZone(p.slow) ? 0.85 : 1);
+      const go = (dt / 108) * (inZone(p.fast) ? 0.85 : 1);
+      // as the race engine does it: behind until the zone ends
+      p.fast.dist =
+        inZone(p.fast) && p.fast.dist < p.slow.dist
+          ? Math.max(p.fast.dist, Math.min(p.fast.dist + go, p.slow.dist - 0.0012))
+          : p.fast.dist + go;
+    }
+    placeCars(dt);
+    for (const p of pairs) {
+      const ahead = Math.sign(wrap((VIS.get(p.fast).a - VIS.get(p.slow).a) / n));
+      if (inZone(p.slow) && inZone(p.fast) && p.fast.dist < p.slow.dist) {
+        calm++;
+        if (p.was < 0 && ahead > 0) passes++;
+      }
+      if (p.slow.dist > at + 0.02 && ahead > 0) after++;
+      p.was = ahead;
+    }
+  }
+  R.local = [];
+  VIS.clear();
+  return [
+    passes && `${passes} cars pass another under a local yellow`,
+    !calm && 'no car behind another under the local yellow',
+    !after && 'nobody passes once the local yellow ends'
+  ].filter(Boolean);
+}
+
+/** The light panels show the flags: off in green, all blinking together in a full course yellow, green after it, and only
+    those before the trouble in a local one. */
+function flagPanels() {
+  const {R, PANELS, flagLights, cars} = window.PE,
+    n = PANELS.length,
+    bad = [];
+  let scene = cars[0].g;
+  while (scene.parent) scene = scene.parent;
+  const col = scene.getObjectByName('panels').instanceColor.array,
+    lit = now => {
+      flagLights(now);
+      return PANELS.map((_, i) => {
+        const [r, g] = [col[3 * i], col[3 * i + 1]];
+        return g < 0.3 ? '' : r > 0.5 ? 'y' : 'g';
+      });
+    },
+    count = (now, f) => lit(now).filter(x => x === f).length;
+  Object.assign(R, {t: 5000, caut: [], local: [], sc: null});
+  if (n < 20) bad.push(`only ${n} light panels round the circuit`);
+  if (count(0, '') !== n) bad.push('light panels on with a green track');
+  R.caut = [[4900, 6000, 0]];
+  R.sc = 0.5;
+  if (count(0, 'y') !== n || count(400, '') !== n)
+    bad.push('light panels do not blink together under full course yellow');
+  R.t = 6003;
+  if (count(0, 'g') !== n) bad.push('light panels are not green at the restart');
+  R.t = 6020;
+  if (count(0, '') !== n) bad.push('light panels stay on after the restart');
+  Object.assign(R, {caut: [], local: [{num: 0, at: 0.2, from: 6000, to: 7000}]});
+  const l = lit(0),
+    at = l.indexOf('y');
+  if (l.join('') !== 'yyg' || l[at + 2] !== 'g') bad.push(`a local yellow lights ${l.join('') || 'nothing'}`);
+  R.local = [];
+  return bad;
+}
+
 /** A part of a car on the racing line: most of the others go round it, one that cannot sends it flying, and it is gone when the safety car goes in. */
 function debris() {
   const {cars, R, placeCars, VIS, WRECK} = window.PE,
@@ -1185,7 +1273,9 @@ const inRace = (test, arg) => async pg => {
   solid = inRace(walls),
   mishaps = inRace(crashes),
   litter = inRace(debris),
-  touches = inRace(contacts);
+  touches = inRace(contacts),
+  flags = inRace(flagPanels),
+  calm = inRace(localYellow);
 
 try {
   // each on its own page, all at once
@@ -1202,7 +1292,9 @@ try {
       solid,
       mishaps,
       litter,
-      touches
+      touches,
+      flags,
+      calm
     }).map(async ([name, part]) => {
       const t = Date.now();
       try {
