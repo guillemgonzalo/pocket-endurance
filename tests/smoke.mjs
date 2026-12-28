@@ -618,7 +618,7 @@ async function stale(pg) {
         ? r.fulfill({contentType: 'text/javascript', body: 'window.TERRAIN = {}'})
         : r.continue()
     );
-    await p.goto(base);
+    await p.goto(base, {timeout: 90000});
     await p.waitForFunction(
       times === 1 ? 'window.PE' : "document.getElementById('loadT').textContent.includes('COULD NOT START')",
       null,
@@ -657,6 +657,51 @@ async function newGame(pg) {
   if (!(await look())) errs.push('no update notice for a new version');
 }
 
+/** TV FIXED: pictures that stand still, each one held a while, with your car in them all round the lap. */
+function stills() {
+  const {cars, placeCars, VIS, VC, aimTV, cam} = window.PE,
+    me = cars.find(o => o.c.me),
+    dt = 1 / 60,
+    cuts = [];
+  let lost = 0,
+    at = 0,
+    was = '';
+  window.requestAnimationFrame = () => 0;
+  VIS.clear();
+  Object.assign(PE.R, {t: 1000, caut: [], sc: null});
+  cars.forEach(({c}, i) =>
+    Object.assign(c, {pit: 0, hold: 0, stop: null, in: false, dnf: false, dist: (i * 0.618) % 1})
+  );
+  VC.tv = -1;
+  for (let s = 0; s < 125 * 60; s++) {
+    for (const {c} of cars) c.dist = (c.dist + dt / 122) % 1;
+    aimTV(placeCars(dt), dt);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    const v = me.g.position.clone().project(cam),
+      now = [...cam.position.toArray(), ...cam.quaternion.toArray(), cam.fov].map(n => n.toFixed(6)).join();
+    if (s > 300 && !(Math.abs(v.x) < 1 && Math.abs(v.y) < 1 && v.z < 1)) lost++;
+    if (now === was) continue;
+    if (s > 300) cuts.push((s - at) / 60);
+    [was, at] = [now, s];
+  }
+  // a camera the player picks stays still while the cars go by
+  VC.tv = 3;
+  let moved = 0;
+  for (let s = 0; s < 125 * 10; s++) {
+    for (const {c} of cars) c.dist = (c.dist + 0.1 / 122) % 1;
+    aimTV(placeCars(0.1), 0.1);
+    const now = [...cam.position.toArray(), ...cam.quaternion.toArray(), cam.fov].map(n => n.toFixed(6)).join();
+    if (s && now !== was) moved++;
+    was = now;
+  }
+  if (moved) return [`TV MANUAL: the camera moves by itself ${moved} times in a lap`];
+  const quick = cuts.filter(t => t < 1).length;
+  return lost > 10 || quick > 2 || cuts.length < 10 || cuts.length > 50
+    ? [`TV FIXED: your car out of the picture ${lost} frames, ${cuts.length} cuts, ${quick} of them within 1 s`]
+    : [];
+}
+
 /** Every camera's place as the game saves it (it does when the page hides), rounded. */
 const cams = pg =>
   pg.evaluate(() => {
@@ -684,9 +729,9 @@ async function cameras(pg) {
   await pg.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))'); // the loading screen is up
   await pg.waitForFunction("document.getElementById('load').hidden", null, {timeout: 30000}); // it takes the mouse
   const first = await cams(pg),
-    views = ['aerial', 'chase', 'tv', 'tv']; // turning the broadcast takes its tower; TV again: the next one
+    views = ['vm=aerial', 'vm=chase', 'vm=tv', 'tv="1"']; // turning the broadcast takes its tower; then another one
   for (const k of views) {
-    await click(pg, `[data-vm=${k}]`);
+    await click(pg, `[data-${k}]`);
     await turn(pg);
   }
   const was = await cams(pg);
@@ -694,6 +739,8 @@ async function cameras(pg) {
   const turned = Object.keys(was).filter(k => /^tv\d/.test(k) && was[k] !== first[k]);
   if (turned.length !== 2) errs.push(`2 TV towers turned, but these changed: ${turned}`);
   for (const k of ['aerial', 'map', 'chase', 'tv']) await click(pg, `[data-vm=${k}]`);
+  const label = () => pg.locator('[data-vm=tv]').textContent();
+  if ((await label()) !== 'TV MANUAL') errs.push('TV does not come back to the camera it was on');
   same(was, await cams(pg), 'on picking other views');
   await pg.evaluate("PE.G.view = 'globe'; PE.renderAll()");
   await turn(pg);
@@ -820,10 +867,24 @@ async function weekend(pg) {
     await shot(pg, `3-${k}`);
     if (k !== 'map') await click(pg, '[data-reset]');
   }
-  for (let i = await pg.evaluate('PE.TVS.length + 2'); i--;) {
+  for (const want of ['TV AUTO', 'TV FIXED', 'TV MANUAL']) {
     await click(pg, '[data-vm=tv]');
+    if ((await pg.locator('[data-vm=tv]').textContent()) !== want) errs.push(`the TV button does not get to ${want}`);
+    await pg.waitForTimeout(300);
+    if ((await pg.locator('[data-tv]').count()) !== (want === 'TV MANUAL' ? 2 : 0))
+      errs.push(`wrong arrows in ${want}`);
+  }
+  // all the way round with the arrow, and back to the same camera
+  const cameraNo = () => pg.locator('#vmenu .step b').textContent(),
+    first = await cameraNo(),
+    seen = new Set();
+  for (let i = await pg.evaluate('PE.TVS.length'); i--;) {
+    await click(pg, '[data-tv="1"]');
+    seen.add(await cameraNo());
     await pg.waitForTimeout(300);
   }
+  if (seen.size !== (await pg.evaluate('PE.TVS.length')) || (await cameraNo()) !== first)
+    errs.push(`the arrow goes through ${seen.size} cameras, from ${first} to ${await cameraNo()}`);
   await shot(pg, '4-tv');
   if ((await pg.evaluate('PE.G.phase')) !== 'race') errs.push('startRace did not start the race');
   const size = pg.viewportSize();
@@ -1684,7 +1745,8 @@ const inRace = (test, arg) => async pg => {
   flags = inRace(flagPanels),
   calm = inRace(localYellow),
   lamps = inRace(lampLight),
-  heads = inRace(beams);
+  heads = inRace(beams),
+  still = inRace(stills);
 
 try {
   // each on its own page, all at once
@@ -1710,7 +1772,8 @@ try {
       flags,
       calm,
       lamps,
-      heads
+      heads,
+      still
     }).map(async ([name, part]) => {
       const t = Date.now();
       try {

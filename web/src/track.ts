@@ -914,11 +914,14 @@ export const TVS = (() => {
   const [from, to] = TER.garages.map((g: number) => Math.round(g * m)); // where the wall starts and ends
   return [...out, pit(PITL[from], PITL[from + 3], N), pit(PITL[to], PITL[to - 3], N + 1)]; // pit entry and exit at the end
 })();
+/** The places of the lap and of the pit lane the cameras are planned for, and which of them each tower sees. */
+const VISTAS = [PTS, PITL].map(line => {
+  const spots = line.filter((_, i) => i % LOOK === 0 || line === PITL);
+  return {spots, seen: TVS.map(c => spots.map(p => inReach(c, p))), lap: line === PTS};
+});
 /** The broadcast's plan: which tower shows each place of the lap and of the pit lane. A tower keeps the car while it
  *  sees it, then the picture cuts to the one that will see it for longest. */
-const SHOTS = [PTS, PITL].flatMap(line => {
-  const spots = line.filter((_, i) => i % LOOK === 0 || line === PITL),
-    seen = TVS.map(c => spots.map(p => inReach(c, p)));
+const SHOTS = VISTAS.flatMap(({spots, seen}) => {
   let on = -1;
   return spots.map(({x, z}, i) => {
     if (!seen[on]?.[i]) {
@@ -929,6 +932,74 @@ const SHOTS = [PTS, PITL].flatMap(line => {
     return {x, z, on};
   });
 });
+const RAD = Math.PI / 180;
+/** A still picture: tower, aim, field of view (degrees). */
+export type Still = {i: number; a: number; p: number; f: number};
+/** Where (x, z) is in a still picture `asp` times as wide as it is tall: across and up, ±1 at its edges. */
+export function inStill({i, a, p, f}: Still, x: number, z: number, asp: number) {
+  const s = TVS[i],
+    u = Math.tan((f * RAD) / 2),
+    side = Math.atan2(z - s.z, x - s.x) - a,
+    turn = side - 2 * Math.PI * Math.round(side / (2 * Math.PI)),
+    d = Math.hypot(x - s.x, z - s.z),
+    up = groundY(x, z) + 0.6 - s.y,
+    deep = d * Math.cos(turn) * Math.cos(p) + up * Math.sin(p);
+  return deep > 0.1
+    ? [(d * Math.sin(turn)) / (deep * u * asp), (up * Math.cos(p) - d * Math.cos(turn) * Math.sin(p)) / (deep * u)]
+    : [9, 9];
+}
+/** The still picture for a car at (x, z): the closest tower that holds it long enough on the way it is going, or the one
+ *  that holds it for longest. Always the same ones, wherever the player left each tower. */
+export function stillAt(x: number, z: number, asp: number): Still {
+  const wide = (run: number) => (run > 4 ? 44 : 62), // the widest picture, degrees tall: more only for the first bit
+    ENOUGH = 8, // places it goes by in about 3 s
+    MOST = 14,
+    EDGE = 0.86;
+  const far = (p: XZ) => Math.hypot(p.x - x, p.z - z),
+    near = VISTAS.map(v => v.spots.reduce((m, p, i) => (far(p) < far(v.spots[m]) ? i : m), 0)),
+    l = far(VISTAS[1].spots[near[1]]) < Math.min(3, far(VISTAS[0].spots[near[0]]) / 2) ? 1 : 0, // in the pit lane
+    {spots, seen, lap} = VISTAS[l];
+  let best: {shot: Still; run: number; d: number} | null = null;
+  TVS.forEach((s, i) => {
+    const way = [{x, z}];
+    let shot: Still | null = null;
+    for (let k = 0; k < MOST; k++) {
+      const j = lap ? (near[l] + k) % spots.length : near[l] + k;
+      // a post or the end of a roof hides it only for a moment
+      if (!seen[i][j] && !(k && seen[i][lap ? (j + 1) % spots.length : j + 1])) break;
+      const next = [...way, spots[j]],
+        a0 = Math.atan2(z - s.z, x - s.x),
+        as = next.map(p => {
+          const a = Math.atan2(p.z - s.z, p.x - s.x) - a0;
+          return a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+        }),
+        ps = next.map(p => Math.atan2(groundY(p.x, p.z) + 0.6 - s.y, Math.hypot(p.x - s.x, p.z - s.z))),
+        mid = (v: number[]) => (Math.min(...v) + Math.max(...v)) / 2;
+      const at = {i, a: a0 + mid(as), p: mid(ps), f: 12};
+      // the tightest one with all of the way in it, and some ground around the car
+      while (at.f <= wide(k) && !next.every(p => inStill(at, p.x, p.z, asp).every(e => Math.abs(e) < EDGE))) at.f += 2;
+      if (at.f > wide(k)) break;
+      shot = at;
+      way.push(spots[j]);
+    }
+    const run = way.length - 1,
+      d = way.reduce((m, p) => m + Math.hypot(p.x - s.x, p.z - s.z), 0) / way.length;
+    if (!run || !shot) return;
+    const good = Math.min(run, ENOUGH),
+      was = best && Math.min(best.run, ENOUGH);
+    if (!best || good > was! || (good === was && d < best.d)) best = {shot, run, d};
+  });
+  if (best) return (best as {shot: Still}).shot;
+  // none sees it (far off the track): the broadcast's tower, pointed at it
+  const i = shotAt(x, z),
+    s = TVS[i];
+  return {
+    i,
+    a: Math.atan2(z - s.z, x - s.x),
+    p: Math.atan2(groundY(x, z) + 0.6 - s.y, Math.hypot(x - s.x, z - s.z)),
+    f: 20
+  };
+}
 /** The tower that shows a car at (x, z). */
 export const shotAt = (x: number, z: number) =>
   SHOTS.reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a)).on;

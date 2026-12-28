@@ -28,7 +28,8 @@ import {
   SUN_DIR,
   TER,
   TVS,
-  TV_REACH,
+  inStill,
+  stillAt,
   sees,
   shotAt,
   smooth,
@@ -110,8 +111,9 @@ const CHASE0 = {yaw: 0, pitch: 0.32, dist: 20, spin: 0, own: false},
   TV0 = {yaw: 0, pitch: 0, zoom: 1, own: false};
 export const TV_ZOOM = [0.05, 4];
 /** The circuit's cameras, where the player left them. spin: how far CHASE has turned by itself off the race, until the
-    player turns it (own). tv: 0 = the broadcast, cutting from tower to tower with your car; n = always tower n, which
-    follows your car when it goes by, until the player turns it (own): then it stays there. */
+    player turns it (own). tv: 0 = the broadcast, cutting from tower to tower with your car; −1 = the same with pictures
+    that stand still, your car going through them; n = always tower n,
+    which stays where the player leaves it. */
 export const VC = {
     tv: 0,
     tvs: [TV0, ...TVS].map(() => ({...TV0})),
@@ -119,27 +121,41 @@ export const VC = {
     ...AERIAL0
   },
   tmpV = new THREE.Vector3();
-export const tvOf = () => VC.tvs[VC.tv];
+export const tvOf = () => VC.tvs[VC.tv] || TV0;
 /** The TV picture: tower, aim, field of view (degrees), whether it follows the car and for how long (s) it has been on
-    this tower and following or not; off: what is left of the last aim, so that it turns to the new one in a second. */
-const pic = {i: -1, a: 0, p: 0, f: 30, on: false, shot: 0, t: 0, off: [0, 0, 0]};
+    this tower and following or not; off: what is left of the last aim, so that it turns to the new one in a second; still: the shape of the
+    screen a still picture was made for, 0 = it is not one. */
+const pic = {i: -1, a: 0, p: 0, f: 30, on: false, shot: 0, t: 0, off: [0, 0, 0], still: 0};
 const turnTo = (a: number) => a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
 /** Points the TV camera at the car at `me`, or where the player left it. */
 function aimTV(me: {x: number; z: number; h: number}, dt: number) {
   const o = tvOf();
   pic.shot += dt;
   pic.t += dt;
+  if (VC.tv < 0) {
+    // a still picture until your car leaves it (the side panel covers part of the screen)
+    const asp = Math.max(0.5, (innerWidth - 2 * (cam.view?.enabled ? cam.view.offsetX : 0)) / innerHeight);
+    if (
+      pic.still !== asp ||
+      inStill(pic, me.x, me.z, asp).some(e => Math.abs(e) > 0.97) ||
+      (pic.t > 1 && !sees(TVS[pic.i], me.x, me.z)) // (a post hides it only for a moment)
+    ) {
+      Object.assign(pic, stillAt(me.x, me.z, asp), {on: false, shot: 0, t: 0, off: [0, 0, 0], still: asp});
+    }
+    return lookTV();
+  }
+  pic.still = 0;
   const i = VC.tv ? VC.tv - 1 : pic.i < 0 || pic.shot > 2 ? shotAt(me.x, me.z) : pic.i,
     s = TVS[i],
     cut = i !== pic.i,
     d = Math.hypot(me.x - s.x, me.z - s.z),
-    on = !o.own && (!VC.tv || (cut || pic.t > 1 ? d < TV_REACH * (pic.on ? 1.15 : 1) && sees(s, me.x, me.z) : pic.on)),
+    on = !VC.tv, // a tower the player picks never moves by itself
     x = me.x + Math.cos(me.h) * 1.5, // a little ahead of the car
     z = me.z + Math.sin(me.h) * 1.5;
   const a = on ? Math.atan2(z - s.z, x - s.x) : s.yaw + o.yaw,
     p = on ? Math.atan2(groundY(me.x, me.z) + 0.6 - s.y, d) : s.pitch + o.pitch,
     f = clampN((on ? (2 * Math.atan(5.5 / d) * 180) / Math.PI : 30) * o.zoom, 1.5, 60); // 11 units tall at the car
-  if (cut || o.own) pic.off = [0, 0, 0];
+  if (cut || VC.tv) pic.off = [0, 0, 0];
   else if (on !== pic.on) pic.off = [turnTo(pic.a - a), pic.p - p, Math.log(pic.f / f)];
   if (cut) pic.shot = 0;
   if (cut || on !== pic.on) pic.t = 0;
@@ -151,6 +167,10 @@ function aimTV(me: {x: number; z: number; h: number}, dt: number) {
     p: p + pic.off[1] * left,
     f: f * Math.exp(pic.off[2] * left)
   });
+  lookTV();
+}
+function lookTV() {
+  const s = TVS[pic.i];
   cam.position.set(s.x, s.y, s.z);
   cam.lookAt(s.x + Math.cos(pic.p) * Math.cos(pic.a), s.y + Math.sin(pic.p), s.z + Math.cos(pic.p) * Math.sin(pic.a));
   cam.fov = pic.f;
@@ -185,7 +205,7 @@ function restoreCams() {
     v = kept('view', [[0, VIEWS.length - 1]]);
   if (c) Object.assign(VC, {yaw: c[0], pitch: c[1], dist: c[2], own: !!c[3]});
   if (a) Object.assign(VC, {ax: a[0], az: a[1], ah: a[2], ayaw: a[3], apitch: a[4]});
-  VC.tv = kept('tv', [[0, TVS.length]])?.[0]! | 0;
+  VC.tv = kept('tv', [[-1, TVS.length]])?.[0]! | 0;
   VC.tvs.forEach((o, i) => {
     const near = (n = 0) => [n - 1, n + 1],
       t = kept(`tv${i}`, [near(TVS[i - 1]?.x), near(TVS[i - 1]?.z), TURN, [-0.8, 0.6], TV_ZOOM, [0, 1]]);
@@ -451,13 +471,18 @@ export function renderVM() {
       ['map', 'MAP'],
       ['aerial', 'AERIAL'],
       ['chase', 'CHASE'],
-      ['tv', G.cam === 'tv' ? (VC.tv ? `TV ${VC.tv}/${TVS.length}` : 'TV AUTO') : 'TV']
+      ['tv', G.cam === 'tv' ? (VC.tv < 0 ? 'TV FIXED' : VC.tv ? 'TV MANUAL' : 'TV AUTO') : 'TV']
     ]
       .map(([k, t]) => `<button data-vm="${k}" class="${G.cam === k ? 'on' : ''}">${t}</button>`)
       .join('') +
+    (G.cam === 'tv' && VC.tv > 0
+      ? `<div class="step"><button data-tv="-1" aria-label="Previous camera">◀</button><b aria-label="Camera ${VC.tv} of ${TVS.length}">${VC.tv}</b><button data-tv="1" aria-label="Next camera">▶</button></div>`
+      : '') +
     (G.cam === 'map'
       ? `<div class="sub pn">${['LAYOUT', 'CIRCLE'].map((t, i) => `<button data-ring="${i}" class="${+G.ring === i ? 'on' : ''}">${t}</button>`).join('')}</div>`
-      : `<button class="rs" data-reset aria-label="Reset camera" title="Reset camera">${ICON.reset}</button>`);
+      : G.cam === 'tv' && VC.tv < 0
+        ? ''
+        : `<button class="rs" data-reset aria-label="Reset camera" title="Reset camera">${ICON.reset}</button>`);
   const rs = vm.querySelector('[data-reset]');
   if (rs)
     rs.onclick = () =>
@@ -471,12 +496,20 @@ export function renderVM() {
         renderVM();
       })
   );
+  vm.querySelectorAll('[data-tv]').forEach(
+    (b: HTMLElement) =>
+      (b.onclick = () => {
+        VC.tv = ((VC.tv - 1 + Number(b.dataset.tv) + TVS.length) % TVS.length) + 1;
+        renderVM();
+        vm.querySelector(`[data-tv="${b.dataset.tv}"]`)?.focus(); // it was drawn again: the keyboard stays on it
+      })
+  );
   vm.querySelectorAll('[data-vm]').forEach(
     (b: HTMLElement) =>
       (b.onclick = () => {
-        // TV again = next camera; after the last, the broadcast
+        // TV again = the broadcast following your car, with still pictures, or the camera on screen for the player to move
         const k = b.dataset.vm!;
-        if (k === 'tv' && G.cam === 'tv') VC.tv = (VC.tv + 1) % VC.tvs.length;
+        if (k === 'tv' && G.cam === 'tv') VC.tv = VC.tv > 0 ? 0 : VC.tv < 0 ? pic.i + 1 : -1;
         G.cam = k;
         renderVM();
         if (G.phase === 'race') renderRaceUI(); // the minimap hides in MAP

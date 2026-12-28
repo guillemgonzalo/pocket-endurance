@@ -1,4 +1,7 @@
 [
+  {"v": "2026-12-28.27", "changes": ["The cameras of TV MANUAL stand still: they only move when you move them"]},
+  {"v": "2026-12-28.26", "changes": ["New TV FIXED view: cameras that stand still while your car goes through the picture", "New TV MANUAL view: go through the circuit's cameras with the arrows next to the TV button"]},
+  {"v": "2026-12-28.25", "changes": ["The update notice only shows up when there is something new", "The top bar no longer shows slipstream and dirty air"]},
   {"v": "2026-12-28.24", "changes": ["The game no longer gets stuck on \"Loading the world\" after an update"]},
   {"v": "2026-12-28.23", "changes": ["Races started in an older version keep the damage they had"]},
   {"v": "2026-12-28.22", "changes": ["Slipstream: behind another car you go faster on the straights and use less fuel, so there is more passing there", "Dirty air: close behind another car you lose grip in the fast corners and wear the tyres more, above all in GTP and LMP2 or with a damaged car", "The bar at the top says when your car is in either of them"]},

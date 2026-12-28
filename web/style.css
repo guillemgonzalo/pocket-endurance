@@ -777,6 +777,15 @@ button:focus-visible,
   #vmenu button[data-vm] {
     min-width: 72px;
   }
+  /* with the arrows of TV MANUAL */
+  #vmenu:has(.step) button {
+    min-width: 28px;
+    padding: 1px 5px;
+    font-size: 12px;
+  }
+  #vmenu .step b {
+    min-width: 24px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   #tower p {
@@ -1133,6 +1142,17 @@ button:focus-visible,
   display: flex;
   gap: 4px;
   padding: 4px;
+}
+#vmenu .step {
+  display: flex;
+  align-items: center;
+}
+#vmenu .step button {
+  min-width: 36px;
+}
+#vmenu .step b {
+  min-width: 34px;
+  text-align: center;
 }
 #vmenu button.on {
   background: var(--amber);
