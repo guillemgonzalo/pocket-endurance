@@ -21,6 +21,14 @@ import {
   TOUCH,
   WALLED,
   DAMAGE_PACE,
+  STRAIGHTS,
+  FAST,
+  WAKE,
+  TOW,
+  GT_WAKE,
+  DIRTY,
+  TOW_FUEL,
+  DIRTY_TYRE,
   HANGS,
   LIGHT,
   MECH,
@@ -146,6 +154,9 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         damage: 0, // how bad, 0..1
         parts: {} as Record<string, number>, // and part by part (PART in rules.ts), only the player's car
         mech: {} as Record<string, {bad: number; wheel: number}>, // what is broken under it (MECH), how bad and at which wheel (fl, fr, rl, rr)
+        air: '' as '' | 'tow' | 'dirty', // what the car ahead does to it now
+        tow: 0, // share of this lap in a tow, and in dirty air
+        dirty: 0,
         struck: null as number[] | null, // its last crash: where it hit it, [x, z] of the model, and how hard
         blows: [] as number[][], // where it is dented and scratched (damage.ts): only looks, written by the drawing
         dnf: false,
@@ -321,6 +332,9 @@ export function revive(R: Race) {
     c.owes ??= false;
     c.struck ??= null;
     c.mech ??= {};
+    c.air ??= '';
+    c.tow ??= 0;
+    c.dirty ??= 0;
     if (!c.parts && c.me) R.kit *= 2; // it used to count whole repairs
     c.parts ??= {};
     if (c.me && !R.byPart && c.damage) {
@@ -717,8 +731,9 @@ export function contact(R: Race, c: Car, H: Host) {
 function onLap(R: Race, c: Car, H: Host) {
   const r = () => rnd(R);
   c.laps++;
-  c.fuel += paceOf(c).fuel;
-  c.tyre += paceOf(c).tyre;
+  c.fuel += paceOf(c).fuel * (1 - TOW_FUEL * Math.min(1, c.tow));
+  c.tyre += paceOf(c).tyre * (1 + DIRTY_TYRE * Math.min(1, c.dirty));
+  c.tow = c.dirty = 0;
   c.noise = 1 + gauss(r) * 0.003;
   c.dare = r();
   const p = PRESETS[c.preset],
@@ -1004,6 +1019,32 @@ const flags = (R: Race, c: Car, go: number) =>
       (s, l) => s + Math.max(0, Math.min(c.dist + go, l.at + LOCAL_ZONE[1]) - Math.max(c.dist, l.at - LOCAL_ZONE[0])),
       0
     );
+/** Laps of a stretch of `go` from `at` that lie in some zones of the lap. */
+const within = (zones: number[][], at: number, go: number) =>
+  zones.reduce((s, [a, b]) => s + Math.max(0, Math.min(at + go, b) - Math.max(at, a)), 0);
+/** What the air of the car ahead, of any class, does to one that goes `go` laps: the laps it wins or loses. */
+export function wake(c: Car, ahead: {c: Car; gap: number} | undefined, go: number) {
+  c.air = '';
+  const near = ahead ? 1 - (ahead.gap * CLASSES[c.cls].base) / WAKE : 0; // 1 = on its bumper
+  if (near <= 0) return 0;
+  const tow = near * within(STRAIGHTS, c.dist, go),
+    dirty = near * within(FAST, c.dist, go);
+  c.tow += tow;
+  c.dirty += dirty;
+  if (tow || dirty) c.air = tow > dirty ? 'tow' : 'dirty';
+  // a car that has lost bodywork feels it more
+  return tow * TOW * (ahead!.c.cls.startsWith('GTD') ? GT_WAKE : 1) - dirty * DIRTY[c.cls] * (1 + c.damage);
+}
+/** The car next ahead of each one on the track, whatever its class or its lap, and the laps between them. */
+function followed(run: {c: Car; at: number}[]) {
+  const l = [...run].sort((a, b) => a.at - b.at || a.c.num - b.c.num);
+  return new Map(
+    l.map((x, i) => {
+      const o = l[(i + 1) % l.length];
+      return [x.c, {c: o.c, gap: (((o.at - x.at) % 1) + 1) % 1}];
+    })
+  );
+}
 /** Nobody passes anybody past a local yellow, whatever their class: a car that got by one that was ahead of it when the
     step began goes back behind it. `from` = where each car was then. */
 function holdPlaces(R: Race, from: {c: Car; at: number}[]) {
@@ -1044,7 +1085,8 @@ export function stepRace(R: Race, dt: number, H: Host) {
     ahead = sc; // and laps it moved
   // racing, a car that catches a rival of its class needs a lap with some luck to pass it: the leaders move first
   const from = sc ? [] : R.cars.filter(c => !c.dnf && !c.pit).map(c => ({c, at: c.dist, d0: totalOf(c)})),
-    front: Record<string, {c: Car; d0: number; go: number}> = {}; // the last car moved of each class
+    front: Record<string, {c: Car; d0: number; go: number}> = {}, // the last car moved of each class
+    next = followed(from.filter(({c}) => !c.hold));
   for (const c of [...R.cars].sort(
     sc ? (a, b) => behind(R, a) - behind(R, b) : (a, b) => totalOf(b) - totalOf(a) || a.num - b.num
   )) {
@@ -1064,6 +1106,8 @@ export function stepRace(R: Race, dt: number, H: Host) {
       d0 = totalOf(c);
     c.slow -= held;
     let go = (d - held) / lapTime(R, c, H);
+    if (sc) c.air = '';
+    else go += wake(c, next.get(c), go);
     if (sc) {
       const gap = behind(R, c) + sc;
       if (c.wave) {

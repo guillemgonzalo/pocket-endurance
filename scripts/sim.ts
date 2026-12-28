@@ -36,6 +36,7 @@ import {
 import {
   contact,
   scuff,
+  wake,
   toFix,
   forecast,
   localAt,
@@ -184,7 +185,10 @@ function checkOrders() {
   while (c.pit || c.dist < PIT_IN + 0.02) stepRace(R, STEP, host);
   const late = c.laps;
   R.box = {};
-  while (!c.pit && !R.done) stepRace(R, STEP, host);
+  while (!c.pit && !R.done) {
+    Object.assign(R, {caut: [], local: []}); // behind a safety car it would wait for the pits to open
+    stepRace(R, STEP, host);
+  }
   if (c.laps !== late + 2) throw new Error(`Boxed past the pit entry: stopped ${c.laps - late} laps later, not 2`);
   const old = start();
   for (const x of old.cars as Partial<(typeof old.cars)[number]>[]) {
@@ -507,6 +511,30 @@ function checkGT3() {
 }
 
 /** Qualifying sets the grid inside each class, a car without a time starts last of it, and practice work counts. */
+/** The car behind another one wins time on the straights and loses it in the fast corners; nothing changes in the slow ones. */
+function checkWake() {
+  const R = newRace(
+      {cls: 'GTD', car: 0, name: 'P', lineup: ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r})), preset: 'Balanced'},
+      ['AI'],
+      4,
+      7
+    ),
+    of = (cls: string) => R.cars.find(c => c.cls === cls && !c.me)!,
+    at = (c: Car, dist: number, gap: number, o = of('GTD PRO')) =>
+      wake(Object.assign(c, {dist, damage: 0, tow: 0, dirty: 0}), {c: o, gap}, 0.01),
+    gt = of('GTD'),
+    gtp = of('GTP');
+  for (const [what, ok] of [
+    ['a tow on a straight', at(gt, 0.8, 0.002) > 0 && gt.air === 'tow' && gt.tow > 0],
+    ['more of it closer', at(gt, 0.8, 0.002) > at(gt, 0.8, 0.008)],
+    ['more of it behind a GT', at(gt, 0.8, 0.002) > at(gt, 0.8, 0.002, gtp)],
+    ['dirty air in a fast corner', at(gt, 0.65, 0.002) < 0 && gt.air === 'dirty' && gt.dirty > 0],
+    ['worse for a prototype', at(gtp, 0.65, 0.002) < at(gt, 0.65, 0.002)],
+    ['nothing in a slow corner', at(gt, 0.33, 0.002) === 0 && gt.air === ''],
+    ['nothing far away', at(gt, 0.8, 0.02) === 0]
+  ] as const)
+    if (!ok) throw new Error(`Slipstream: not ${what}`);
+}
 function checkGrid() {
   const lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r}));
   const at = (seed: number, o: {work?: string[]; noQuali?: boolean}) => {
@@ -553,6 +581,7 @@ async function monteCarlo(runs: number) {
   checkRivals();
   checkContact();
   checkRepairs();
+  checkWake();
   checkDrivers();
   checkGrid();
   checkGT3();
@@ -744,8 +773,10 @@ const arg = (k: string, d: number) => {
 if (!isMainThread)
   parentPort!.on('message', (j: Job | null) => (j ? parentPort!.postMessage(race(...j)) : parentPort!.close()));
 else if (arg('options', 0)) options(arg('options', 0));
-else if (arg('repairs', 0)) checkRepairs();
-else if (arg('plans', 0)) plans(arg('plans', 0));
+else if (arg('repairs', 0)) {
+  checkRepairs();
+  checkWake();
+} else if (arg('plans', 0)) plans(arg('plans', 0));
 else if (arg('practice', 0)) practices(arg('practice', 0));
 else if (arg('rain', 0)) rainStops(arg('rain', 0));
 else if (arg('yellow', 0)) yellowStops(arg('yellow', 0));
