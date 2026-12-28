@@ -2,6 +2,7 @@ import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.
 import {localAt, rainAt, sorting, stopNow, tankOf, yellowAt} from './race';
 import {LOCAL_ZONE, PIT_IN, SC_LAP} from './rules';
 import * as THREE from 'three';
+import {lit} from './lamps';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {$, CHASSIS, CLASSES, LIVERIES, chassisOf} from './data';
 import {G, R} from './save';
@@ -1233,6 +1234,7 @@ export const FAR: typeof MODEL = {}, // the same cars in few triangles (the far_
 /** The dark lining lies a few mm under the bodywork and came through it as black patches: its depth counts as 3 cm
  *  further from the camera (BACK in scripts/cars.ts), so the body in front of it always wins. */
 const lining = (sh: THREE.Shader) => {
+  lit(sh);
   sh.vertexShader = sh.vertexShader.replace(
     '#include <project_vertex>',
     `#include <project_vertex>

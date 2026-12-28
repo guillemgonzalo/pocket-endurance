@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import {PTS, TVS, canvasTex, carObjs, groundY, inShot, playerMat, solids, track} from './track';
-import {TEAM, crewMats, dressCrew, figures, from, pits} from './pitcrew';
+import {N, PTS, TVS, canvasTex, carObjs, groundY, inShot, playerMat, solids, track} from './track';
+import {stand} from './lights';
+import {bakeLamps, lamp, setLamps} from './lamps';
+import {TEAM, dressCrew, figures, from, pits} from './pitcrew';
 /* ================= race weekend: public, campers, pit crews, signs and lights at night ================= */
 const TER = TERRAIN,
   {M, block, each, add} = solids();
@@ -15,30 +17,20 @@ const SHIRTS = ['#c8453b', '#2f5f9e', '#e8e6df', '#e0a63a', '#3d7a4a', '#2b2e35'
 const person = (x: number, z: number, h: number, up = 0, shirt = pick(SHIRTS)) =>
   people.push({x, y: groundY(x, z) + up * M, z, h, shirt});
 
-/* lights: lamps that glow and the pools they throw on the ground, both only at night */
-const lamps = solids(),
-  pools: number[] = [],
-  poolUv: number[] = [];
-/** A pool of light r metres wide around (x, z). */
-const pool = (x: number, z: number, r: number) => {
-  const c = [
-    [-1, -1],
-    [1, -1],
-    [1, 1],
-    [-1, 1]
-  ].map(([u, v]) => [x + u * r * M, groundY(x, z) + 0.17, z + v * r * M, (u + 1) / 2, (v + 1) / 2]);
-  for (const k of [0, 2, 1, 0, 3, 2]) {
-    pools.push(...c[k].slice(0, 3));
-    poolUv.push(...c[k].slice(3));
-  }
-};
-/** A mast with a lamp on top, lighting r metres around. */
-const mast = (x: number, z: number, h: number, high: number, r: number) => {
+/* lights: the lamps, that glow; what they light is in lamps.ts */
+const lamps = solids();
+/** A mast with a lamp on top. */
+const post = (x: number, z: number, h: number, high: number) => {
   block(x, z, h, 0.2 * M, 0.2 * M, 0, high * M, '#8d9296');
   block(x, z, h, 0.5 * M, 1.6 * M, high * M, (high + 0.5) * M, '#5a5f66');
   lamps.block(x, z, h, 0.6 * M, 1.5 * M, (high + 0.05) * M, (high + 0.4) * M, '#fff4d6');
-  pool(x, z, r);
 };
+/** One that lights r metres around its foot. */
+const mast = (x: number, z: number, h: number, high: number, r: number) => {
+  post(x, z, h, high);
+  lamp(x, z, r * M, true);
+};
+export const FLOODS: {i: number; x: number; z: number; h: number}[] = [];
 
 /* grandstands: rows of seats facing the track, on their left */
 const ROWS = 9,
@@ -89,7 +81,7 @@ each(TER.camps, (x, z, h) => {
     if (rnd() < 0.7) {
       lamps.block(...p(-l / 4, -1.5), h, 1.3 * M, 2.62 * M, 1.7 * M, 2.4 * M, '#ffcf87');
       lamps.block(...p(0.3, 2.2), h, 3.8 * M, 0.08 * M, 2.4 * M, 2.5 * M, '#ffb35c');
-      pool(...p(0.3, 1.6), 6);
+      lamp(...p(0.3, 1.6), 6 * M);
     }
   } else if (kind < 0.62) {
     const [a, b] = [p(0, -1.6), p(0, 1.6)]; // a ridge tent: its two sides lean on each other
@@ -132,7 +124,7 @@ pits.forEach((s, i) => {
   for (const v of [5, 5.75]) block(...p(-1.5, v), s.h, 0.7 * M, 0.7 * M, 0, 1.2 * M, '#1d2026'); // tyres
   block(...p(2.6, 4.4), s.h, 0.7 * M, 0.7 * M, 0, 2.1 * M, '#d4d6d8'); // fuel tower
   lamps.block(...p(0, 4.75), s.h, 4 * M, 0.08 * M, 2.4 * M, 2.5 * M, '#fff4d6');
-  pool(...p(0, 2.5), 9);
+  lamp(...p(0, 3.5), 9 * M);
 });
 const mine = new THREE.Mesh(new THREE.BoxGeometry(4.5 * M, 0.34 * M, 2.7 * M), playerMat); // your tent, in your colour
 track.add(mine);
@@ -162,10 +154,32 @@ export function yours() {
     block(...p(u, 0), h, 5 * M, 0.3 * M, 0, 3.4 * M, open ? '#23272d' : '#e4e6e8');
     if (open) lamps.block(...p(u, -0.12), h, 4.4 * M, 0.2 * M, 0.2 * M, 3 * M, '#c9b98f');
     block(...p(u, -0.6), h, 5.6 * M, 1.2 * M, 3.6 * M, 3.8 * M, '#2f5f9e');
-    if (open) pool(...p(u, -3), 6);
+    if (open) lamp(...p(u, -2), 7 * M);
   }
 }
 
+/* floodlights at the main corners and where the pit lane leaves the track and comes back; the straights stay dark */
+{
+  const W = 20, // points before and after, ≈ 45 m
+    turn = PTS.map((p, i) => {
+      const [a, b] = [PTS[(i - W + N) % N], PTS[(i + W) % N]],
+        d = Math.atan2(b.z - p.z, b.x - p.x) - Math.atan2(p.z - a.z, p.x - a.x);
+      return Math.atan2(Math.sin(d), Math.cos(d));
+    }),
+    far = (i: number, j: number) => Math.min(Math.abs(i - j), N - Math.abs(i - j)),
+    nearest = (x: number, z: number) =>
+      PTS.reduce((m, p, i) => (Math.hypot(p.x - x, p.z - z) < Math.hypot(PTS[m].x - x, PTS[m].z - z) ? i : m), 0),
+    spots = [nearest(TER.pit[0], TER.pit[1]), nearest(TER.pit.at(-2)!, TER.pit.at(-1)!)];
+  for (const i of turn.map((_, i) => i).sort((a, b) => Math.abs(turn[b]) - Math.abs(turn[a])))
+    if (Math.abs(turn[i]) > 0.35 && spots.every(j => far(i, j) > 45)) spots.push(i);
+  for (const i of spots) {
+    const p = stand(i, 24, turn[i] > 0 ? [-1, 1] : [1, -1]); // outside the corner if there is room
+    if (!p) continue;
+    post(p.x, p.z, p.h, 14);
+    lamp(PTS[p.i].x, PTS[p.i].z, 38 * M, true); // aimed at the track
+    FLOODS.push(p);
+  }
+}
 /* signs: made-up brands on the bridges and along the walls next to the track */
 const BRANDS = [
     ['SKYVAULT CARGO', '#16305c', '#ffffff'],
@@ -248,7 +262,7 @@ for (const [top, colour, q, low] of TER.buildings as [number, string, number[], 
     top - 0.2,
     flood ? '#fff4d6' : '#ffe2a8'
   );
-  if (flood) pool(x, z - 7 * M, 17); // the podium is north of them
+  if (flood) lamp(x, z - 7 * M, 17 * M, true); // the podium is north of them
 }
 const flat = (g: THREE.BufferGeometry, p: number[], uv: number[]) => {
   g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
@@ -271,31 +285,13 @@ const board = new THREE.MeshLambertMaterial({
   })
 });
 track.add(new THREE.Mesh(flat(new THREE.BufferGeometry(), signs, signUv), board));
-const light = new THREE.MeshBasicMaterial({
-    transparent: true,
-    depthWrite: false,
-    fog: false,
-    blending: THREE.AdditiveBlending,
-    color: 0xffdca0,
-    map: canvasTex(64, 64, (g, w) => {
-      const r = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
-      r.addColorStop(0, '#fff');
-      r.addColorStop(0.5, '#555');
-      r.addColorStop(1, '#000');
-      g.fillStyle = r;
-      g.fillRect(0, 0, w, w);
-    })
-  }),
-  glow = new THREE.Mesh(flat(new THREE.BufferGeometry(), pools, poolUv), light);
-track.add(glow);
 const public_ = figures(people.length, i => people[i].shirt);
 people.forEach(({x, y, z, h}, i) => public_.place(i, x, y, z, h));
 const things = add(),
   bulbs = lamps.add(new THREE.MeshBasicMaterial({vertexColors: true}));
-/** How dark it is, 0 to 1: lamps and their light on the ground, and what stands in it. */
+bakeLamps(groundY);
+/** How dark it is, 0 to 1: the lamps and what they light. */
 export function lightUp(night: number) {
-  light.opacity = night * 0.32;
-  glow.visible = night > 0;
+  setLamps(night);
   bulbs.color.setScalar(0.25 + night * 0.75); // by day, dark glass
-  for (const m of [things, public_.mat, ...crewMats, board]) m.color.setScalar(1 + night);
 }
