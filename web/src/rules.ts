@@ -172,6 +172,31 @@ export const TRAFFIC = [0.8, 0.6], // seconds lost at most by a car lapping anot
   CLOSE = 0.008, // laps behind another car, whatever its class, from where a driver can run into it (1 s)
   TOUCH = 1, // chance of that each lap, × the driver's chance of a mistake
   WALLED = 0.07; // share of the mistakes made alone that end against a wall
+/** Following another car: on the straights its slipstream pulls, in the fast corners its dirty air takes grip away. Shares
+    of the lap, the same for every class (measured on the racing lines): in the slow corners nothing changes. */
+export const STRAIGHTS = [
+    [-0.045, 0.035], // start and finish
+    [0.255, 0.3],
+    [0.4, 0.45],
+    [0.59, 0.64],
+    [0.76, 0.88], // Ullman
+    [0.955, 1.035]
+  ],
+  FAST = [
+    [0.04, 0.08],
+    [0.22, 0.25],
+    [0.36, 0.4],
+    [0.5, 0.54],
+    [0.64, 0.71],
+    [0.94, 0.955],
+    [1.04, 1.08]
+  ],
+  WAKE = 1.5, // seconds behind another car where its air stops mattering
+  TOW = 0.02, // share of speed won on a straight right behind another car
+  GT_WAKE = 1.25, // and × that behind a GT, taller and wider than a prototype
+  DIRTY = {GTP: 0.03, LMP2: 0.03, 'GTD PRO': 0.02, GTD: 0.02} as Record<string, number>, // share lost in a fast corner there, by class
+  TOW_FUEL = 0.1, // fuel saved in a tow, share
+  DIRTY_TYRE = 0.4; // and more tyre wear in dirty air
 /** Chance, each lap, of getting past a rival of the class; d = how much faster, as a share of its speed. */
 export const passF = (d: number) => (d > 0.2 ? 1 : Math.max(0.1, Math.min(0.8, 0.2 + 40 * d)));
 /** How dark it is at an hour of the day at the circuit, 0-1; over 0.5 counts as night driving. */
