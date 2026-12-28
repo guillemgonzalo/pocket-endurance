@@ -1353,20 +1353,49 @@ function layoutRace() {
   const under = box(mini.hidden ? hud : mini),
     vm = box($('vmenu')),
     menuTop = vm.top - (G.cam === 'map' ? 56 : 0), // LAYOUT / CIRCLE above it
-    fpsTop = wide ? under.bottom + 8 : (mini.hidden ? menuTop : under.top) - $('fps').offsetHeight - 8;
-  set('--hudB', fpsTop);
+    space = innerWidth - (G.wall && wide ? $('side').offsetWidth : 0),
+    dash = $('dash'),
+    fpsH = $('fps').offsetHeight,
+    over = (mini.hidden ? menuTop : under.top) - 8; // on a phone: what is above the minimap
   const t = box($('tower')),
-    free = (t.right > vm.left ? menuTop - 8 : innerHeight - 10) - t.top,
+    r = $('radio'),
+    from = Math.max(t.right, 2) + 8; // where the radio message can start
+  // your car's panel: bottom right, above the view menu if it does not fit beside it; the low one where there is no room
+  // for the dials, and none where there is no room for that either. The radio message goes beside it, or above it where
+  // that leaves the message too narrow
+  let dashTop = 0,
+    beside = true;
+  dash.style.right = innerWidth - space + 10 + 'px';
+  for (const size of ['', 'low', 'none']) {
+    dash.className = 'pn ' + size;
+    const w = dash.offsetWidth,
+      floor = !wide ? over : space - 10 - w < vm.right + 8 ? menuTop - 8 : innerHeight - 12;
+    dash.style.bottom = innerHeight - floor + 'px';
+    dashTop = floor - dash.offsetHeight;
+    beside = space - 18 - w - from >= 240;
+    const clear = under.bottom + 16 + fpsH;
+    if (
+      wide
+        ? beside
+          ? dashTop > clear
+          : Math.min(menuTop, dashTop) - r.offsetHeight - 16 > Math.max(clear, box($('sideT')).bottom)
+        : size && dashTop > box($('race')).bottom + 16 + fpsH
+    )
+      break;
+  }
+  const fpsTop = wide ? under.bottom + 8 : (dash.offsetHeight ? dashTop - 8 : over) - fpsH;
+  set('--hudB', fpsTop);
+  const free = (t.right > vm.left ? menuTop - 8 : innerHeight - 10) - t.top,
     rows = Math.max(1, Math.min(TOP, Math.floor((free - TOWER_H) / (ROW_H * 4))));
   $('tower').style.setProperty('--n', String(rows));
   updateTower(rows);
-  // the radio message: above the view menu, clear of the tower
-  const r = $('radio'),
-    space = innerWidth - (G.wall && wide ? $('side').offsetWidth : 0),
-    left = Math.max(t.right + 8, space / 2 - 170);
+  // the radio message: above the view menu, clear of the tower and of your car's panel
+  const shown = wide && dash.offsetHeight,
+    end = space - 10 - (shown && beside ? dash.offsetWidth + 8 : 0),
+    left = Math.max(from, Math.min(space / 2 - 170, end - 340));
   r.style.left = left + 'px';
-  r.style.maxWidth = Math.min(340, space - left - 10) + 'px';
-  r.style.bottom = innerHeight - (wide ? menuTop : fpsTop) + 8 + 'px';
+  r.style.maxWidth = Math.min(340, end - left) + 'px';
+  r.style.bottom = innerHeight - (!wide ? fpsTop : shown && !beside ? Math.min(menuTop, dashTop) : menuTop) + 8 + 'px';
 }
 /** Laps between a car and the player's. */
 const gapTo = (o: Car) => Math.abs(o.laps + o.dist - R.me.laps - R.me.dist);
