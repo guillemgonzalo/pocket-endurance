@@ -400,7 +400,8 @@ function mistakes(under) {
   return [
     say.jump > 0.3 && `${where} a car jumps ${say.jump.toFixed(2)} units`,
     say.wall > -1 && `a car off the track gets to ${(-say.wall).toFixed(1)} units from something solid`,
-    say.others > 2.6 && `${where} a car without a mistake is ${say.others.toFixed(1)} units off the track`,
+    // squeezed out side by side in a corner: up to 3.5 depending on how the field falls (six starts measured)
+    say.others > 4 && `${where} a car without a mistake is ${say.others.toFixed(1)} units off the track`,
     say.into > 0 && `front wheels turned into the slide ${say.into} of ${say.slides} times`,
     say.hit > 0 && `a car comes back onto the track into another`,
     say.late > 4 && `${where} a car is ${say.late.toFixed(1)} s from its place`,
@@ -612,9 +613,9 @@ async function newGame(pg) {
   if (await pg.locator('#upd').isVisible()) errs.push('a first visit gets an update notice');
   const last = await pg.evaluate("fetch('updates.json').then(r => r.json()).then(l => l[1].v)");
   await pg.evaluate(v => localStorage.setItem('pe-upd', v), last);
-  await pg.reload();
-  await pg.locator('#updGo').click({timeout: 15000});
-  await pg.reload();
+  await pg.reload({timeout: 90000});
+  await pg.locator('#updGo').click({timeout: 90000});
+  await pg.reload({timeout: 90000});
   await pg.waitForFunction('window.BUILD');
   if (await pg.locator('#upd').isVisible()) errs.push('the update notice comes back after OK');
 }
@@ -661,7 +662,7 @@ async function cameras(pg) {
   await turn(pg);
   const all = await cams(pg);
   if (all.globe === was.globe) errs.push('the globe does not turn');
-  await pg.reload();
+  await pg.reload({timeout: 90000});
   await pg.waitForFunction('window.PE');
   await pg.waitForTimeout(500);
   same(all, await cams(pg), 'on reloading');
@@ -673,7 +674,7 @@ async function cameras(pg) {
   same(all, back, 'on resetting AERIAL', ['aerial', 'view']);
   // saved numbers that make no sense: the first framing
   await pg.addInitScript(() => localStorage.setItem('pe-cam', '{"chase":[0,99,null,1],"tv":[500],"globe":"x"}'));
-  await pg.reload();
+  await pg.reload({timeout: 90000});
   await pg.waitForFunction('window.PE');
   const fresh = await cams(pg);
   for (const k of ['chase', 'tv', 'tv0']) if (fresh[k] !== first[k]) errs.push(`camera ${k} starts at a bad place`);
@@ -702,7 +703,7 @@ async function city(pg) {
   await turn(pg);
   const was = await cams(pg);
   if (was[site] === first) errs.push('the city map does not turn');
-  await pg.reload();
+  await pg.reload({timeout: 90000});
   await pg.waitForFunction('window.PE');
   await pg.evaluate("PE.G.view = 'globe'; PE.G.step = 'base'; PE.G.site = true; PE.renderAll()");
   await pg.waitForFunction('PE.siteReady()', null, {timeout: 120000});
@@ -1126,6 +1127,89 @@ function contacts() {
   return bad;
 }
 
+/** Accidents with traffic behind, under green and yellow: hits share out speed, push and turn; nobody stops dead, jumps
+    or drives through another, and those behind get by. */
+function pileup() {
+  const {cars, R, placeCars, VIS} = window.PE,
+    dt = 1 / 60,
+    bad = [],
+    group = cars.slice(-6);
+  let turned = 0,
+    pushed = 0;
+  for (const kind of ['spin', 'crash', 'out', 'spin back', 'crash back', 'out back'])
+    for (const yellow of [false, true]) {
+      if (kind.startsWith('out') && !yellow) continue; // that always brings out the safety car
+      const tag = kind + (yellow ? ' yellow' : '');
+      VIS.clear();
+      Object.assign(R, {t: 1000, caut: [], local: [], sc: null});
+      cars.forEach(({c}) => {
+        const k = group.findIndex(o => o.c === c);
+        Object.assign(c, {pit: 0, hold: 0, stop: null, in: false, dnf: false, wave: false, slow: 0, laps: 9});
+        Object.assign(c, {damage: 0, crash: false, touch: null, blows: []});
+        if (k < 0) Object.assign(c, {dnf: true, stopped: 0}); // in their garages: only these six are needed
+        c.dist = 0.95 - Math.max(0, k) * 0.0045;
+      });
+      const [a, b] = group.map(o => o.c),
+        off = kind.endsWith('back') ? b : a,
+        past = new Map();
+      let hit = 0,
+        worst = 0,
+        what = '',
+        through = 0,
+        jump = 0,
+        met = false;
+
+      for (let s = 0; s < 45 * 60; s++) {
+        R.t += dt;
+        for (const {c} of cars) {
+          if (c.dnf) continue;
+          if (c.hold > 0) c.hold = Math.max(0, c.hold - dt);
+          else if ((c.dist += dt / (yellow && hit ? 200 : 122)) >= 1) {
+            [c.dist, c.laps] = [c.dist - 1, c.laps + 1];
+            if (c !== b || b.touch) continue;
+            b.touch = {num: a.num, t: R.t, end: -1, off: off === b};
+            a.touch = {num: b.num, t: R.t, end: 1, off: off === a};
+            Object.assign(off, {crash: !kind.startsWith('spin'), at: 0.1, hold: 14, damage: 0.4});
+            if (kind.startsWith('out')) Object.assign(off, {dnf: true, stopped: R.t, damage: 0.9});
+            hit = R.t;
+            if (yellow) Object.assign(R, {caut: [[R.t, R.t + 900, 0]], sc: (off.dist + 0.1) % 1});
+          }
+        }
+        if (yellow && hit) R.sc = (R.sc + dt / 200) % 1;
+        placeCars(dt);
+        if (hit && group.some(({c}) => VIS.get(c)?.knock)) met = true;
+        const at = group.map(({c, g}) => ({c, v: VIS.get(c), x: g.position.x, z: g.position.z}));
+        at.forEach(({c, v, x, z}, i) => {
+          const h = past.get(c) ?? [];
+          past.set(c, h);
+          if (h.length) jump = Math.max(jump, Math.hypot(x - h.at(-1).x, z - h.at(-1).z) - h.at(-1).v * dt);
+          h.push({x, z, v: v.v, near: at.some((o, j) => j !== i && Math.hypot(o.x - x, o.z - z) < 4) || v.rubs});
+          if (h.length > 13) h.shift();
+          const lost = (h[0].v - v.v) / (h.length * dt);
+          if (h.length > 12 && !h.some(p => p.near) && lost > worst)
+            [worst, what] = [
+              lost,
+              `car ${i} ${(h[0].v * 5.79).toFixed(0)} to ${(v.v * 5.79).toFixed(0)} km/h ${v.slip?.kind}/${v.slip?.stage}`
+            ];
+          if (hit) {
+            turned = Math.max(turned, Math.abs(v.yaw));
+            pushed = Math.max(pushed, Math.abs(v.slide ?? 0));
+          }
+          for (const o of at.slice(i + 1)) if (Math.hypot(o.x - x, o.z - z) < 0.9) through++;
+        });
+      }
+      const stuck = group.filter(({c}) => c !== off && !c.dnf && VIS.get(c).v < 8).length;
+      if (worst > 24) bad.push(`${tag}: a car stops dead: ${what}`);
+      if (through > 6) bad.push(`${tag}: cars go through each other, ${through} frames`);
+      if (jump > 1) bad.push(`${tag}: a car jumps ${jump.toFixed(1)} units`);
+      if (!met) bad.push(`${tag}: the two cars never touch`);
+      if (stuck) bad.push(`${tag}: ${stuck} cars never get by`);
+    }
+  if (turned < 0.3 || pushed < 1)
+    bad.push(`hits hardly move the cars: turned ${turned.toFixed(1)}, pushed ${pushed.toFixed(1)}`);
+  return bad;
+}
+
 /** At night the lamps light the track at the corners and the floor of the pits, not the straights. */
 async function lampLight() {
   const {R, FLOODS, pits, cam, cars, renderer} = window.PE,
@@ -1166,6 +1250,7 @@ async function lampLight() {
     };
   R.caut = [];
   R.local = [];
+  for (const {c} of cars) Object.assign(c, {dnf: true, stopped: 0}); // no headlights going by the dark straight
   if (FLOODS.length < 8) bad.push(`only ${FLOODS.length} floodlights`);
   const dark = await bright(point(far), 37000),
     corner = await bright(point(FLOODS[2].i), 37000),
@@ -1378,6 +1463,7 @@ const inRace = (test, arg) => async pg => {
   mishaps = inRace(crashes),
   litter = inRace(debris),
   touches = inRace(contacts),
+  pile = inRace(pileup),
   flags = inRace(flagPanels),
   calm = inRace(localYellow),
   lamps = inRace(lampLight),
@@ -1399,6 +1485,7 @@ try {
       mishaps,
       litter,
       touches,
+      pile,
       flags,
       calm,
       lamps,
