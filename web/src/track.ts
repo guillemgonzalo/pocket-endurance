@@ -1990,7 +1990,7 @@ function damage(g: THREE.Group, c: Car, m: THREE.Object3D, v: Seen | undefined, 
       const [on, side, hard] = v.knock;
       const at = [Math.max(-2.2, Math.min(2.2, -on * 0.8)), Math.max(-0.92, Math.min(0.92, -side * 0.8))];
       // two cars that lean on each other touch on every frame: the hardest moment is what counts
-      const same = R!.t - (v.knocked?.t ?? -9) < 1 ? v.knocked!.hard : 0;
+      const same = v.knocked && R!.t - v.knocked.t < 1 ? v.knocked.hard : 0;
       if (hard > same) {
         blow([...at, hard - same, 2]);
         if (c.me) scuff(c, at[0], at[1], hard - same);

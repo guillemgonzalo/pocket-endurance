@@ -644,6 +644,17 @@ async function newGame(pg) {
   await pg.reload({timeout: 90000});
   await pg.waitForFunction('window.BUILD');
   if (await pg.locator('#upd').isVisible()) errs.push('the update notice comes back after OK');
+  // offline for a moment is not an update; a new version is
+  const look = async () => {
+    await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+    await pg.waitForTimeout(1500);
+    return pg.locator('#upd').isVisible();
+  };
+  await pg.route('**/updates.json', r => r.abort());
+  if (await look()) errs.push('an update notice with no answer from the server');
+  await pg.unroute('**/updates.json');
+  await pg.route('**/updates.json', r => r.fulfill({json: [{v: '9999-01-01.1', changes: ['New']}]}));
+  if (!(await look())) errs.push('no update notice for a new version');
 }
 
 /** Every camera's place as the game saves it (it does when the page hides), rounded. */
@@ -1113,6 +1124,13 @@ function contacts() {
     dt = 1 / 60,
     bad = [],
     pairs = [];
+  // two cars one on top of the other before the start
+  VIS.clear();
+  R.t = -100;
+  for (let s = 0; s < 30; s++) {
+    cars[1].c.dist = cars[0].c.dist;
+    placeCars(dt);
+  }
   VIS.clear();
   Object.assign(R, {t: 1000, caut: [], sc: null});
   cars.forEach(({c}, i) => {
