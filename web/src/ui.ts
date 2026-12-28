@@ -1278,13 +1278,7 @@ export function renderRaceUI() {
         : ''
     }`;
   $('wx').innerHTML =
-    `${sebClock(raceMs(R.t))} <span class="${flag === 'Green' ? 'gr' : 'ye'}">${flag}</span> <span class="${rain ? 'bl' : 'mu'}">${rain ? 'Rain' : 'Dry'}</span>${isNight(R.t) ? ' <span class="mu">Night</span>' : ''}${
-      c.dnf || c.pit || y || !c.air
-        ? ''
-        : c.air === 'tow'
-          ? ' <span class="gr">Slipstream</span>'
-          : ' <span class="ye">Dirty air</span>'
-    }`;
+    `${sebClock(raceMs(R.t))} <span class="${flag === 'Green' ? 'gr' : 'ye'}">${flag}</span> <span class="${rain ? 'bl' : 'mu'}">${rain ? 'Rain' : 'Dry'}</span>${isNight(R.t) ? ' <span class="mu">Night</span>' : ''}`;
   // the last radio message, for RADIO_MS
   if (R.log[0] !== radio.s) {
     radio = {s: R.log[0], t: performance.now()};
