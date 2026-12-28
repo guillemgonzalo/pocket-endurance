@@ -8,7 +8,7 @@ import {G, R} from './save';
 import {FORM, makeCars, type Car} from './sim';
 import LINE_DATA from './line.json';
 import {MASS, bodyY, ride, still, type Ride, type Shape} from './springs';
-import {dust, strips} from './dust';
+import {mud, smoke, strips} from './dust';
 import {sparks} from './sparks';
 import {CLEAR, drive, kerbRoom, put, wrap, type Body, type Driver, type Way} from './drive';
 /* ================= 3D: circuit ================= */
@@ -1320,16 +1320,17 @@ function bump(a: number, lat: number) {
 }
 const SPARKS = sparks();
 track.add(SPARKS.mesh);
-const DUST = dust(),
+const MUD = mud(),
+  CLOUDS = smoke(), // of tyres and of dry earth
   MARKS = strips(1, 3600, 0.15), // dirt: a couple of dozen wheels clean it
   SKIDS = strips(20, 3600, 0.015), // rubber left by tyres that lock, slide, scrub or spin: it sticks much longer
   BLACK = new THREE.Color(0x0c0d0f),
-  SMOKE = new THREE.Color(0xb9bcc0),
+  SMOKE = new THREE.Color(1, 1, 1),
   SOIL = {
     g: [0x9a8c62, 0x3d3420].map(c => new THREE.Color(c)), // dry earth and grass, and mud
     d: [0xb9a377, 0x4a3d26].map(c => new THREE.Color(c))
   };
-track.add(DUST.mesh, ...MARKS.meshes.map(paint));
+track.add(MUD.mesh, CLOUDS.mesh, ...MARKS.meshes.map(paint));
 for (const mesh of SKIDS.meshes) {
   track.add(paint(mesh));
   mesh.name = 'skids';
@@ -1371,6 +1372,9 @@ function skid(v: Seen, c: Car, g: THREE.Group, s: Shape, slows: number, turns: n
   if (v.skid && ((v.skid.left -= dt) < 0 || (!v.skid.burn && ((!now && !slides) || speed < 3)))) v.skid = undefined;
   const k = v.skid,
     on = slides ? [2, 3] : (k?.on ?? []);
+  // the longer the tyre slides, the hotter it gets and the more it smokes
+  const smokes = !!(k?.lock || k?.burn || slides);
+  v.heat = Math.max(0, Math.min(1, (v.heat ?? 0) + (smokes ? 1.6 : -0.8) * dt));
   if (!on.length && !v.rub) return;
   const h = -g.rotation.y,
     [x, z] = [Math.cos(h), Math.sin(h)],
@@ -1388,8 +1392,7 @@ function skid(v: Seen, c: Car, g: THREE.Group, s: Shape, slows: number, turns: n
           v.lat + f * Math.sin(off) + side * Math.cos(off)
         );
     if (!on.includes(i) || !tarmac()) return undefined;
-    if (near && (k?.lock || k?.burn || slides) && Math.random() < dt * 60)
-      DUST.add(p.x, ROAD_Y, p.z, x * speed * 0.5, z * speed * 0.5, SMOKE, false);
+    if (near && smokes) CLOUDS.add(p.x, ROAD_Y, p.z, x * speed, z * speed, v.heat!, SMOKE, wet, dt);
     if (!last) return p;
     const far = Math.hypot(p.x - last.x, p.z - last.z);
     if (far < (v.lane ? 0.5 : 3.5)) return last;
@@ -1418,8 +1421,10 @@ function soil(v: Seen, g: THREE.Group, s: {front: number; rear: number; half: nu
           ),
       was = v.feet?.[i];
     if (u === 'g' || u === 'd') {
-      if (near && v.v > 2 && Math.random() < dt * Math.min(40, v.v * 1.5))
-        DUST.add(p.x, ROAD_Y, p.z, x * v.v, z * v.v, SOIL[u][wet], !!wet);
+      if (near && v.v > 2) {
+        if (!wet) CLOUDS.add(p.x, ROAD_Y, p.z, x * v.v, z * v.v, Math.min(1, 0.35 + v.v / 25), SOIL[u][0], false, dt);
+        else if (Math.random() < dt * Math.min(40, v.v * 1.5)) MUD.add(p.x, ROAD_Y, p.z, x * v.v, z * v.v, SOIL[u][1]);
+      }
       return {...p, dirt: 1, u};
     }
     if (!was || was.dirt < 0.05) return undefined;
@@ -1432,7 +1437,9 @@ function soil(v: Seen, g: THREE.Group, s: {front: number; rear: number; half: nu
 /** Every car on its springs, dt seconds later. */
 function rideCars(dt: number) {
   SPARKS.move(dt, ROAD_Y); // before the new ones: the cars have moved already
-  DUST.move(dt, Math.min(1, (sun.intensity + hemi.intensity) / 1.65));
+  const lit = Math.min(1, (sun.intensity + hemi.intensity) / 1.65);
+  MUD.move(dt, lit);
+  CLOUDS.move(dt, lit);
   MARKS.move(dt);
   SKIDS.move(R && rainAt(R, R.t) ? dt * 4 : dt); // the rain washes them off sooner
   for (const {g, c, w} of carObjs) {
@@ -1707,6 +1714,7 @@ type Seen = Body & {
   ready?: boolean; // standing in its stall: it may spin its wheels when it goes
   hard?: string; // braking or cornering hard, last frame
   skid?: {on: number[]; dark: number; left: number; lock?: boolean; burn?: boolean}; // the wheels leaving rubber, for `left` s more
+  heat?: number; // of tyres that slide, 0..1: how much they smoke
   rub?: ({x: number; z: number} | undefined)[]; // where each of them left the last bit
   feet?: ({x: number; z: number; dirt: number; u: 'g' | 'd'} | undefined)[]; // its wheels while they carry dirt
   ease: number[]; // from the lane to where it was on track, (x, z, heading): fades out

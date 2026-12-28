@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
-/** What the wheels throw up off the asphalt: puffs of dust that hang and spread, or lumps of mud that fall. */
-export function dust(max = 600) {
+/** Lumps of mud that the wheels throw up off a wet track: they fly and fall. */
+export function mud(max = 600) {
   const geo = new THREE.BufferGeometry()
       .setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(max * 3), 3))
       .setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(max * 4), 4)),
@@ -9,23 +9,21 @@ export function dust(max = 600) {
       geo,
       new THREE.PointsMaterial({size: 0.7, vertexColors: true, transparent: true, depthWrite: false})
     ),
-    live: {p: number[]; v: number[]; c: THREE.Color; mud: boolean; t: number; life: number}[] = [];
+    LIFE = 0.8,
+    live: {p: number[]; v: number[]; c: THREE.Color; t: number}[] = [];
   mesh.frustumCulled = false;
   mesh.visible = false;
   return {
     mesh,
     /** One more from a wheel moving at (vx, vz) units/s. */
-    add(x: number, y: number, z: number, vx: number, vz: number, c: THREE.Color, mud: boolean) {
+    add(x: number, y: number, z: number, vx: number, vz: number, c: THREE.Color) {
       if (live.length >= max) live.shift();
-      const k = mud ? 0.5 : 0.15 + Math.random() * 0.2,
-        r = () => Math.random() - 0.5;
+      const r = () => Math.random() - 0.5;
       live.push({
         p: [x + r() * 0.4, y + 0.1, z + r() * 0.4],
-        v: [vx * k + r() * 1.5, mud ? 1 + Math.random() * 2.5 : 0.4 + Math.random() * 0.8, vz * k + r() * 1.5],
+        v: [vx * 0.5 + r() * 1.5, 1 + Math.random() * 2.5, vz * 0.5 + r() * 1.5],
         c,
-        mud,
-        t: 0,
-        life: mud ? 0.8 : 1.5 + Math.random() * 1.5
+        t: 0
       });
     },
     /** light = how lit the scene is, 0..1. */
@@ -34,21 +32,153 @@ export function dust(max = 600) {
         col = geo.attributes.color as THREE.BufferAttribute;
       for (let i = live.length - 1; i >= 0; i--) {
         const d = live[i];
-        if ((d.t += dt) > d.life) {
+        if ((d.t += dt) > LIFE) {
           live.splice(i, 1);
           continue;
         }
-        if (d.mud) d.v[1] -= 6 * dt;
-        else for (let j = 0; j < 3; j++) d.v[j] *= Math.exp(-dt * 1.5); // the air stops it
+        d.v[1] -= 6 * dt;
         for (let j = 0; j < 3; j++) d.p[j] += d.v[j] * dt;
       }
-      live.forEach(({p, c, mud, t, life}, i) => {
+      live.forEach(({p, c, t}, i) => {
         at.setXYZ(i, p[0], p[1], p[2]);
-        col.setXYZW(i, c.r * light, c.g * light, c.b * light, (mud ? 0.9 : 0.4) * (1 - t / life));
+        col.setXYZW(i, c.r * light, c.g * light, c.b * light, 0.9 * (1 - t / LIFE));
       });
       geo.setDrawRange(0, live.length);
       mesh.visible = live.length > 0;
       at.needsUpdate = col.needsUpdate = true;
+    }
+  };
+}
+
+/** Tyre smoke, and dust off dry ground: a dense cloud at the wheel, which swells and breaks up, and a thin trail behind it that hangs low over the
+ *  track for longer. Pixelated billows; on a wet track, a little white steam. */
+export function smoke(max = 2500) {
+  const geo = new THREE.BufferGeometry()
+      .setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(max * 3), 3))
+      .setAttribute('puff', new THREE.Float32BufferAttribute(new Float32Array(max * 4), 4)) // size, alpha, seed, age 0..1
+      .setAttribute('tint', new THREE.Float32BufferAttribute(new Float32Array(max * 3), 3)),
+    high = new THREE.Vector4(),
+    mat = new THREE.ShaderMaterial({
+      uniforms: {high: {value: 1}, light: {value: 1}},
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+        attribute vec4 puff;
+        attribute vec3 tint;
+        uniform float high;
+        varying vec4 p;
+        varying vec3 c;
+        void main() {
+          p = puff;
+          c = tint;
+          vec4 at = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * at;
+          gl_PointSize = puff.x * high * projectionMatrix[1][1] / gl_Position.w;
+          // as deep as its near side: the ground does not cut it in a straight line
+          at.z += puff.x * 0.6;
+          vec4 near = projectionMatrix * at;
+          if (near.w > 0.1) gl_Position.z = near.z / near.w * gl_Position.w;
+        }`,
+      fragmentShader: `
+        uniform float light;
+        varying vec4 p;
+        varying vec3 c;
+        float dice(vec2 a) { return fract(sin(dot(a, vec2(12.99, 78.23)) + p.z * 43.7) * 43758.5); }
+        void main() {
+          vec2 q = (floor(gl_PointCoord * 14.0) + 0.5) / 7.0 - 1.0; // big pixels
+          float turn = p.z * 6.28 + p.w * (p.z - 0.5) * 3.0;
+          vec2 r = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * q;
+          // three lobes and a ragged edge, more of it as the puff breaks up
+          float lobes = 0.78 + 0.16 * sin(atan(r.y, r.x) * 3.0 + p.z * 9.0),
+            body = lobes - length(q) - dice(floor(r * 4.0)) * (0.15 + 0.55 * p.w);
+          if (body < 0.0) discard;
+          float lit = 0.85 - 0.15 * q.y; // paler on top
+          gl_FragColor = vec4(c * lit * light, p.y * min(1.0, 0.45 + body * 1.6));
+        }`
+    }),
+    mesh = new THREE.Points(geo, mat),
+    live: {
+      p: number[];
+      v: number[];
+      c: THREE.Color;
+      from: number;
+      to: number;
+      a: number;
+      seed: number;
+      t: number;
+      life: number;
+    }[] = [];
+  mesh.name = 'smoke';
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  mesh.onBeforeRender = r => {
+    mat.uniforms.high.value = r.getCurrentViewport(high).w / 2;
+    mat.uniformsNeedUpdate = true;
+  };
+  const r = () => Math.random() - 0.5;
+  return {
+    mesh,
+    /** A wheel that raised smoke of colour c for dt seconds up to (x, z), moving at (vx, vz) units/s;
+     *  hard = how much, 0..1. */
+    add(
+      x: number,
+      y: number,
+      z: number,
+      vx: number,
+      vz: number,
+      hard: number,
+      c: THREE.Color,
+      wet: boolean,
+      dt: number
+    ) {
+      const far = Math.hypot(vx, vz) * dt,
+        puff = (trail: boolean) => {
+          if (live.length >= max) live.shift();
+          const back = Math.random() * dt, // anywhere on the way since the last frame: no gaps at speed
+            keeps = trail ? 0.02 : 0.12 + Math.random() * 0.2, // of the speed of the wheel
+            big = (trail ? 1.3 : 1 + 1.7 * hard) * (wet ? 0.6 : 1) * (0.7 + Math.random() * 0.6);
+          live.push({
+            p: [x - vx * back + r() * 0.25, y + (trail ? 0.15 : 0.2), z - vz * back + r() * 0.25],
+            v: [vx * keeps + r(), trail ? 0.08 : 0.4 + Math.random() * 0.7 * hard, vz * keeps + r()],
+            c,
+            from: trail ? 0.4 : 0.35,
+            to: big,
+            a: (trail ? 0.16 : 0.3 + 0.35 * hard) * (wet ? 0.5 : 1),
+            seed: Math.random(),
+            t: 0,
+            life: (trail ? 3.5 + Math.random() * 2.5 : 0.9 + (0.6 + Math.random()) * hard) * (wet ? 0.4 : 1)
+          });
+        };
+      // so many a second and so many a unit
+      for (let n = (14 * dt + far * 0.9) * (0.4 + hard) * (wet ? 0.4 : 1); n > Math.random(); n--) puff(false);
+      if (!wet) for (let n = 3 * dt + far * 0.7; n > Math.random(); n--) puff(true);
+    },
+    /** light = how lit the scene is, 0..1. */
+    move(dt: number, light: number) {
+      const at = geo.attributes.position as THREE.BufferAttribute,
+        puff = geo.attributes.puff as THREE.BufferAttribute,
+        tint = geo.attributes.tint as THREE.BufferAttribute,
+        slow = Math.exp(-dt * 1.8);
+      for (let i = live.length - 1; i >= 0; i--) {
+        const d = live[i];
+        if ((d.t += dt) > d.life) {
+          live.splice(i, 1);
+          continue;
+        }
+        d.v[0] = d.v[0] * slow + 0.35 * (1 - slow); // a light breeze takes it
+        d.v[2] = d.v[2] * slow + 0.2 * (1 - slow);
+        for (let j = 0; j < 3; j++) d.p[j] += d.v[j] * dt;
+      }
+      live.forEach(({p, c, from, to, a, seed, t, life}, i) => {
+        const age = t / life;
+        tint.setXYZ(i, c.r, c.g, c.b);
+        at.setXYZ(i, p[0], p[1], p[2]);
+        puff.setXYZW(i, from + (to - from) * Math.sqrt(age), a * Math.min(1, t * 12) * (1 - age), seed, age);
+      });
+      geo.setDrawRange(0, live.length);
+      mat.uniforms.light.value = light;
+      mesh.visible = live.length > 0;
+      at.needsUpdate = puff.needsUpdate = tint.needsUpdate = true;
     }
   };
 }

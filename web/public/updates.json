@@ -1,4 +1,6 @@
 [
+  {"v": "2026-12-28.3", "changes": ["Cars off the track raise real clouds of dust in the dry, in the colour of the ground"]},
+  {"v": "2026-12-28.2", "changes": ["New tyre smoke: a thick cloud at the wheel and a thin trail behind when a car locks up, slides or spins its wheels leaving the pits", "The longer a tyre slides, the more it smokes; on a wet track, just a little steam"]},
   {"v": "2026-12-28.1", "changes": ["Cars no longer drive into the tyre wall before the finish line, or into any other wall"]},
   {"v": "2026-12-27.28", "changes": ["Nine more race cars have cleaner low-poly bodywork, with better lights, wings and grilles", "Cars keep their shape and lights when seen from far away"]},
   {"v": "2026-12-27.27", "changes": ["The Stallion GT has its low-poly edges back, with cleaner panels"]},
