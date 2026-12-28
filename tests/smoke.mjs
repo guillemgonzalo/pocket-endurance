@@ -413,7 +413,7 @@ function mistakes(under) {
 /** Every car stops for all the jobs, one after another down the pit lane: up on its jacks, its four wheels off and all
     of it back in place, nobody of any crew inside a car, everyone home at the end. */
 function stops() {
-  const {cars, R, placeCars, crews, pits, yards, VIS} = window.PE,
+  const {cars, R, placeCars, crews, pits, yards, VIS, cam} = window.PE,
     M = TERRAIN.scale,
     kept = cars.map(({c}) => ({...c})),
     {t, caut, sc} = R,
@@ -442,6 +442,11 @@ function stops() {
         })
       ),
     left = new Set();
+  let puffs = 0, // of tyre smoke, at once
+    scene = cars[0].g;
+  while (scene.parent) scene = scene.parent;
+  const cloud = scene.getObjectByName('smoke');
+  cam.position.set(pits[27].x, 20, pits[27].z); // smoke is only drawn near the camera
   let slow = 0,
     frames = 0;
   R.t = 2000; // the race is on, no formation lap
@@ -468,6 +473,7 @@ function stops() {
       }
     });
     placeCars(dt);
+    if (cloud.visible) puffs = Math.max(puffs, cloud.geometry.drawRange.count);
     const a = performance.now();
     crews(dt);
     slow += performance.now() - a;
@@ -509,6 +515,7 @@ function stops() {
   }
   const bad = [],
     burns = seen.filter(x => x.burn).length;
+  if (puffs < 20) bad.push(`only ${puffs} puffs of smoke from the wheels that spin`);
   if (burns < 20 || burns > 53) bad.push(`${burns} of 55 cars spin their wheels on the way out of the stall`);
   cars.forEach((o, i) => {
     if (seen[i].lift < 0.1) bad.push(`car ${i} never on its jacks`);
