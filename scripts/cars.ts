@@ -15,12 +15,16 @@
       metres further away (track.ts), and so does this when it looks at what can be seen.
       It also builds new wheels where the old ones were (wheel(): the simplified models had lost their spokes), with a
       brake disc behind the spokes; the calipers don't turn, they are the "brakes" mesh.
+   3. divide(): the parts that can come off (CUTS). In body, glass, dark, light and taillight the triangles go by part:
+      the node's extras.parts = {part: [first vertex, how many]}. The scene's extras.parts = {part: {pivot, axis, box}}.
+      inner(): what is seen where a part is missing, hidden by the game while the car is whole.
    Front = −x, the driver's right = −z, metres. */
 import {readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 type V3 = [number, number, number];
 type Tri = {p: V3[]; n: V3[]}; // three corners: positions and normals
+type Plane = [number, number, number, number, number]; // a, b, na, nb, at: na·v[a] + nb·v[b] ≥ at
 type Piece = {tris: Tri[]; lo: V3; hi: V3};
 const DIR = (process.argv[2] || fileURLToPath(new URL('../web/public/models/vehicles/race', import.meta.url))) + '/',
   CORNERS = [
@@ -121,8 +125,8 @@ function writer(json: any, path: string) {
     out.meshes.push({name, primitives: [{attributes, material}]});
     out.nodes.push({name, mesh: out.meshes.length - 1, ...(at && {translation: at})});
   };
-  const save = () => {
-    out.scenes = [{nodes: out.nodes.map((_: any, i: number) => i)}];
+  const save = (extras?: any) => {
+    out.scenes = [{nodes: out.nodes.map((_: any, i: number) => i), extras}];
     out.buffers = [{byteLength: size}];
     const text = Buffer.from(JSON.stringify(out)),
       head = Buffer.concat([text, Buffer.alloc((4 - (text.length % 4)) % 4, ' ')]),
@@ -617,7 +621,7 @@ function plate({z, t, shape}: Plate): Tri[] {
 }
 
 /** A triangle cut by planes [axis a, axis b, na, nb, d] (inside: na·v[a] + nb·v[b] ≥ d): what falls inside all, and the rest. */
-function carve(t: Tri, planes: [number, number, number, number, number][]): {inside: Tri[]; rest: Tri[]} {
+function carve(t: Tri, planes: Plane[]): {inside: Tri[]; rest: Tri[]} {
   const rest: Tri[] = [],
     fan = (p: V3[]) => p.slice(2).map((v, i): Tri => ({p: [p[0], p[i + 1], v], n: t.n}));
   let p = t.p;
@@ -663,35 +667,37 @@ function stencil(l: Tri[], dir: number, x: number, shape: [number, number][], s:
   return {inside: cut.flatMap(c => c.inside), rest: cut.flatMap(c => c.rest)};
 }
 
+const H = 0.04; // m between the lines of scan()
+/** First and last car along every line parallel to an axis: line i, j of the next two axes under i * 1000 + j. */
+function scan(l: Tri[], a: number) {
+  const m = new Map<number, [number, number]>(),
+    [b, c] = [(a + 1) % 3, (a + 2) % 3];
+  for (const {p} of l) {
+    const [A, B, C] = p,
+      d = (B[b] - A[b]) * (C[c] - A[c]) - (B[c] - A[c]) * (C[b] - A[b]);
+    if (Math.abs(d) < 1e-9) continue;
+    const [b0, b1] = range(p.map(v => v[b])),
+      [c0, c1] = range(p.map(v => v[c]));
+    for (let i = Math.ceil(b0 / H); i <= b1 / H; i++)
+      for (let j = Math.ceil(c0 / H); j <= c1 / H; j++) {
+        const u = ((i * H - A[b]) * (C[c] - A[c]) - (j * H - A[c]) * (C[b] - A[b])) / d,
+          v = ((B[b] - A[b]) * (j * H - A[c]) - (B[c] - A[c]) * (i * H - A[b])) / d;
+        if (u < 0 || v < 0 || u + v > 1) continue;
+        const x = A[a] + u * (B[a] - A[a]) + v * (C[a] - A[a]),
+          k = i * 1000 + j,
+          e = m.get(k);
+        if (!e) m.set(k, [x, x]);
+        else m.set(k, [Math.min(e[0], x), Math.max(e[1], x)]);
+      }
+  }
+  return m;
+}
+
 /** A dark block of cubes inside the car: a cube is inside when there is car ahead, behind, on both sides and above it
  *  (for most of 9 lines each way, so that a hole doesn't matter), and so are all the cubes around it. */
 function core(l: Tri[], wheels: {at: V3; r: number}[]): Tri[] {
   const D = 0.08,
-    H = D / 2, // lines every 4 cm
-    // for each axis, first and last car along each line
-    ends = [0, 1, 2].map(a => {
-      const m = new Map<number, [number, number]>(),
-        [b, c] = [(a + 1) % 3, (a + 2) % 3];
-      for (const {p} of l) {
-        const [A, B, C] = p,
-          d = (B[b] - A[b]) * (C[c] - A[c]) - (B[c] - A[c]) * (C[b] - A[b]);
-        if (Math.abs(d) < 1e-9) continue;
-        const [b0, b1] = range(p.map(v => v[b])),
-          [c0, c1] = range(p.map(v => v[c]));
-        for (let i = Math.ceil(b0 / H); i <= b1 / H; i++)
-          for (let j = Math.ceil(c0 / H); j <= c1 / H; j++) {
-            const u = ((i * H - A[b]) * (C[c] - A[c]) - (j * H - A[c]) * (C[b] - A[b])) / d,
-              v = ((B[b] - A[b]) * (j * H - A[c]) - (B[c] - A[c]) * (i * H - A[b])) / d;
-            if (u < 0 || v < 0 || u + v > 1) continue;
-            const x = A[a] + u * (B[a] - A[a]) + v * (C[a] - A[a]),
-              k = i * 1000 + j,
-              e = m.get(k);
-            if (!e) m.set(k, [x, x]);
-            else m.set(k, [Math.min(e[0], x), Math.max(e[1], x)]);
-          }
-      }
-      return m;
-    }),
+    ends = [0, 1, 2].map(a => scan(l, a)),
     {lo, hi} = box(l),
     key = (v: V3) => v.join(),
     ids = [0, 1, 2].map(a => {
@@ -1747,10 +1753,352 @@ function clean(file: string) {
   );
 }
 
+// The parts that come off, cut from the finished car. A region: a convex shape seen from the side [x, y, x, y, ...] and
+// how far from the middle it goes, `from` to `to` in |z| (`to` may lean: at x −2 and at x −1). The first region wins; the
+// rest is the shell. `bumper`, `rear`: top of the bumpers. `hood`: its rear edge, half width at x −2 and −1. `door`: its
+// outline, from the bottom of the front edge. `mirror`: x0, x1, y0, from the middle. `wing`: the line under it.
+// `screen`: foot of the windscreen. `cover`: where the engine cover starts.
+type Region = [part: string, shape: number[], from: number, to?: number | number[]];
+type Cut = {mirror?: number[]; wing: number[]} & (
+  {bumper: number; hood: number[]; door: number[]; rear: number} | {screen: number; cover: number}
+);
+const CUTS: Record<string, Cut> = {
+  gt3: {
+    bumper: 0.645,
+    hood: [-1, 0.62, 0.72],
+    door: [-0.85, 0.2, 0.4, 0.2, 0.57, 0.6, 0.5, 0.86, -0.75, 0.8],
+    rear: 0.655,
+    mirror: [-0.7, -0.3, 0.84, 0.8],
+    wing: [1.8, 1, 3, 0.97]
+  },
+  gt3_2: {
+    bumper: 0.485,
+    hood: [-1, 0.5, 0.66],
+    door: [-0.75, 0.2, 0.18, 0.21, 0.42, 0.4, 0.55, 0.65, 0.45, 0.8, -0.6, 0.78],
+    rear: 0.59,
+    mirror: [-0.56, -0.25, 0.71, 0.8],
+    wing: [1.6, 0.86, 3, 0.84]
+  },
+  gt3_3: {
+    bumper: 0.645,
+    hood: [-0.87, 0.74, 0.74],
+    door: [-0.68, 0.24, 0.47, 0.25, 0.6, 0.45, 0.66, 0.7, 0.61, 0.86, -0.6, 0.85],
+    rear: 0.625,
+    mirror: [-0.55, -0.22, 0.8, 0.82],
+    wing: [1.3, 1.1, 1.9, 0.97, 3, 0.9]
+  },
+  gt3_4: {
+    bumper: 0.655,
+    hood: [-0.62, 0.58, 0.76],
+    door: [-0.4, 0.3, 0.6, 0.4, 0.8, 0.5, 0.88, 0.7, 0.88, 0.89, -0.2, 0.86, -0.37, 0.78],
+    rear: 0.645,
+    mirror: [-0.2, 0.1, 0.87, 0.8],
+    wing: [1.8, 1, 2, 0.9, 3, 0.9]
+  },
+  gt3_5: {
+    bumper: 0.47,
+    hood: [-1.2, 0.58, 0.76],
+    door: [-0.73, 0.2, 0.35, 0.24, 0.52, 0.6, 0.42, 0.78, -0.6, 0.76],
+    rear: 0.68,
+    mirror: [-0.66, -0.42, 0.65, 1],
+    wing: [1.8, 0.85, 3, 0.83]
+  },
+  gtp: {screen: -1.42, cover: 0.08, mirror: [-1.12, -0.82, 0.78, 0.83], wing: [2.1, 0.76, 3, 0.7]},
+  gtp_2: {screen: -1.26, cover: 0.1, mirror: [-1.05, -0.74, 0.715, 0.74], wing: [2.05, 0.74, 3, 0.7]},
+  gtp_3: {screen: -1.4, cover: 0.12, mirror: [-0.85, -0.64, 0.68, 0.7], wing: [2, 0.78, 3, 0.74]},
+  gtp_4: {screen: -1.42, cover: 0.3, wing: [2.1, 0.74, 3, 0.7]}, // no mirrors: it has cameras
+  gtp_5: {screen: -1.36, cover: 0.1, mirror: [-1.05, -0.75, 0.62, 0.81], wing: [2.08, 0.76, 3, 0.74]},
+  lmp2: {screen: -1.45, cover: 0.33, mirror: [-1, -0.65, 0.76, 0.68], wing: [1.71, 0.72, 3, 0.68]}
+};
+// where each part still holds when it hangs, as a place in its box (x, y, z from 0 to 1; z from the middle outwards for left
+// and right parts), and what it swings about: a positive angle opens it or lets it drop. Right-hand parts turn the other way
+const HOLD: Record<string, number[]> = {
+  bumper_f: [1, 0.5, 1, -1, 0, 0],
+  nose: [1, 0.5, 1, -1, 0, 0],
+  hood: [1, 1, 0.5, 0, 0, -1],
+  cover: [0, 1, 0.5, 0, 0, 1],
+  fender_f: [0.5, 1, 0, -1, 0, 0],
+  pod_: [0.5, 1, 0, -1, 0, 0],
+  door_: [0, 0.5, 1, 0, -1, 0],
+  bumper_r: [0.2, 0.5, 1, -1, 0, 0],
+  tail: [0, 0.5, 1, -1, 0, 0],
+  wing: [0.2, 0, 0.8, -1, 0, 0],
+  mirror_: [0.5, 0, 0, 1, 0, 0]
+};
+
+function regions(car: string, front: number, rear: number): Region[] {
+  const c = CUTS[car],
+    m = c.mirror,
+    rect = (x0: number, x1: number, y0 = -1, y1 = 3) => [x0, y0, x1, y0, x1, y1, x0, y1],
+    mirror: Region[] = m ? [['mirror_', rect(m[0], m[1], m[2]), m[3]]] : [],
+    wing: Region = ['wing', [...c.wing, 3, 3, c.wing[0], 3], 0];
+  if ('door' in c) {
+    const [edge, half, wide] = c.hood;
+    return [
+      ...mirror,
+      wing,
+      ['hood', rect(-3, edge, c.bumper), 0, [half, wide]],
+      ['bumper_f', rect(-3, front - 0.27, -1, c.bumper), 0],
+      ['bumper_f', rect(-3, front, -1, 0.4), 0],
+      ['door_', c.door, 0.6],
+      ['fender_f', rect(-3, edge, 0.22), 0.5],
+      ['fender_f', rect(edge, Math.max(c.door[0], c.door.at(-2)!), 0.22, c.door.at(-1)! + 0.02), wide],
+      ['bumper_r', rect(rear + 0.3, 3, -1, c.rear), 0],
+      // what is left inside goes with the nearest part, not to float when that part is gone
+      ['bumper_f', rect(-3, front), 0],
+      ['hood', rect(front, edge, 0.3), 0, half],
+      ['bumper_r', rect(rear - 0.15, 3, -1, 0.3), 0]
+    ];
+  }
+  const mid = car === 'lmp2' ? 0.48 : 0.53, // half width of the cockpit
+    end = rear + 0.1;
+  return [
+    ...mirror,
+    ['cover', rect(end, c.wing[0], 0.66), 0, 0.07], // the fin
+    wing,
+    ['nose', rect(-3, c.screen), 0],
+    ['nose', [-3, -1, front - 0.5, -1, front + 0.55, 0.9, -3, 0.9], mid],
+    ['pod_', rect(-3, rear - 0.42, car === 'lmp2' ? 0.07 : 0.13), mid],
+    ['cover', rect(c.cover, end, 0.4), 0, mid],
+    ['tail', rect(end, 3), 0],
+    ['tail', rect(rear - 0.42, 3), mid]
+  ];
+}
+
+/** Pieces of one triangle as few triangles again, if together they make a convex shape. */
+function join(l: Tri[]): Tri[] {
+  const n = face(l[0].p),
+    a = [0, 1, 2].reduce((a, b) => (Math.abs(n[b]) > Math.abs(n[a]) ? b : a)),
+    [b, c] = [(a + 1) % 3, (a + 2) % 3],
+    turn = (p: V3, q: V3, r: V3) => (q[b] - p[b]) * (r[c] - p[c]) - (q[c] - p[c]) * (r[b] - p[b]),
+    half = (v: V3[]) =>
+      v.reduce((h: V3[], p) => {
+        while (h.length > 1 && turn(h.at(-2)!, h.at(-1)!, p) < 1e-7) h.pop();
+        return [...h, p];
+      }, []),
+    v = l.flatMap(t => t.p).sort((p, q) => p[b] - q[b] || p[c] - q[c]),
+    hull = [...half(v).slice(0, -1), ...half(v.reverse()).slice(0, -1)],
+    fan = hull
+      .slice(2)
+      .map((r, i): Tri => ({p: n[a] > 0 ? [hull[0], hull[i + 1], r] : [hull[0], r, hull[i + 1]], n: l[0].n})),
+    area = (l: Tri[]) => l.reduce((k, {p}) => k + Math.abs(turn(p[0], p[1], p[2])), 0);
+  return fan.length < l.length && Math.abs(area(fan) - area(l)) < 1e-6 ? fan : l;
+}
+
+/** Cuts a car into parts: inside each mesh the triangles of a part lie together (extras.parts), nothing moves. */
+function divide(file: string) {
+  const car = file.replace('.glb', ''),
+    {json, tris, vec} = read(DIR + file),
+    wheels = json.nodes.filter((n: any) => n.name.startsWith('wheel_')).map((n: any) => n.translation as V3),
+    [front, rear] = range(wheels.map((w: V3) => w[0])),
+    list = regions(car, front, rear).flatMap(([part, shape, from, to]) => {
+      const n = shape.length,
+        side = shape.flatMap((x, i): Plane[] => {
+          if (i % 2) return []; // corners go anticlockwise: inside is to the left of each edge
+          const [y, X, Y] = [shape[i + 1], shape[(i + 2) % n], shape[(i + 3) % n]],
+            k = 1 / Math.hypot(X - x, Y - y);
+          return [[0, 1, -(Y - y) * k, (X - x) * k, (-(Y - y) * x + (X - x) * y) * k]];
+        }),
+        within = (s: number): Plane[] => {
+          if (to === undefined) return [];
+          const [a, b] = [to].flat().concat(to);
+          return [[2, 0, -s, b - a, -a - 2 * (b - a)]]; // |z| < a + (x + 2)(b − a)
+        };
+      return from
+        ? [1, -1].map(s => ({
+            part: /nose|tail/.test(part) ? part : `${part}${s > 0 ? 'l' : 'r'}`,
+            planes: [...side, [2, 2, s, 0, from] as Plane, ...within(s)]
+          }))
+        : [{part, planes: [...side, ...within(1), ...within(-1)]}];
+    }),
+    parts = [...new Set(list.map(r => r.part)), 'shell'],
+    off = (v: V3, [a, b, na, nb, at]: Plane) => na * v[a] + nb * v[b] - at,
+    sets: Record<string, Record<string, Tri[]>> = {};
+  for (const m of json.meshes.filter((m: any) => /^(body|glass|dark|light|taillight)$/.test(m.name))) {
+    const set: Record<string, Tri[]> = (sets[m.name] = Object.fromEntries(parts.map(p => [p, []])));
+    for (const q of pieces(tris(m))) {
+      const size = Math.hypot(...sub(q.hi, q.lo)),
+        middle = (t: Tri) => [0, 1, 2].map(a => (t.p[0][a] + t.p[1][a] + t.p[2][a]) / 3) as V3,
+        area = new Map<string, number>();
+      let all = 0;
+      if (size < 1)
+        for (const t of q.tris) {
+          const part = list.find(r => r.planes.every(p => off(middle(t), p) > 0))?.part || 'shell',
+            k = Math.hypot(...face(t.p));
+          area.set(part, (area.get(part) || 0) + k);
+          all += k;
+        }
+      const [main, k] = [...area].sort((a, b) => b[1] - a[1])[0] || ['', 0];
+      // the block of cubes inside is the shell's, but for loose bits at the ends; a loose piece goes whole to the part it is mostly in
+      if (
+        m.name === 'dark' &&
+        !(size < 0.6 && /nose|tail|bumper/.test(main)) &&
+        q.tris.every(t => t.p.every(v => v.every(x => Math.abs(x / H - Math.round(x / H)) < 1e-3)))
+      )
+        set.shell.push(...q.tris);
+      else if (k > all * (size < 0.3 || m.name === 'dark' ? 0 : 0.8)) set[main].push(...q.tris);
+      else {
+        for (const t of q.tris) {
+          const by = new Map<string, Tri[]>(),
+            give = (part: string, l: Tri[]) => l.length && by.set(part, [...(by.get(part) || []), ...l]);
+          let left = [t];
+          for (const {part, planes} of list)
+            left = left.flatMap(t => {
+              const c = middle(t),
+                // m: a triangle this little over a cut is not cut
+                snap =
+                  m.name === 'dark' || (m.name === 'glass' && c[1] < 0.2)
+                    ? 0.12
+                    : m.name === 'body' && 'door' in CUTS[car]
+                      ? 0.02
+                      : 0.05,
+                cuts: Plane[] = [];
+              for (const p of planes) {
+                const [lo, hi] = range(t.p.map(v => off(v, p)));
+                if (hi <= snap && off(c, p) <= 0) return [t];
+                if (lo < -snap && hi > snap) cuts.push(p);
+              }
+              const {inside, rest} = carve(t, cuts);
+              give(part, inside);
+              return rest;
+            });
+          give('shell', left);
+          for (const [part, l] of by) set[part].push(...(by.size > 1 ? join(l) : [t]));
+        }
+      }
+    }
+  }
+
+  const {out, add, save} = writer(json, DIR + file);
+  let before = 0,
+    after = 0;
+  for (const n of json.nodes) {
+    const m = json.meshes[n.mesh],
+      {material, attributes: at} = m.primitives[0],
+      set = sets[n.name],
+      l = set ? parts.flatMap(p => set[p]) : tris(m),
+      colours =
+        at.COLOR_0 !== undefined ? l.flatMap((_, t) => [0, 1, 2].map(k => vec(at.COLOR_0, 3 * t + k))) : undefined;
+    add(n.name, material, l, undefined, colours);
+    const node = out.nodes.at(-1);
+    if (n.translation) node.translation = n.translation;
+    if (!set) continue;
+    before += tris(m).length;
+    after += l.length;
+    let first = 0;
+    node.extras = {parts: {}};
+    for (const p of parts.filter(p => set[p].length)) {
+      node.extras.parts[p] = [first, set[p].length * 3];
+      first += set[p].length * 3;
+    }
+  }
+  const of = (p: string) => Object.values(sets).flatMap(s => s[p]),
+    round = (v: V3) => v.map(x => Math.round(x * 1000) / 1000),
+    lining = inner(parts.filter(p => !/wing|mirror/.test(p)).flatMap(of), wheels);
+  add(
+    'inner',
+    json.materials.findIndex((x: any) => x.name === 'dark'),
+    lining
+  );
+  const info = Object.fromEntries(
+    parts
+      .filter(p => p !== 'shell' && of(p).length)
+      .map(p => {
+        const {lo, hi} = box(of(p)),
+          skin = p !== 'wing' && sets.body[p].length ? sets.body[p] : of(p), // held by its painted panel, not by what hangs inside
+          b = box(skin),
+          right = /_f?r$/.test(p) && p !== 'bumper_r',
+          hold = HOLD[p] || HOLD[p.slice(0, -1)],
+          axis = hold.slice(3),
+          want = [0, 1, 2].map(a => {
+            const k = a === 2 && right ? 1 - hold[a] : hold[a];
+            return b.lo[a] + k * (b.hi[a] - b.lo[a]);
+          }) as V3,
+          near = (v: V3) => Math.hypot(...sub(v, want)),
+          pivot = skin.flatMap(t => t.p).reduce((a, b) => (near(b) < near(a) ? b : a));
+        return [p, {pivot: round(pivot), axis: right ? axis.map(x => 0 - x) : axis, box: [round(lo), round(hi)]}];
+      })
+  );
+  out.asset = {...json.asset, extras: {...json.asset.extras, parts: true}};
+  save({parts: info});
+  console.log(`${file}: ${Object.keys(info).length} parts, ${before} -> ${after} triangles, ${lining.length} inside`);
+}
+
+/** What is seen where a part has come off: a dark hull a little inside the car, narrow between the wheels, and a beam at each end. */
+function inner(l: Tri[], wheels: V3[]): Tri[] {
+  const wide = scan(l, 2),
+    high = new Map([...scan(l, 1)].filter(([, e]) => e[1] > 0.3)), // not where a hole shows the floor
+    {lo, hi} = box(l),
+    N = 13,
+    M = 4,
+    [x0, x1] = [lo[0] + 0.4, hi[0] - 0.45],
+    near = (at: number, by: number) => {
+      const [a, b] = [Math.floor((at - by) / H), Math.ceil((at + by) / H)];
+      return Array.from({length: b - a + 1}, (_, i) => a + i);
+    },
+    rings = Array.from({length: N + 1}, (_, i) => {
+      const x = x0 + ((x1 - x0) * i) / N,
+        cols = near(0, 0.3).flatMap(z => near(x, 0.12).flatMap(k => high.get(z * 1000 + k) || [])),
+        up = cols.length ? Math.min(...cols.filter((_, k) => k % 2)) - 0.07 : 0.3,
+        low = Math.min(up - 0.05, Math.max(0.12, ...cols.filter((_, k) => !(k % 2)).filter(y => y < 0.3)) + 0.04),
+        side = Array.from({length: M + 1}, (_, j): V3 => {
+          const y = low + ((up - low) * j) / M,
+            ends = near(x, 0.12).flatMap(k => near(y, 0.06).map(h => wide.get(k * 1000 + h) || [-0.4, 0.4])),
+            tyre = wheels.some(w => Math.hypot(w[0] - x, w[1] - y) < w[1] + 0.26) ? (x < 0 ? 0.42 : 0.52) : 9,
+            most = Math.min(tyre, ...ends.map(e => Math.min(-e[0], e[1]) - 0.06)),
+            covered = (z: number) =>
+              [z, -z].every(z =>
+                near(z, 0.06).every(h => near(x, 0.3).every(k => (high.get(h * 1000 + k)?.[1] ?? 9) > y + 0.08))
+              );
+          let z = 0.04;
+          while (z + H <= most && covered(z + H)) z += H; // nowhere above the bodywork
+          return [x, y, z];
+        });
+      // in steps: a slope from a wide row to a narrow one would come out where the pods meet the cabin
+      const steps = side.flatMap((v, i): V3[] => (i < M ? [v, [x, v[1], Math.min(v[2], side[i + 1][2])]] : [v]));
+      return [...steps, ...steps.map(([x, y, z]): V3 => [x, y, -z]).reverse()];
+    }),
+    quad = (a: V3, b: V3, c: V3, d: V3) => [flat([a, b, c]), flat([a, c, d])],
+    n = rings[0].length,
+    cap = (r: V3[]) => r.slice(2).map((v, i) => flat([r[0], r[i + 1], v])),
+    bar = (c: V3, r: V3) => {
+      const v = (i: number): V3 => [
+        c[0] + (i & 1 ? r[0] : -r[0]),
+        c[1] + (i & 2 ? r[1] : -r[1]),
+        c[2] + (i & 4 ? r[2] : -r[2])
+      ];
+      return [
+        [0, 4, 6, 2],
+        [1, 3, 7, 5],
+        [0, 1, 5, 4],
+        [2, 6, 7, 3],
+        [0, 2, 3, 1],
+        [4, 5, 7, 6]
+      ].flatMap(([a, b, c, d]) => quad(v(a), v(b), v(c), v(d)));
+    };
+  return [
+    ...rings
+      .slice(1)
+      .flatMap((b, i) => b.flatMap((_, j) => quad(rings[i][j], b[j], b[(j + 1) % n], rings[i][(j + 1) % n]))),
+    ...cap(rings[0]).map(t => flat([t.p[0], t.p[2], t.p[1]])),
+    ...cap(rings[N]),
+    // crash structure: two rails and a beam
+    ...[x0 - 0.14, x1 + 0.14].flatMap(x => {
+      const s = Math.sign(x);
+      return [
+        bar([x, 0.33, 0], [0.03, 0.05, 0.5]),
+        ...[1, -1].flatMap(k => [bar([x - s * 0.09, 0.33, k * 0.3], [0.1, 0.03, 0.03])])
+      ].flat();
+    })
+  ];
+}
+
 for (const f of readdirSync(DIR).filter(f => f.endsWith('.glb'))) {
   if (!read(DIR + f).json.nodes.some((n: any) => n.name === 'wheel_fl')) split(f);
-  if (read(DIR + f).json.asset.extras?.clean) {
-    console.log(`${f}: done already`);
+  const {clean: neat, parts} = read(DIR + f).json.asset.extras || {};
+  if (neat) {
+    if (parts) console.log(`${f}: done already`);
+    else divide(f);
     continue;
   }
   const full = FULL[f.replace('.glb', '')];
@@ -1759,4 +2107,5 @@ for (const f of readdirSync(DIR).filter(f => f.endsWith('.glb'))) {
     recut(f, process.argv[3], full);
   }
   clean(f);
+  divide(f);
 }
