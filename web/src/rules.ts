@@ -233,16 +233,21 @@ export function repairBill(cls: string, hits: number, dnf: boolean, money: numbe
   const full = Math.round((hits * DAMAGE_COST + (dnf ? WRECK_COST : 0)) * CLASSES[cls].mult);
   return {full, paid: Math.min(full, Math.max(0, money - SAFE_MONEY))};
 }
-export const REPAIR = 90, // seconds in the pits to repair damage
-  JAM = 40, // more seconds in a stop in the first 5 minutes of rain: the whole field is in the pit lane
+/** Damage goes from 0 (none) to 1: under 0.5 the bodywork is only dented, from there a part hangs, from 0.75 it comes off. */
+export const HANGS = 0.5,
+  COMES_OFF = 0.75,
+  DAMAGE_PACE = 0.0175; // share of a lap lost with damage 1; about 1 % for an average crash
+/** Seconds in the pits to repair damage: 45 for a dent, 135 with a part to replace. */
+export const repairTime = (damage: number) => (damage ? 30 + 105 * damage : 0);
+export const JAM = 40, // more seconds in a stop in the first 5 minutes of rain: the whole field is in the pit lane
   RAIN_WIN = 35, // wets fitted before the rain: seconds won if it comes and lost if not (measured: sim --rain)
   RAIN_LOSS = 160;
 /** Seconds of each job of a stop; fuel = share of a full tank. */
-export const pitJobs = (fuel: number, tyres: boolean, change: boolean, repair: boolean) => ({
+export const pitJobs = (fuel: number, tyres: boolean, change: boolean, damage: number) => ({
   fuel: 40 * fuel,
   tyres: tyres ? 20 : 0,
   driver: change ? 25 : 0,
-  repair: repair ? REPAIR : 0
+  repair: repairTime(damage)
 });
 export type Jobs = ReturnType<typeof pitJobs>;
 /** Fuel, tyres and driver go on at the same time (IMSA allows it), repairs after them. */

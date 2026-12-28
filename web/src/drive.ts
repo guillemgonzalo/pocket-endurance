@@ -8,13 +8,14 @@ export type Road = {
   bend: (a: number) => number; // heading of the track at a float point
   within: (a: number, lat: number, kerbs: boolean) => number; // that lateral place, kept on the asphalt and the kerbs
   room: (a: number, side: number) => number; // units free of anything solid past the edge of the asphalt, −1 left, 1 right
+  junk?: {a: number; lat: number}[]; // bodywork lying about, to be steered round
   loose: (a: number, lat: number, h: number) => number; // grip a car there loses to what is under its wheels, 0..1
 };
 /** A driver's mistake: the engine has stopped the car's clock and it has seconds to lose out here. It drives on to a
     corner with room to run wide, goes off, waits for its time and a gap, comes back and pays what is left. */
 export type Slip = {
   stage: 'soon' | 'off' | 'back' | 'pay' | 'limp'; // limp = a puncture: slow, on its edge
-  kind?: 'spin' | 'crash' | 'dead'; // all the way round, into the wall, or broken down: it coasts to its place and stays
+  kind?: 'spin' | 'crash' | 'graze' | 'dead'; // all the way round, into the wall, along it, or broken down: it coasts to its place and stays
   hit?: number; // how fast it met the wall, units/s
   at: number; // track point where it runs wide
   side: number; // to the left (−1) or the right (1)
@@ -62,6 +63,8 @@ export type Body = {
   f: number; // the engine's lap share last frame
   way?: Way; // the line it was following last frame
   slip?: Slip;
+  rubs?: number; // the side it scrapes a wall with, −1 left, 1 right
+  knock?: number[]; // another car has just hit it: where, units ahead and to the right, and how hard 0..1
   yaw: number; // the nose off the way it is going, in a slide, and how fast that changes
   dYaw: number;
 };
@@ -93,6 +96,7 @@ const CAR = 4, // units between the middles of two cars nose to tail (a car is �
   TIGHT = 0.02, // curvature of a corner too tight to go into side by side (a radius of 80 m)
   PATIENCE = 1.2, // seconds a driver waits behind for a clean gap
   ROOM = 90, // from how far the queue moves over for a car waved past it
+  JUNK = 1.3, // from the middle of a car to that of a part it goes round
   THICK = 0.5, // from the middle line of a tyre wall, where the free room ends, to its face
   G = 9.81 / 1.607;
 const ease = (x: number) => {
@@ -181,6 +185,9 @@ function err(d: Driver, all: Driver[], road: Road, pace: number, lag: number, dt
   // straight on, into the wall
   if (s.stage === 'off' && s.kind === 'crash' && s.hit == null && s.t < 4)
     return {place: edge + s.side * (0.85 + road.room(b.a, s.side)), v: Math.max(14, pace * 0.7)};
+  // it leans on the wall and scrapes along it for a while
+  if (s.stage === 'off' && s.kind === 'graze' && (s.hit ?? 0) < 1.3 && s.t < 6)
+    return {place: edge + s.side * (0.85 + road.room(b.a, s.side)), v: Math.max(14, pace * 0.75)};
   if (s.stage === 'off')
     // too fast at first; then it slows down on the grass, to a crawl until it can come back
     return {place: outside(road, b.a, s), v: s.t < 0.6 && b.v > 8 ? pace : 1.5};
@@ -195,6 +202,7 @@ export function drive(all: Driver[], road: Road, t: number, dt: number) {
   if (!(dt > 0)) return;
   const {n, step} = road;
   for (const d of all) {
+    d.b.rubs = d.b.knock = undefined;
     const go = wrap(d.f - d.b.f, 1) / dt;
     d.b.f = d.f;
     // another line to follow (yellow flag, green flag): it closes on it from where it is
@@ -300,17 +308,31 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
             wish < (d.file ? 0 : 3) &&
             gap < 8 + Math.max(0, b.v - o.b.v) * 3)
       ),
-      clear = (x: number) => Math.abs(room(x) - x) < 0.01 && by.every(({o}) => Math.abs(x - o.b.lat) >= SIDE - 0.05);
+      // the parts ahead, as far off its line as they will be when it gets there
+      junk = (road.junk ?? []).flatMap(j => {
+        const gap = wrap(j.a - b.a, n) * step;
+        if (gap < -2 || gap > 10 + b.v * 2.5) return [];
+        const by = d.place == null ? aim(b.a) - aim(j.a) : 0,
+          // the sides of it with asphalt for the car
+          ways = [-JUNK, JUNK].map(x => j.lat + x).filter(y => Math.abs(road.within(j.a, y, d.kerbs) - y) < 0.1);
+        return [{lat: j.lat + by, ways: ways.map(y => y + by)}];
+      }),
+      clear = (x: number) =>
+        by.every(({o}) => Math.abs(x - o.b.lat) >= SIDE - 0.05) && junk.every(j => Math.abs(x - j.lat) >= JUNK - 0.05);
     want = room(want);
     // how fast that place moves across the track: with the line, or with the car it keeps clear of
     const slide = (o: Driver) => o.b.v * Math.sin(o.b.h - road.bend(o.b.a)),
       swing = b.v * Math.sin(slope(way, b.a, road)),
       flow = d.place != null ? 0 : side ? (b.v * (aim(b.a + 1) - aim(b.a - 1))) / (2 * step) : swing;
     let drift = flow;
-    if (by.length) {
-      const spots = [[want, drift], ...by.flatMap(({o}) => [-SIDE, SIDE].map(x => [o.b.lat + x, slide(o)]))].filter(
-          ([x]) => clear(x)
-        ),
+    if (by.length || junk.some(j => Math.abs(want - j.lat) < JUNK)) {
+      const spots = [
+          [want, drift],
+          ...junk.flatMap(j => j.ways.map(y => [y, flow])),
+          ...by
+            .flatMap(({o}) => [-SIDE, SIDE].map(x => [o.b.lat + x, slide(o)]))
+            .filter(([x]) => Math.abs(room(x) - x) < 0.01)
+        ].filter(([x]) => clear(x)),
         cost = ([x]: number[]) => {
           // changing sides behind a car is cheap, through one that is alongside it cannot be done
           const cross = by.some(({o, gap}) => Math.abs(gap) < CAR && (o.b.lat - b.lat) * (o.b.lat - x) < 0);
@@ -393,7 +415,7 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     // the tail steps out as it runs wide and swings until the tyres bite again
     const round = s?.stage === 'off' && s.kind === 'spin',
       aim =
-        s?.stage !== 'off' || s.kind === 'dead'
+        s?.stage !== 'off' || s.kind === 'dead' || s.kind === 'graze'
           ? 0
           : round
             ? -s.side * 2 * Math.PI * ease(s.t / 1.8)
@@ -401,19 +423,23 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     b.dYaw += round ? ((aim - b.yaw) * 90 - b.dYaw * 18) * dt : ((aim - b.yaw) * 14 - b.dYaw * 3) * dt;
     b.yaw += b.dYaw * dt;
     if (!round) b.yaw = wrap(b.yaw, 2 * Math.PI); // all the way round is straight again
-    solid(b, road);
+    solid(b, road, dt);
     if (!s && Math.abs(b.yaw) + Math.abs(b.dYaw) < 1e-3) b.yaw = b.dYaw = 0;
   });
   touch(all, road, dt);
 }
 /** The last resort: no car goes through a wall, however it stands. It scrapes along it and loses speed. */
-function solid(b: Body, road: Road) {
+function solid(b: Body, road: Road, dt: number) {
   const side = Math.sign(b.lat) || 1,
     turned = b.h + b.yaw - road.bend(b.a),
     reach = (Math.abs(Math.sin(turned)) * LONG + Math.abs(Math.cos(turned)) * WIDE) / 2,
     free = [-2, -1, 0, 1, 2].reduce((m, i) => Math.min(m, road.room(b.a + i, side)), 99),
     wall = road.within(b.a, side * 99, false) * side + 0.85 + free - THICK - reach;
   if (b.lat * side <= wall) return;
+  const s = b.slip,
+    leans = s?.kind === 'graze' && s.stage === 'off';
+  b.rubs = side;
+  if (leans) s!.hit = (s!.hit ?? 0) + dt;
   if (b.slip?.kind === 'crash' && b.slip.stage === 'off' && b.slip.hit == null) {
     b.slip.hit = b.v;
     b.v *= 0.35;
@@ -422,7 +448,7 @@ function solid(b: Body, road: Road) {
   b.off += side * wall - b.lat;
   b.lat = side * wall;
   if (b.dOff * side > 0) b.dOff = 0;
-  b.v *= 0.98;
+  b.v *= Math.exp(-dt * (leans ? 0.25 : 1.2));
 }
 /** How car p's body cuts into q's as they really stand, on a bend too: how deep, and the way out for p along the track
     and across it (null = they do not touch). */
@@ -448,6 +474,24 @@ function clash(p: Body, q: Body, road: Road) {
   }
   return {deep, along: out[0], across: out[1]};
 }
+/** Two cars that touch: how hard, by the speed they come together at, and where on each. */
+function knock(p: Body, q: Body, road: Road) {
+  const [ph, qh] = [p, q].map(b => b.h - road.bend(b.a)),
+    ahead = wrap(q.a - p.a, road.n) * road.step,
+    beside = q.lat - p.lat,
+    l = Math.hypot(ahead, beside) || 1,
+    shut = ((p.v * Math.cos(ph) - q.v * Math.cos(qh)) * ahead + (p.v * Math.sin(ph) - q.v * Math.sin(qh)) * beside) / l,
+    hard = clamp((shut - 1.2) / 14, 0, 0.6);
+  if (hard < 0.04) return;
+  for (const [b, h, s] of [
+    [p, ph, 1],
+    [q, qh, -1]
+  ] as const) {
+    const [c, n] = [Math.cos(h + b.yaw), Math.sin(h + b.yaw)],
+      [x, y] = [ahead * s, beside * s];
+    if (!((b.knock?.[2] ?? 0) > hard)) b.knock = [x * c + y * n, y * c - x * n, hard];
+  }
+}
 /** Bodywork is solid: a car that reaches the one ahead stays behind it, two that touch side by side lean each other apart. */
 function touch(all: Driver[], road: Road, dt: number) {
   for (let i = 0; i < all.length; i++)
@@ -456,6 +500,7 @@ function touch(all: Driver[], road: Road, dt: number) {
         q = all[j].b,
         hit = clash(p, q, road);
       if (!hit) continue;
+      knock(p, q, road);
       if (Math.abs(hit.along) > Math.abs(hit.across)) {
         const [front, back] = hit.along > 0 ? [p, q] : [q, p];
         back.v = Math.min(back.v, front.v);
