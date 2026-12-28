@@ -23,7 +23,17 @@ import {
   DAMAGE_PACE,
   HANGS,
   repairTime,
+  FCY_DAMAGE,
+  LOCAL_SLOW,
+  LOCAL_ZONE,
+  NO_STANDARD,
   SC_CATCH,
+  SC_FINAL,
+  SC_OPEN,
+  SC_SPLIT,
+  SHORT_AGAIN,
+  SHORT_START,
+  SPLASH,
   SC_CLOSE,
   SC_GAP,
   SC_LAP,
@@ -132,6 +142,8 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         dnf: false,
         stopped: -1, // race time it retired, -1 = not yet: it stands by the track until the safety car leaves
         touch: null as Touch | null, // the last time it touched another car
+        at: 0, // share of the lap where its last trouble is, 0 = not said
+        owes: false, // it was served with the pits closed: it has to come in again once they open
         crash: false, // its last mistake ended against a wall
         stint: 0,
         pit: 0, // seconds left of the stop under way
@@ -159,6 +171,8 @@ export type Car = ReturnType<typeof makeCars>[number];
 /** Contact with another car: its number, when, which end of this one took it (−1 front, 1 rear) and whether this one
  *  goes off. `seen` is for the drawing. */
 export type Touch = {num: number; t: number; end: number; off: boolean; seen?: boolean};
+/** Trouble at one place: the car, where (share of the lap), from when to when, and whether it ends in a safety car. */
+export type Local = {num: number; at: number; from: number; to: number; grows?: boolean};
 /** What the pit wall orders for one stop; whatever is missing is up to the team (autoStop). */
 export type Order = {
   lap?: number; // laps into the stint
@@ -174,7 +188,8 @@ export type Race = {
   me: Car;
   rain: number[][]; // [from, to]
   warns: number[][]; // rain alerts, [time, chance of rain 0-1]
-  caut: number[][]; // safety cars so far, [from, to]
+  caut: number[][]; // full course yellows so far, always with the safety car: [from, to, 1 = short, with the pits closed]
+  local: Local[]; // yellow flags at one place of the track
   sc?: number; // where the safety car is, in laps
   asked: {tyres?: boolean}; // alerts already given this stint
   kit: number; // repairs left
@@ -245,6 +260,7 @@ export function newRace(entry: Entry, teams: string[], kit: number, seed: number
     rain,
     warns,
     caut: [],
+    local: [],
     asked: {},
     kit,
     done: false
@@ -253,10 +269,24 @@ export function newRace(entry: Entry, teams: string[], kit: number, seed: number
 
 export const rainAt = (R: Race, t: number) => R.rain.some(([a, b]) => t >= a && t < b);
 export const yellowAt = (R: Race, t: number) => R.caut.some(([a, b]) => t >= a && t < b);
+const cautionNow = (R: Race) => R.caut.find(([a, b]) => R.t >= a && R.t < b);
+const isProto = (c: Car) => c.cls === 'GTP' || c.cls === 'LMP2';
+/** Under a full course yellow the pits are closed at first, and open by classes; in a short one, not until the green. */
+export function pitsOpen(R: Race, c: Car) {
+  const q = cautionNow(R);
+  if (!q) return true;
+  const t = R.t - q[0],
+    [proto, gt, all] = SC_OPEN;
+  return !q[2] && (t >= all || (isProto(c) ? t >= proto && t < gt : t >= gt));
+}
+/** Yellow flags out where a car is, but for its own trouble. */
+export const localAt = (R: Race, c: Car) =>
+  R.local.find(l => l.num !== c.num && R.t >= l.from && c.dist > l.at - LOCAL_ZONE[0] && c.dist < l.at + LOCAL_ZONE[1]);
 export const tankOf = (c: Car) => Math.floor(CLASSES[c.cls].tank / PRESETS[c.preset].fuel / chassisOf(c).fuel);
 const paceOf = (c: Car) => PACES[c.pace];
 /** Fills in what a race saved by an older version of the game lacks. */
 export function revive(R: Race) {
+  R.local ??= [];
   R.warns = R.warns.map(w => (typeof w === 'number' ? [w, 0.6] : w));
   R.caut = R.caut.filter(([a]) => a <= R.t); // they used to be drawn before the start
   if (yellowAt(R, R.t)) R.sc ??= leadAt(R);
@@ -273,6 +303,8 @@ export function revive(R: Race) {
     c.prep ??= prepOf();
     c.ql ??= 0;
     c.touch ??= null;
+    c.at ??= 0;
+    c.owes ??= false;
     c.bold ??= (c.num * 0.37) % 1;
   }
 }
@@ -362,14 +394,34 @@ function autoStop(s: Car & {t: number}, o: Order) {
   return {fuel, tyres, driver};
 }
 /** A stop, always at the end of a lap (from onLap): in the middle of one the car would jump to the pits. */
+function mend(R: Race, c: Car) {
+  Object.assign(c, {damage: 0, crash: false, blows: []});
+  if (c.me) R.kit--;
+}
+/** Emergency service with the pits closed: only what cannot wait, and the car owes another stop (IMSA 46.3.1.A). */
+function emergency(R: Race, c: Car, H: Host) {
+  const wet = rainAt(R, R.t) && !c.wets,
+    splash = fuelLaps(c) < 1 ? Math.min(c.fuel, tankOf(c) * SPLASH) : 0,
+    repair = c.damage >= COMES_OFF && mends(R, c),
+    jobs = pitJobs(splash / tankOf(c), wet, false, repair ? c.damage : 0);
+  c.pit = pitTime(true, jobs);
+  c.stop = {...jobs, t: c.pit};
+  c.fuel -= splash;
+  if (wet) Object.assign(c, {wets: true, tyre: 0});
+  if (repair) mend(R, c);
+  c.owes = true;
+  if (c.me) H.log('Emergency service with the pits closed: we must stop again when they open.');
+}
 function doPit(R: Race, c: Car, H: Host) {
+  if (!pitsOpen(R, c)) return emergency(R, c, H);
+  c.owes = false;
   const rain = rainAt(R, R.t),
     o: Order = c.me ? {...R.plan?.[c.stint], ...R.box} : c.call || {},
     d = autoStop({...c, t: R.t}, o),
     wrong = c.wets !== rain && R.t > c.holdWets, // the weather decides over the plan
     wets = o.tyres === 'wet' || rain,
     tyres = !!d.tyres || wrong,
-    repair = c.damage && (!c.me || (R.kit > 0 && !c.noFix)),
+    repair = mends(R, c),
     change = d.driver !== c.driver;
   const jobs = pitJobs(Math.min(1, (c.fuel - d.fuel) / tankOf(c)), tyres, change, repair ? c.damage : 0);
   c.pit = pitTime(yellowAt(R, R.t), jobs);
@@ -381,12 +433,7 @@ function doPit(R: Race, c: Car, H: Host) {
     c.wets = wets;
     if (!wets && TYRES[d.tyres]) c.comp = d.tyres;
   }
-  if (repair) {
-    c.damage = 0;
-    c.crash = false;
-    c.blows = [];
-    if (c.me) R.kit--;
-  }
+  if (repair) mend(R, c);
   if (change) {
     c.driver = d.driver;
     c.cont = 0;
@@ -486,12 +533,16 @@ const inPits = (p: {n: number; s: number}) => `${p.n} stop${p.n === 1 ? '' : 's'
 /** Laps to the flag at racing pace, and whether the fuel on board is enough for them. */
 const lapsTo = (R: Race, c: Car) => Math.ceil((RACE - R.t) / CLASSES[c.cls].base);
 const canFinish = (R: Race, c: Car) => fuelLaps(c) >= lapsTo(R, c);
+const mends = (R: Race, c: Car) => c.damage > 0 && (!c.me || (R.kit > 0 && !c.noFix));
 /** Does the car stop at the end of this lap? Asked at the pit entry, with the fuel and tyres it will have at the line. */
 function comesIn(R: Race, c: Car) {
   const fuel = c.fuel + paceOf(c).fuel,
     laps = Math.max(0, Math.floor((tankOf(c) - fuel) / paceOf(c).fuel + 1e-6)), // left in the tank then
     y = yellowAt(R, R.t),
     rain = rainAt(R, R.t);
+  // closed: only what cannot wait
+  if (!pitsOpen(R, c)) return laps < 1 || (rain && !c.wets) || (c.damage >= COMES_OFF && mends(R, c));
+  if (c.owes) return true;
   if (laps < 1 || (rain && !c.wets) || (c.wets && !rain && R.t > c.holdWets)) return true;
   if (c.me) {
     const lap = R.plan?.[c.stint]?.lap;
@@ -543,6 +594,7 @@ export function contact(R: Race, c: Car, H: Host) {
     return;
   }
   out.hold += 8 + r() * 12;
+  out.at = place(R);
   out.crash = how >= 0.92;
   if (ours)
     note(
@@ -551,6 +603,7 @@ export function contact(R: Race, c: Car, H: Host) {
       `${ours}: ${out.me ? 'we' : `#${out.num}`} ${out.crash ? 'hit the wall' : 'spin' + (out.me ? '' : 's')}.`
     );
   if (!out.crash) {
+    flagged(R, out, out.hold);
     if (r() < 0.5) damageEvt(R, out, H, `Contact with #${other.num}`, 0.15 + 0.35 * r());
     return;
   }
@@ -574,11 +627,17 @@ function onLap(R: Race, c: Car, H: Host) {
   if (!y && r() < errOf(R, c, H)) {
     c.hold += 8 + r() * 12;
     c.touch = null;
+    c.at = place(R);
     c.crash = r() < WALLED;
     if (c.crash) {
-      damageEvt(R, c, H, 'Driver error: hit a wall', 0.15 + 0.85 * r());
-      caution(R, c, 'hit a wall', H);
-    } else if (c.me) H.log('Driver error: you lose a few seconds.');
+      const hard = 0.15 + 0.85 * r();
+      damageEvt(R, c, H, 'Driver error: hit a wall', hard);
+      if (hard >= FCY_DAMAGE) caution(R, c, 'hit a wall', H);
+      else flagged(R, c, c.hold);
+    } else {
+      flagged(R, c, c.hold);
+      if (c.me) H.log('Driver error: you lose a few seconds.');
+    }
   }
   if (c.preset === 'Speed' && r() < 0.0005) damageEvt(R, c, H, 'The bumps damage the suspension', 0.45);
   if (c.tyre > lifeOf(c) && r() < 0.01) {
@@ -591,7 +650,13 @@ function onLap(R: Race, c: Car, H: Host) {
     else if (r() < 0.5) H.log(`#${c.num} (${c.cls}) retires.`);
     c.dnf = true;
     c.stopped = R.t;
-    caution(R, c, 'stopped on track', H);
+    c.at = 0.07;
+    // in a bad place, the safety car at once; else local yellows while they take it away, if it does not take too long
+    if (r() < 0.5) caution(R, c, 'stopped on track', H);
+    else {
+      flagged(R, c, 120 + r() * 120, r() < 0.4);
+      if (!c.me) H.log(`Local yellow: #${c.num} (${c.cls}) stopped off the track.`);
+    }
     return;
   }
   const left = fuelLaps(c),
@@ -629,12 +694,30 @@ function onLap(R: Race, c: Car, H: Host) {
 const leadAt = (R: Race) => Math.max(...R.cars.filter(c => !c.dnf).map(c => c.laps + c.dist), 0) + 0.02;
 /** Laps from a car forward to the safety car, 0-1. */
 const behind = (R: Race, c: Car) => (((R.sc! - c.dist) % 1) + 1) % 1;
+/** Where on the lap a mistake ends: the corners with room for it are in its first part (track.ts). */
+const place = (R: Race) => 0.07 + 0.35 * rnd(R);
+/** Yellow flags where a car is in trouble, from when it gets there and for `sec` seconds. */
+function flagged(R: Race, c: Car, sec: number, grows = false) {
+  if (yellowAt(R, R.t)) return;
+  const from = R.t + c.at * CLASSES[c.cls].base;
+  R.local.push({num: c.num, at: c.at, from, to: from + sec + 5, ...(grows && {grows})});
+}
 /** A car in trouble brings out the safety car. */
 function caution(R: Race, c: Car, what: string, H: Host) {
   if (yellowAt(R, R.t)) return;
-  R.caut.push([R.t, R.t + (11 + rnd(R) * 5) * 60]);
+  // cars waiting to be taken away stay there until this one ends
+  for (const {num} of R.local) for (const o of R.cars) if (o.num === num && o.dnf) o.stopped = R.t;
+  R.local = [];
+  const last = R.caut.at(-1),
+    short = R.t < SHORT_START || RACE - R.t < NO_STANDARD || (!!last && !last[2] && R.t - last[1] < SHORT_AGAIN);
+  R.caut.push([R.t, R.t + (short ? 11 + rnd(R) * 2 : 16 + rnd(R) * 4) * 60, +short]);
   R.sc = leadAt(R);
-  note(R, H, `Safety car: ${c.me ? 'your car' : `#${c.num} (${c.cls})`} ${what}.`);
+  note(
+    R,
+    H,
+    `Safety car: ${c.me ? 'your car' : `#${c.num} (${c.cls})`} ${what}. ` +
+      (short ? 'Short yellow: pits closed until the green.' : 'Pits closed until the field is behind it.')
+  );
 }
 function damageEvt(R: Race, c: Car, H: Host, why: string, hard: number) {
   const had = c.damage;
@@ -685,14 +768,15 @@ function globalEvents(R: Race, prev: number, H: Host) {
       );
     }
   for (const [a] of R.rain) if (a > prev && a <= R.t) note(R, H, 'It starts to rain.');
-  for (const [a] of R.caut)
-    if (a > prev && a <= R.t) {
+  for (const [a, , short] of R.caut) {
+    const open = a + SC_OPEN[isProto(c) ? 0 : 1];
+    if (!short && open > prev && open <= R.t && yellowAt(R, R.t)) {
       const stint = c.stint,
         used = c.fuel / tankOf(c);
       if (c.dnf || c.pit || R.box || used < 0.1 || canFinish(R, c)) continue;
       if (used >= 0.5) {
         R.box = {}; // nothing to think about: the pit wall can still cancel it
-        H.log('The stop was near: the team calls the car in.');
+        H.log('Pits open. The stop was near: the team calls the car in.');
         continue;
       }
       const lane = pitTime(false, pitJobs(0, false, false, 0)),
@@ -701,8 +785,8 @@ function globalEvents(R: Race, prev: number, H: Host) {
       H.ask(
         'yellow',
         {
-          title: 'Safety car',
-          text: `A stop now is ${SC_SAVE} s cheaper, but there is fuel for ${fuelLaps(c)} more laps.`,
+          title: 'Pits open',
+          text: `Safety car still out. A stop now is ${SC_SAVE} s cheaper, but there is fuel for ${fuelLaps(c)} more laps.`,
           a: {
             t: 'Pit this lap',
             d:
@@ -719,6 +803,7 @@ function globalEvents(R: Race, prev: number, H: Host) {
         }
       );
     }
+  }
   if (prev < LAST && R.t >= LAST && !c.dnf && c.pace !== 'push') {
     const field = order(R, c.cls),
       i = field.indexOf(c),
@@ -745,6 +830,27 @@ function globalEvents(R: Race, prev: number, H: Host) {
   }
 }
 /** Moves the race on by dt seconds (at most ~10); at 12 h it sets `done`, with the Bronze penalty applied. */
+/** Before the green the classes sort themselves out behind the safety car: GTP, LMP2, GTD PRO and GTD. */
+const splitting = (R: Race) => {
+  const q = cautionNow(R);
+  return !!q && q.length > 2 && R.t > q[1] - SC_SPLIT;
+};
+const rank = (c: Car) => Object.keys(CLASSES).indexOf(c.cls);
+/** That a car is then going by slower ones that were ahead of it in the queue. */
+export const sorting = (R: Race, c: Car) =>
+  splitting(R) &&
+  R.sc != null &&
+  R.cars.some(
+    o => !o.dnf && !o.pit && !o.wave && rank(o) > rank(c) && behind(R, o) < behind(R, c) && behind(R, c) < 0.5
+  );
+/** How much of a stretch of `go` laps from where a car is lies under local yellow flags. */
+const flags = (R: Race, c: Car, go: number) =>
+  R.local
+    .filter(l => l.num !== c.num && R.t >= l.from)
+    .reduce(
+      (s, l) => s + Math.max(0, Math.min(c.dist + go, l.at + LOCAL_ZONE[1]) - Math.max(c.dist, l.at - LOCAL_ZONE[0])),
+      0
+    );
 export function stepRace(R: Race, dt: number, H: Host) {
   if (R.t < 0) {
     // grid and formation lap: no racing or events, but the formation lap burns fuel and tyres
@@ -767,8 +873,12 @@ export function stepRace(R: Race, dt: number, H: Host) {
   // racing, a car that catches a rival of its class needs a lap with some luck to pass it: the leaders move first
   const from = sc ? [] : R.cars.filter(c => !c.dnf && !c.pit).map(c => ({c, at: c.dist, d0: totalOf(c)})),
     front: Record<string, {c: Car; d0: number; go: number}> = {}; // the last car moved of each class
+  // before the green the classes sort themselves out: the faster ones go by, the others drop back
+  const split = splitting(R);
   for (const c of [...R.cars].sort(
-    sc ? (a, b) => behind(R, a) - behind(R, b) : (a, b) => totalOf(b) - totalOf(a) || a.num - b.num
+    sc
+      ? (a, b) => (split ? rank(a) - rank(b) : 0) || behind(R, a) - behind(R, b)
+      : (a, b) => totalOf(b) - totalOf(a) || a.num - b.num
   )) {
     if (c.dnf) continue;
     // standing still first (pits, then a spin); what is left of the step is driven, so long steps cost no extra time
@@ -804,7 +914,9 @@ export function stepRace(R: Race, dt: number, H: Host) {
       c.wave = false;
       const o = front[c.cls],
         room = o ? o.d0 + o.go - d0 : 1; // laps to where the rival ahead is now
-      if (o && go > room - FIGHT && c.dare > passF((go - o.go) / go))
+      const zone = flags(R, c, go);
+      go -= zone * LOCAL_SLOW;
+      if (o && go > room - FIGHT && (zone > 0 || c.dare > passF((go - o.go) / go)))
         go = Math.max(go * 0.8, Math.min(go, room - FIGHT));
       front[c.cls] = {c, d0, go};
     }
@@ -831,14 +943,28 @@ export function stepRace(R: Race, dt: number, H: Host) {
   for (const c of crossed) contact(R, c, H); // now that they have all moved
   if (sc) {
     R.sc! += sc;
-    if (R.caut.some(([a]) => prev < a + SC_WAVE && R.t >= a + SC_WAVE))
+    if (
+      R.caut.some(
+        ([a, , short]) =>
+          (prev < a + SC_WAVE && R.t >= a + SC_WAVE) || (!short && prev < a + SC_FINAL && R.t >= a + SC_FINAL)
+      )
+    )
       for (const cls of Object.keys(CLASSES)) {
         const [lead, ...rest] = order(R, cls).filter(c => !c.dnf);
         for (const c of rest) c.wave = behind(R, c) < behind(R, lead);
         if (R.me.wave && R.me.cls === cls)
-          H.log('Race control waves us by: past the queue on the left, round to the back of it, and a lap regained.');
+          H.log('Race control waves us by: past the queue on the right, round to the back of it, and a lap regained.');
       }
   }
+  const stuck = R.local.find(l => l.grows && R.t >= l.from + 120);
+  if (stuck)
+    caution(
+      R,
+      R.cars.find(c => c.num === stuck.num)!,
+      'is still there',
+      H
+    );
+  R.local = R.local.filter(l => R.t < l.to);
   globalEvents(R, prev, H);
   if (R.t >= RACE) finish(R);
   if (!R.me.dnf && (!R.hist.length || Math.floor(R.t / 600) > Math.floor(prev / 600)))

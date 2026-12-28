@@ -278,7 +278,7 @@ function yellow() {
     dt = 1 / 60,
     n = TERRAIN.loop.length / 2,
     unit = 5917 / 1.607 / n; // units a point
-  let beside = 0,
+  let beside = 0, // a moment of it is a car taking its place back in the queue
     wrong = 0,
     passes = 0,
     quick = 0;
@@ -308,7 +308,7 @@ function yellow() {
         if (a.wave === b.wave) beside++;
         else {
           passes++;
-          wrong += a.wave ? a.lat > b.lat : b.lat > a.lat;
+          wrong += a.wave ? a.lat < b.lat : b.lat < a.lat;
         }
       }
     });
@@ -317,8 +317,8 @@ function yellow() {
   Object.assign(R, {t, caut, sc});
   VIS.clear();
   return [
-    beside && `${beside} times side by side under yellow`,
-    wrong && `${wrong} times waved past the queue on the right`,
+    beside > 3 && `${beside} times side by side under yellow`,
+    wrong && `${wrong} times waved past the queue on the left`,
     !passes && 'nobody waved past the queue',
     quick > 6.5 && `a car crossing the track at ${quick.toFixed(1)} units/s under yellow`
   ].filter(Boolean);
