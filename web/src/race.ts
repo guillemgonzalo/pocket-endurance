@@ -24,6 +24,7 @@ import {
   HANGS,
   repairTime,
   FCY_DAMAGE,
+  LOCAL_GAP,
   LOCAL_SLOW,
   LOCAL_ZONE,
   NO_STANDARD,
@@ -851,6 +852,25 @@ const flags = (R: Race, c: Car, go: number) =>
       (s, l) => s + Math.max(0, Math.min(c.dist + go, l.at + LOCAL_ZONE[1]) - Math.max(c.dist, l.at - LOCAL_ZONE[0])),
       0
     );
+/** Nobody passes anybody past a local yellow, whatever their class: a car that got by one that was ahead of it when the
+    step began goes back behind it. `from` = where each car was then. */
+function holdPlaces(R: Race, from: {c: Car; at: number}[]) {
+  if (!R.local.length) return;
+  const lap = (x: number) => x - Math.round(x), // the short way round
+    run = from.filter(({c}) => !c.dnf && !c.pit && !c.hold);
+  for (const l of R.local) {
+    if (R.t < l.from) continue;
+    const place = ({at}: {at: number}) => lap(at - l.at),
+      near = run.filter(x => Math.abs(place(x)) < 0.1).sort((a, b) => place(b) - place(a)); // from the front back
+    near.forEach((x, i) => {
+      if (x.c.num === l.num || place(x) <= -LOCAL_ZONE[0] || place(x) >= LOCAL_ZONE[1]) return;
+      const {c, at} = x,
+        go = lap(c.dist - at),
+        room = Math.min(...near.slice(0, i).map(o => lap(o.c.dist - at))) - LOCAL_GAP;
+      if (go > room) c.dist = Math.max(c.dist < at ? 0 : at, c.dist - (go - room)); // never back over the line
+    });
+  }
+}
 export function stepRace(R: Race, dt: number, H: Host) {
   if (R.t < 0) {
     // grid and formation lap: no racing or events, but the formation lap burns fuel and tyres
@@ -939,6 +959,7 @@ export function stepRace(R: Race, dt: number, H: Host) {
       crossed.push(c);
     }
   }
+  holdPlaces(R, from);
   if (!sc) lapping(R, from);
   for (const c of crossed) contact(R, c, H); // now that they have all moved
   if (sc) {
