@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {lit} from './lamps';
 
 /* Damage you can see on a race car: bodywork pushed in, scratches, and parts that hang or are gone. A car carries its
    blows as plain data (saved with the race) and its looks are worked out from them, always the same. Only a damaged car
@@ -59,6 +60,7 @@ function scratch(mat: THREE.MeshLambertMaterial, blows: Blow[], width: number) {
   m.color = mat.color; // the very same: a new livery paints it too
   const list = Array.from({length: MOST}, (_, i) => new THREE.Vector4(...(blows[i] ?? [0, 0, 0, -1])));
   m.onBeforeCompile = sh => {
+    lit(sh);
     sh.uniforms.blows = {value: list};
     sh.uniforms.side = {value: width};
     sh.vertexShader = sh.vertexShader

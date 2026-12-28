@@ -56,7 +56,8 @@ import {
   lineOf,
   arcAt
 } from './track';
-import {lightUp, yours} from './crowd';
+import {FLOODS, lightUp, yours} from './crowd';
+import {setLamps} from './lamps';
 import {PANELS, flagLights} from './lights';
 import {crews, pits, yards} from './pitcrew';
 import {
@@ -219,8 +220,8 @@ function lighting(ms: number, rain: boolean) {
   sun.intensity = 1 - night * 0.85 - (rain ? 0.4 : 0);
   hemi.intensity = 0.65 - night * 0.3;
   sun.color.set(dusk > 0.2 && night < 0.8 ? 0xffc08a : 0xffffff);
-  for (const m of Object.values(classMat)) m.emissive.set(m.color).multiplyScalar(night * 0.5);
-  playerMat.emissive.set(playerMat.color).multiplyScalar(night * 0.5);
+  for (const m of Object.values(classMat)) m.emissive.set(m.color).multiplyScalar(night * 0.3);
+  playerMat.emissive.set(playerMat.color).multiplyScalar(night * 0.3);
   lightUp(night);
   flagLights(performance.now());
 }
@@ -292,6 +293,7 @@ function frame(now: number) {
   tickPrompt();
   const rm = !showroom() && !siteView() && routeMapOn();
   if ($('rmap').hidden === rm) $('rmap').hidden = !rm;
+  setLamps(0); // lighting() turns them on, in the circuit only
   if (showroom()) {
     $('tags').innerHTML = '';
     drawRoute(); // clears the globe's route
@@ -610,11 +612,12 @@ window.PE = {
   placeCars,
   VIS,
   PANELS,
+  FLOODS,
+  pits,
   flagLights,
   WRECK,
   MARKS,
   crews,
-  pits,
   yards,
   lineOf,
   arcAt,

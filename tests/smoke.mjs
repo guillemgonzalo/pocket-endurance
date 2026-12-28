@@ -1126,6 +1126,57 @@ function contacts() {
   return bad;
 }
 
+/** At night the lamps light the track at the corners and the floor of the pits, not the straights. */
+async function lampLight() {
+  const {R, FLOODS, pits, cam, cars, renderer} = window.PE,
+    gl = renderer.getContext(),
+    n = TERRAIN.loop.length / 2,
+    raf = window.requestAnimationFrame,
+    bad = [];
+  let scene = cars[0].g;
+  while (scene.parent) scene = scene.parent;
+  const far = Array.from({length: n}, (_, i) => i).sort((a, b) => {
+      const d = i => Math.min(...FLOODS.map(p => Math.min(Math.abs(p.i - i), n - Math.abs(p.i - i))));
+      return d(b) - d(a);
+    })[0], // the point of the track furthest from any floodlight
+    point = i => ({x: TERRAIN.loop[2 * i], z: TERRAIN.loop[2 * i + 1]}),
+    // how bright the ground is there from above, at race time t
+    bright = async ({x, z}, t) => {
+      R.t = t;
+      await new Promise(ok => raf(ok));
+      R.t = t;
+      await new Promise(ok => raf(ok));
+      cars.forEach(({g}) => (g.visible = false));
+      cam.position.set(x, 30, z + 0.1);
+      cam.lookAt(x, 0, z);
+      cam.updateMatrixWorld();
+      renderer.render(scene, cam);
+      const [w, h] = [40, 40],
+        px = new Uint8Array(4 * w * h);
+      gl.readPixels(
+        (gl.drawingBufferWidth - w) >> 1,
+        (gl.drawingBufferHeight - h) >> 1,
+        w,
+        h,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        px
+      );
+      return px.reduce((s, v, i) => s + (i % 4 < 3 ? v : 0), 0) / (3 * w * h);
+    };
+  R.caut = [];
+  R.local = [];
+  if (FLOODS.length < 8) bad.push(`only ${FLOODS.length} floodlights`);
+  const dark = await bright(point(far), 37000),
+    corner = await bright(point(FLOODS[2].i), 37000),
+    pit = await bright(pits[20], 37000);
+  if (corner < dark * 1.4)
+    bad.push(`a floodlit corner is no brighter than a dark straight: ${corner.toFixed(0)} and ${dark.toFixed(0)}`);
+  if (pit < dark * 1.4)
+    bad.push(`the pits are no brighter than a dark straight: ${pit.toFixed(0)} and ${dark.toFixed(0)}`);
+  return bad;
+}
+
 /** A local yellow: faster cars that catch slower ones there stay behind them on the screen until it ends. */
 function localYellow() {
   const {cars, R, placeCars, VIS} = window.PE,
@@ -1275,7 +1326,8 @@ const inRace = (test, arg) => async pg => {
   litter = inRace(debris),
   touches = inRace(contacts),
   flags = inRace(flagPanels),
-  calm = inRace(localYellow);
+  calm = inRace(localYellow),
+  lamps = inRace(lampLight);
 
 try {
   // each on its own page, all at once
@@ -1294,7 +1346,8 @@ try {
       litter,
       touches,
       flags,
-      calm
+      calm,
+      lamps
     }).map(async ([name, part]) => {
       const t = Date.now();
       try {

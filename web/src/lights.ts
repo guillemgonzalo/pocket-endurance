@@ -8,43 +8,43 @@ const COUNT = 26, // about 230 m apart
   M = 1 / TER.scale, // one metre
   GREEN = 10, // seconds the green stays on
   BLINK = 0.35; // seconds on, and off
-/** Where they stand: past the wall on one side of the track, clear of everything, facing the cars that come. */
-export const PANELS = (() => {
-  const {edge, buildings} = TER,
-    {room} = TER.verge,
-    out: {i: number; x: number; z: number; h: number}[] = [],
-    lane = (TER.pit ?? []) as number[];
-  const spot = (i: number, side: number) => {
+type Spot = {i: number; x: number; z: number; h: number};
+/** The first place clear of everything past the wall, from track point i on and up to `reach` points away; h = the way
+    the cars go there. */
+export const stand = (() => {
+  const {edge, buildings, pit} = TER,
+    {room} = TER.verge;
+  const spot = (i: number, side: number): Spot => {
     const [a, b] = [PTS[(i - 2 + N) % N], PTS[(i + 2) % N]],
       h = Math.atan2(b.z - a.z, b.x - a.x),
       e = side < 0 ? 0 : 1,
       lat = edge[2 * i + e] + side * (Math.min(room[2 * i + e], 7) + 1);
     return {i, x: PTS[i].x - Math.sin(h) * lat, z: PTS[i].z + Math.cos(h) * lat, h};
   };
-  const free = ({i, x, z}: {i: number; x: number; z: number}) =>
+  const free = ({i, x, z}: Spot) =>
     PTS.every((p, j) => {
       const near = Math.min(Math.abs(j - i), N - Math.abs(j - i)) < 25,
-        wide = Math.max(-edge[2 * j], edge[2 * j + 1]);
-      return Math.hypot(p.x - x, p.z - z) > (near ? Math.min(-edge[2 * j], edge[2 * j + 1]) : wide) + 1;
+        [l, r] = [-edge[2 * j], edge[2 * j + 1]];
+      return Math.hypot(p.x - x, p.z - z) > (near ? Math.min(l, r) : Math.max(l, r)) + 1;
     }) &&
     TVS.every(t => Math.hypot(t.x - x, t.z - z) > 12) &&
-    lane.every((_, k) => k % 2 || Math.hypot(lane[k] - x, lane[k + 1] - z) > 4) &&
-    (buildings as any[]).every(b => {
-      const r = b[2] as number[];
-      for (let k = 0; k < r.length; k += 2) if (Math.hypot(r[k] - x, r[k + 1] - z) < 2.5) return false;
-      return true;
-    });
-  for (let k = 0; k < COUNT; k++)
-    search: for (let off = 0; off < N / COUNT / 2; off += 3)
+    pit.every((_: number, k: number) => k % 2 || Math.hypot(pit[k] - x, pit[k + 1] - z) > 4) &&
+    (buildings as any[]).every(b =>
+      b[2].every((_: number, k: number) => k % 2 || Math.hypot(b[2][k] - x, b[2][k + 1] - z) >= 2.5)
+    );
+  return (at: number, reach: number, sides = [1, -1]) => {
+    for (let off = 0; off < reach; off += 3)
       for (const j of off ? [off, -off] : [0])
-        for (const side of [1, -1]) {
-          const p = spot((Math.round((k * N) / COUNT) + j + N) % N, side);
-          if (!free(p)) continue;
-          out.push(p);
-          break search;
+        for (const side of sides) {
+          const p = spot((Math.round(at) + j + N) % N, side);
+          if (free(p)) return p;
         }
-  return out.sort((a, b) => a.i - b.i);
+  };
 })();
+/** Where the panels stand, facing the cars that come. */
+export const PANELS = Array.from({length: COUNT}, (_, k) => stand((k * N) / COUNT, N / COUNT / 2))
+  .filter(p => !!p)
+  .sort((a, b) => a.i - b.i);
 const box = (w: number, h: number, d: number, color: number) =>
     new THREE.InstancedMesh(
       new THREE.BoxGeometry(w * M, h * M, d * M),
