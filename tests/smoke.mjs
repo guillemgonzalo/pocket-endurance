@@ -400,7 +400,7 @@ function mistakes(under) {
   return [
     say.jump > 0.3 && `${where} a car jumps ${say.jump.toFixed(2)} units`,
     say.wall > -1 && `a car off the track gets to ${(-say.wall).toFixed(1)} units from something solid`,
-    say.others > 2.8 && `${where} a car without a mistake is ${say.others.toFixed(1)} units off the track`,
+    say.others > 2.6 && `${where} a car without a mistake is ${say.others.toFixed(1)} units off the track`,
     say.into > 0 && `front wheels turned into the slide ${say.into} of ${say.slides} times`,
     say.hit > 0 && `a car comes back onto the track into another`,
     say.late > 4 && `${where} a car is ${say.late.toFixed(1)} s from its place`,
@@ -1083,7 +1083,55 @@ function crashes() {
   return bad;
 }
 
-/** A part of a car on the racing line: the others go round it, and it is gone when the safety car goes in. */
+/** Contact the engine decides is seen: the car behind runs into the one ahead, both are marked, and the one that comes
+    off worse goes off from there. */
+function contacts() {
+  const {cars, R, placeCars, VIS} = window.PE,
+    base = {GTP: 108.5, LMP2: 111.5, 'GTD PRO': 122, GTD: 122},
+    dt = 1 / 60,
+    bad = [],
+    pairs = [];
+  VIS.clear();
+  Object.assign(R, {t: 1000, caut: [], sc: null});
+  cars.forEach(({c}, i) => {
+    Object.assign(c, {pit: 0, hold: 0, stop: null, in: false, dnf: false, wave: false, dist: (i * 0.618) % 1});
+    Object.assign(c, {damage: 0, crash: false, touch: null, blows: []});
+  });
+  // the last ones, all of one class, two by two: they touch after the line, where the engine decides it
+  for (let i = cars.length - 12; i < cars.length; i += 2) {
+    const [a, b] = [cars[i].c, cars[i + 1].c];
+    a.dist = 0.85 - 0.07 * pairs.length;
+    b.dist = a.dist + 0.005;
+    pairs.push({a, b, off: [null, b, a][pairs.length % 3], met: false, spin: 99});
+  }
+  for (let s = 0; s < 150 * 60; s++) {
+    R.t += dt;
+    for (const {c} of cars) {
+      if (c.hold > 0) c.hold = Math.max(0, c.hold - dt);
+      else if ((c.dist += dt / base[c.cls]) >= 1) {
+        [c.dist, c.laps] = [c.dist - 1, c.laps + 1];
+        const p = pairs.find(p => p.a === c && !c.touch);
+        if (!p) continue;
+        c.touch = {num: p.b.num, t: R.t, end: -1, off: p.off === c};
+        p.b.touch = {num: c.num, t: R.t, end: 1, off: p.off === p.b};
+        if (p.off) Object.assign(p.off, {hold: 14, damage: 0.4});
+      }
+    }
+    placeCars(dt);
+    for (const p of pairs) {
+      if (VIS.get(p.a).met && !p.met) [p.met, p.t] = [true, R.t];
+      if (p.met && p.off && VIS.get(p.off).slip?.stage === 'off') p.spin = Math.min(p.spin, R.t - p.t);
+    }
+  }
+  const missed = pairs.filter(p => !p.met).length,
+    late = pairs.filter(p => p.off && !(p.spin < 6)).length;
+  if (missed > 1) bad.push(`${missed} of ${pairs.length} contacts are not seen`);
+  if (late > 1) bad.push(`${late} cars that are hit do not go off there and then`);
+  if (pairs.some(({a, b}) => !a.blows.length || !b.blows.length)) bad.push('a contact leaves no mark on the cars');
+  return bad;
+}
+
+/** A part of a car on the racing line: most of the others go round it, one that cannot sends it flying, and it is gone when the safety car goes in. */
 function debris() {
   const {cars, R, placeCars, VIS, WRECK} = window.PE,
     base = {GTP: 108.5, LMP2: 111.5, 'GTD PRO': 122, GTD: 122},
@@ -1103,15 +1151,23 @@ function debris() {
   };
   run(20);
   const {g} = cars[7],
-    part = g.clone(false),
-    away = part.position.clone().set(0, 0, 0);
+    at = g.position.clone(),
+    lay = () => {
+      WRECK.clear();
+      WRECK.add(Object.assign(g.clone(false), {name: 'part'}), at.clone().set(0, 0, 0), 0);
+      const [l] = WRECK.live;
+      l.o.position.copy(at);
+      l.v.set(0, 0, 0);
+      l.turn.set(0, 0, 0);
+    };
   run(2); // that car has gone by
-  WRECK.add(part, away, 0);
-  WRECK.live[0].v.set(0, 0, 0);
-  WRECK.live[0].turn.set(0, 0, 0);
-  const at = part.position.clone();
-  run(130);
-  if (part.position.distanceTo(at) > 0.01) bad.push('cars run over a part that lies on the track');
+  lay();
+  let hits = 0;
+  for (let s = 0; s < 120; s++) {
+    run(1);
+    if (WRECK.live[0].o.position.distanceTo(at) > 0.01) (hits++, lay());
+  }
+  if (hits > cars.length / 4) bad.push(`${hits} of ${cars.length} cars run over a part that lies on the track`);
   R.caut = [[R.t, R.t + 2]];
   run(1);
   if (!WRECK.live.length) bad.push('the parts are gone before the safety car goes in');
@@ -1134,7 +1190,8 @@ const inRace = (test, arg) => async () => {
   finish = inRace(home),
   solid = inRace(walls),
   mishaps = inRace(crashes),
-  litter = inRace(debris);
+  litter = inRace(debris),
+  touches = inRace(contacts);
 
 try {
   // each on its own page, all at once
@@ -1150,7 +1207,8 @@ try {
       finish,
       solid,
       mishaps,
-      litter
+      litter,
+      touches
     }).map(async ([name, part]) => {
       const t = Date.now();
       await part().catch(e => errs.push(`${name}: ${e.message}`)); // the others still get to finish

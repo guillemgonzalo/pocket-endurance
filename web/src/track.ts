@@ -1724,6 +1724,7 @@ type Seen = Body & {
   ready?: boolean; // standing in its stall: it may spin its wheels when it goes
   hard?: string; // braking or cornering hard, last frame
   skid?: {on: number[]; dark: number; left: number; lock?: boolean; burn?: boolean}; // the wheels leaving rubber, for `left` s more
+  met?: boolean; // the contact under way has been seen
   hurt?: boolean; // the crash under way has already dented it
   rub1?: number; // how much it has scraped since the last scratch
   wall?: number; // and units along the wall since the last mark on it
@@ -1950,6 +1951,17 @@ function damage(g: THREE.Group, c: Car, m: THREE.Object3D, v: Seen | undefined, 
       }
     }
   }
+  // the contact the engine decided: once they touch, or later if nobody saw it
+  const hit = c.touch;
+  if (hit && !hit.seen && (v?.met || !v || v.was < 0 || v.lane || c.dnf || R!.t - hit.t > 150)) {
+    hit.seen = true;
+    blow([
+      2.1 * hit.end,
+      hit.num % 2 ? 0.6 : -0.6,
+      c.crash || !c.damage ? 0.4 : c.damage,
+      c.crash || !c.damage ? 2 : 0
+    ]);
+  }
   // hit while the page was closed: nobody saw where
   if (c.crash && c.damage && !now.some(o => !o[3]) && s?.kind !== 'crash')
     blow([dice(c.num, 1) < 0.7 ? -2.1 : 2.1, dice(c.num, c.laps) < 0.5 ? 0.9 : -0.9, c.damage, 0]);
@@ -2055,6 +2067,19 @@ function homeward(c: Car, v: Seen, box: number): Car {
 }
 /** Parts of cars lying about, until the safety car goes in. */
 export const WRECK = wreckage(track);
+/** The car ahead that c is about to run into: just before the place where one of them goes off, or anywhere if none does. */
+function ramOf(c: Car, v: Seen) {
+  const hit = c.touch,
+    o = hit && !hit.seen && hit.end < 0 && R!.t - hit.t < 150 ? carObjs.find(q => q.c.num === hit.num)?.c : null,
+    w = o && VIS.get(o);
+  if (!hit || !w) return;
+  const off = [v, w].find(q => q.slip?.stage === 'soon'),
+    at = off ? off.slip!.at : dice(hit.num, hit.t) * N,
+    left = wrap(at - w.a, N) * STEP;
+  if (left < (off ? -60 : -500) || left > 400) return;
+  if (v.knock || w.knock) v.met = w.met = true;
+  else return {num: o.num, left};
+}
 /** The race and the flag on the last frame. */
 const SWEPT = {R: null as unknown, yellow: false};
 /** The point of the lap and the lateral place of a spot of the ground. */
@@ -2111,6 +2136,7 @@ function putCars(dt: number) {
     if (fresh) Object.assign(v, {lap: 0, lane: false, u: 0, du: 0, from: 0, ease: [0, 0, 0]});
     if (over) c = homeward(car, v, slot(i) * PLEN);
     const oops = !dead && c.hold > v.held + 1;
+    if (!c.touch || c.touch.seen) v.met = false;
     v.held = c.hold;
     if (!v.lane || !v.lap) v.lap = over ? COOL : yellow ? SC_LAP : CLASSES[c.cls].base; // kept for the whole stop
     const t = form || dead ? null : pitClock(c, i, v),
@@ -2152,6 +2178,7 @@ function putCars(dt: number) {
         file: over || (yellow && !by && !c.in && !dead),
         wave: yellow && by && !c.in && !dead,
         kerbs: dry,
+        ram: ramOf(c, v),
         held: c.hold > 0 || dead,
         quick: (1.25 / MASS[chassisOf(c).file].spin) ** 2
       },
@@ -2183,14 +2210,19 @@ function putCars(dt: number) {
     if (oops) {
       // a corner where nobody else is off
       const crash = c.crash && c.hold < 40,
-        all = crash || (dice(c.num, c.laps) >= 0.55 && dice(c.num, c.laps) < 0.75) ? WALLS : WIDE,
+        all = crash || (!c.touch?.off && dice(c.num, c.laps) >= 0.55 && dice(c.num, c.laps) < 0.75) ? WALLS : WIDE,
         free = all.filter(w => ![...VIS.values()].some(o => o.slip && Math.abs(o.slip.at - w.at) < 30)),
-        pick = (free.length ? free : all)[(c.num * 7 + c.laps * 3) % (free.length || all.length)],
+        spots = free.length ? free : all,
+        ahead = ({at}: {at: number}) => ((at - v!.a) * STEP - 200 + 2 * N * STEP) % (N * STEP),
+        // after a contact, the first one with time for the two to come together; else anywhere on the lap
+        pick = c.touch?.off
+          ? spots.reduce<(typeof spots)[number]>((m, w) => (ahead(w) < ahead(m) ? w : m), spots[0])
+          : spots[(c.num * 7 + c.laps * 3) % spots.length],
         {at, side} = pick,
         room = 'room' in pick ? (pick as {room: number}).room : 7.5,
         stage = c.hold > 40 ? 'limp' : yellow && !crash ? 'pay' : 'soon',
         luck = dice(c.num, c.laps),
-        kind = crash ? 'crash' : luck < 0.55 ? 'spin' : luck < 0.75 ? 'graze' : undefined;
+        kind = crash ? 'crash' : luck < 0.55 || c.touch?.off ? 'spin' : luck < 0.75 ? 'graze' : undefined;
       v.slip = {stage, kind, at, side, far: Math.min(5.5, room - CLEAR), t: 0};
     }
     run.push(d);
@@ -2253,7 +2285,10 @@ function putCars(dt: number) {
       const {a, lat} = l.o.userData.at,
         along = wrap(a - b.a, N) * STEP;
       if (b.v < 4 || Math.abs(along) > 1.6 || Math.abs(lat - b.lat) > 0.8) continue;
-      l.v.set(Math.cos(b.h) * b.v * 0.6, 1.5 + 2 * dice(num, a), Math.sin(b.h) * b.v * 0.6);
+      // onwards and to the side it was hit on: after a few, it is off the track
+      const out = (Math.sign(lat - b.lat) || 1) * b.v * (0.15 + 0.35 * dice(num, lat)),
+        [cos, sin] = [Math.cos(b.h), Math.sin(b.h)];
+      l.v.set(cos * b.v * 0.6 - sin * out, 1.5 + 2 * dice(num, a), sin * b.v * 0.6 + cos * out);
       l.turn.set(4, 6, 3);
       l.o.userData.at = undefined;
     }

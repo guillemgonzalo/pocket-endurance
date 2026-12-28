@@ -33,6 +33,7 @@ import {
   type Skills
 } from '../web/src/rules.ts';
 import {
+  contact,
   fuelLaps,
   newRace,
   order,
@@ -229,6 +230,45 @@ function checkQueue() {
 }
 
 /** A faster car stays behind a rival until its luck comes, lapping costs both cars time, and AI teams do not all run alike. */
+/** Contact between cars: only close together and under green, more with a bold driver, in the rain and at night. */
+function checkContact() {
+  const lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r})),
+    count = (o: {gap?: number; yellow?: boolean; night?: boolean; rain?: boolean; bold?: number}) => {
+      const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 2, 7),
+        host: Host = {ask: () => {}, log: () => {}, night: () => !!o.night},
+        [a, b] = R.cars.filter(c => c.cls === 'GTD' && !c.me),
+        seen = {light: 0, spin: 0, wall: 0, out: 0};
+      R.t = 5000;
+      R.rain = o.rain ? [[0, 9000]] : [];
+      for (const c of R.cars) c.dnf = c !== a && c !== b;
+      for (let i = 0; i < 200_000; i++) {
+        for (const c of [a, b])
+          Object.assign(c, {
+            hold: 0,
+            dnf: false,
+            touch: null,
+            crash: false,
+            damage: 0,
+            wets: !!o.rain,
+            bold: o.bold ?? 0.5
+          });
+        Object.assign(a, {dist: 0.01});
+        Object.assign(b, {dist: 0.01 + (o.gap ?? 0.003)});
+        R.caut = o.yellow ? [[0, 9000]] : [];
+        contact(R, a, host);
+        if (!a.touch) continue;
+        const [x] = [a, b].filter(c => c.touch!.off);
+        seen[!x ? 'light' : x.dnf ? 'out' : x.crash ? 'wall' : 'spin']++;
+      }
+      return {...seen, all: seen.light + seen.spin + seen.wall + seen.out};
+    },
+    base = count({});
+  if (count({yellow: true}).all || count({gap: 0.02}).all) throw new Error('Cars touch under yellow or far apart');
+  if (!(base.light > base.spin && base.spin > base.wall && base.wall > base.out && base.out))
+    throw new Error(`Contact between cars: ${JSON.stringify(base)}`);
+  for (const [k, more] of Object.entries({night: {night: true}, rain: {rain: true}, bold: {bold: 1}}))
+    if (!(count(more).all > base.all * 0.95 * (k === 'rain' ? 1 : 1.15))) throw new Error(`No more contact: ${k}`);
+}
 function checkRivals() {
   const host: Host = {ask: (_, q, cb) => cb(q.b ? 'b' : 'a'), log: () => {}, night: () => false},
     lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r})),
@@ -358,6 +398,7 @@ async function monteCarlo(runs: number) {
   checkOrders();
   checkQueue();
   checkRivals();
+  checkContact();
   checkDrivers();
   checkGrid();
   checkGT3();
@@ -371,10 +412,12 @@ async function monteCarlo(runs: number) {
     aiPos: Record<string, number[]> = {},
     chPos: Record<string, number[]> = {}; // class · chassis: share of the class field beaten (0 last, 1 first)
   let rain = 0;
+  const touched: number[] = [];
   for (let s = 0; s < runs; s++) {
     const {R, results} = get(s, 'Balanced', 'safe');
     cautions.push(R.caut.length);
     rain += +!!R.rain.length;
+    touched.push(R.cars.filter(c => c.touch).length);
     dnfs.push(R.cars.filter(c => c.dnf).length);
     for (const [cls, field] of Object.entries(results)) (lapsWin[cls] ||= []).push(field[0].laps);
     results.GTD.forEach((c, i) => c.me || (aiPos[c.preset] ||= []).push(i + 1));
@@ -386,6 +429,7 @@ async function monteCarlo(runs: number) {
   console.log(
     `Safety cars per race: mean ${mean(cautions).toFixed(1)} (min ${Math.min(...cautions)}, max ${Math.max(...cautions)})`
   );
+  console.log(`Cars whose last trouble was another car: mean ${mean(touched).toFixed(1)} of 55`);
   console.log(`Races with rain: ${Math.round((100 * rain) / runs)}%`);
   console.log(`Retirements per race: mean ${mean(dnfs).toFixed(1)} of 55`);
   for (const [cls, v] of Object.entries(lapsWin)) console.log(`${cls} winner laps: mean ${Math.round(mean(v))}`);

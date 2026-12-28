@@ -83,6 +83,7 @@ export type Driver = {
   file?: boolean; // yellow flag: single file, in the engine's order, no fighting
   wave?: boolean; // yellow flag: waved past the queue, on the left of it
   cls: string;
+  ram?: {num: number; left: number}; // the car ahead it is about to run into, and in how many units: the engine has decided it
   held: boolean; // the engine keeps its clock still, after a mistake
   quick: number; // how readily it turns in, 1 = average (by where its weight is)
 };
@@ -259,6 +260,16 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
       const gap = wrap(o.b.a - b.a, n) * step;
       if (gap > -HOLD && gap < 8 + b.v * 0.9) near.push({o, gap, wish: wrap(o.a - d.a, n) * step});
     }
+    // it does not see it in time: up to the back of the other one, a bit to one side
+    const prey = !d.ram || isOff(b) ? undefined : all.find(o => o.num === d.ram!.num && !isOff(o.b)),
+      to = prey ? wrap(prey.b.a - b.a, n) * step : 0;
+    if (prey && to > 0 && to < 80) {
+      const want = road.within(b.a, prey.b.lat + 0.35 * (d.num % 2 ? 1 : -1), d.kerbs);
+      // it gets there together with the other one, and then leans on it
+      const {left} = d.ram!,
+        shut = (to - LONG + 1) / Math.max(0.4, left / Math.max(10, prey.b.v));
+      return {want, v: prey.b.v + Math.max(left < 70 ? 4 : 0, shut), line, slip: 0, w: 2.5};
+    }
     // about to be lapped: it keeps its line (IMSA 30.2.2: no moving in reaction to the car behind)
     const lapped = !calm && d.place == null && near.some(({o, gap}) => gap < CAR && laps(o, d));
     if (!lapped) b.hold = undefined;
@@ -367,6 +378,19 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
         v = Math.min(v, Math.max(pace * 0.4, o.b.v + (gap - CAR - b.v * 0.06) * 1.4));
       // two cars side by side with a faster one behind: the one that belongs behind tucks in and leaves it room
       if (lapped && wish > 0 && Math.abs(gap) < CAR && !laps(o, d) && !laps(d, o)) v = Math.min(v, o.b.v * 0.96);
+      // side by side into a corner that the other one leaves by this side of the track: no room for both, and
+      // the one that belongs behind gives way
+      const by = Math.sign(b.lat - o.b.lat);
+      if (
+        !calm &&
+        wish > 0 &&
+        lag < PATIENCE &&
+        Math.abs(gap) < CAR &&
+        Math.abs(o.b.lat - b.lat) > SIDE / 2 &&
+        tightAhead &&
+        !fits(o, by)
+      )
+        v = Math.min(v, o.b.v * 0.9);
       if (gap < 0 || (gap === 0 && o.num > d.num)) continue;
       const side = Math.abs(o.b.lat - b.lat);
       if (side < SIDE - 0.4 || (wish < 3 && gap < CAR + b.v * 0.3 && waits({o, gap})))

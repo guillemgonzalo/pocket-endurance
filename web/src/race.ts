@@ -16,7 +16,10 @@ import {
   RAIN_LOSS,
   RAIN_WIN,
   RAT,
+  CLOSE,
   COMES_OFF,
+  TOUCH,
+  WALLED,
   DAMAGE_PACE,
   HANGS,
   repairTime,
@@ -128,6 +131,7 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         blows: [] as number[][], // where it is dented and scratched (damage.ts): only looks, written by the drawing
         dnf: false,
         stopped: -1, // race time it retired, -1 = not yet: it stands by the track until the safety car leaves
+        touch: null as Touch | null, // the last time it touched another car
         crash: false, // its last mistake ended against a wall
         stint: 0,
         pit: 0, // seconds left of the stop under way
@@ -152,6 +156,9 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
   return cars;
 }
 export type Car = ReturnType<typeof makeCars>[number];
+/** Contact with another car: its number, when, which end of this one took it (−1 front, 1 rear) and whether this one
+ *  goes off. `seen` is for the drawing. */
+export type Touch = {num: number; t: number; end: number; off: boolean; seen?: boolean};
 /** What the pit wall orders for one stop; whatever is missing is up to the team (autoStop). */
 export type Order = {
   lap?: number; // laps into the stint
@@ -265,6 +272,7 @@ export function revive(R: Race) {
     c.dare ??= 0.5;
     c.prep ??= prepOf();
     c.ql ??= 0;
+    c.touch ??= null;
     c.bold ??= (c.num * 0.37) % 1;
   }
 }
@@ -500,6 +508,60 @@ function comesIn(R: Race, c: Car) {
         rivals(R, c).some(o => totalOf(o) > totalOf(c))))
   );
 }
+/** Chance of a mistake in a lap. */
+function errOf(R: Race, c: Car, H: Host) {
+  const d = drv(c);
+  return (
+    RAT[d.r].err *
+    (rainAt(R, R.t) ? rainOf(d).err * (c.wets ? 1 : 4) : 1) *
+    (H.night(R.t) ? nightOf(d).err : 1) *
+    (1 + TIRED_ERR * tiredOf(d, c.cont)) *
+    paceOf(c).err
+  );
+}
+/** Once a lap: a driver right behind another car, a rival or one to lap, may run into it. Most touches cost both a
+ *  few seconds; some send one of the two into a spin, and the worst into the wall, now and then out of the race. */
+export function contact(R: Race, c: Car, H: Host) {
+  const r = () => rnd(R),
+    free = (o: Car) => !o.dnf && !o.pit && !o.hold;
+  if (yellowAt(R, R.t) || !free(c)) return;
+  const gap = (o: Car) => (((o.dist - c.dist) % 1) + 1) % 1,
+    near = R.cars.filter(o => o !== c && free(o) && gap(o) < CLOSE);
+  if (!near.length || r() > TOUCH * errOf(R, c, H) * (c.me ? 1 : 0.5 + c.bold)) return;
+  const o = near.reduce((m, x) => (gap(x) < gap(m) ? x : m)),
+    how = r(),
+    [out, other] = r() < 0.65 ? [o, c] : [c, o]; // who comes off worse
+  for (const [a, b, end] of [
+    [c, o, -1],
+    [o, c, 1]
+  ] as const)
+    a.touch = {num: b.num, t: R.t, end, off: how >= 0.7 && a === out};
+  const ours = R.me === c ? `We run into #${o.num} (${o.cls})` : R.me === o ? `#${c.num} (${c.cls}) runs into us` : '';
+  if (how < 0.7) {
+    for (const x of [c, o]) x.slow += 1 + 2 * r();
+    if (ours) note(R, H, `${ours}: a few seconds lost.`);
+    return;
+  }
+  out.hold += 8 + r() * 12;
+  out.crash = how >= 0.92;
+  if (ours)
+    note(
+      R,
+      H,
+      `${ours}: ${out.me ? 'we' : `#${out.num}`} ${out.crash ? 'hit the wall' : 'spin' + (out.me ? '' : 's')}.`
+    );
+  if (!out.crash) {
+    if (r() < 0.5) damageEvt(R, out, H, `Contact with #${other.num}`, 0.15 + 0.35 * r());
+    return;
+  }
+  const hard = 0.4 + 0.6 * r();
+  if (hard > 0.88) {
+    if (out.me) note(R, H, 'Too much damage: retired.');
+    Object.assign(out, {damage: hard, dnf: true, stopped: R.t});
+  } else damageEvt(R, out, H, `Contact with #${other.num}`, hard);
+  damageEvt(R, other, H, `Contact with #${out.num}`, 0.15 + 0.3 * r());
+  caution(R, out, `hit the wall after contact with #${other.num}`, H);
+}
 function onLap(R: Race, c: Car, H: Host) {
   const r = () => rnd(R);
   c.laps++;
@@ -508,18 +570,11 @@ function onLap(R: Race, c: Car, H: Host) {
   c.noise = 1 + gauss(r) * 0.003;
   c.dare = r();
   const p = PRESETS[c.preset],
-    y = yellowAt(R, R.t),
-    rain = rainAt(R, R.t);
-  const d = drv(c),
-    err =
-      RAT[d.r].err *
-      (rain ? rainOf(d).err * (c.wets ? 1 : 4) : 1) *
-      (H.night(R.t) ? nightOf(d).err : 1) *
-      (1 + TIRED_ERR * tiredOf(d, c.cont)) *
-      paceOf(c).err;
-  if (!y && r() < err) {
+    y = yellowAt(R, R.t);
+  if (!y && r() < errOf(R, c, H)) {
     c.hold += 8 + r() * 12;
-    c.crash = r() < 0.1;
+    c.touch = null;
+    c.crash = r() < WALLED;
     if (c.crash) {
       damageEvt(R, c, H, 'Driver error: hit a wall', 0.15 + 0.85 * r());
       caution(R, c, 'hit a wall', H);
@@ -701,7 +756,8 @@ export function stepRace(R: Race, dt: number, H: Host) {
     if (R.t === 0) H.log('Rolling start: green flag, the 12 Hours of Sebring are underway!');
     return;
   }
-  const prev = R.t;
+  const prev = R.t,
+    crossed: Car[] = []; // the line, in this step
   R.t = Math.min(RACE, R.t + dt);
   // behind the safety car nobody overtakes: each car closes up to the one ahead, from the front of the queue back
   const sc = yellowAt(R, R.t) ? dt / SC_LAP : 0;
@@ -768,9 +824,11 @@ export function stepRace(R: Race, dt: number, H: Host) {
       if (c.lapAt >= 0 && (!c.best || at - c.lapAt < c.best)) c.best = at - c.lapAt;
       c.lapAt = at;
       onLap(R, c, H);
+      crossed.push(c);
     }
   }
   if (!sc) lapping(R, from);
+  for (const c of crossed) contact(R, c, H); // now that they have all moved
   if (sc) {
     R.sc! += sc;
     if (R.caut.some(([a]) => prev < a + SC_WAVE && R.t >= a + SC_WAVE))
