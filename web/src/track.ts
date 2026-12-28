@@ -2020,7 +2020,11 @@ function damage(g: THREE.Group, c: Car, m: THREE.Object3D, v: Seen | undefined, 
   }
   // the contact the engine decided: once they touch, or later if nobody saw it
   const hit = c.touch;
-  if (hit && !hit.seen && (v?.met || !v || v.was < 0 || v.lane || c.dnf || R!.t - hit.t > 150)) {
+  if (
+    hit &&
+    !hit.seen &&
+    (v?.met || !v || v.was < 0 || v.lane || (c.dnf && v.slip?.stage !== 'soon') || R!.t - hit.t > 150)
+  ) {
     hit.seen = true;
     blow([
       2.1 * hit.end,
@@ -2261,7 +2265,12 @@ function putCars(dt: number) {
       v.rate = 1 / v.lap;
     } else if (fresh) put(d, COURSE, form ? (R.t < -FORM ? 0 : 1 / FORM) : 1 / v.lap);
     if (fresh) v.f = f;
-    if (dead && v.slip?.kind !== 'dead') {
+    if (dead && !fresh && c.crash && c.hold > 0 && R.t - c.stopped < 5 && !v.slip?.out) {
+      // the crash that puts it out: into the next wall, and there it stays
+      const far = ({at}: {at: number}) => ((at - v!.a) * STEP - 40 + 2 * N * STEP) % (N * STEP),
+        {at, side} = WALLS.reduce((m, w) => (far(w) < far(m) ? w : m));
+      v.slip = {stage: 'soon', kind: 'crash', out: true, at, side, far: 5.5, t: 0};
+    } else if (dead && v.slip?.kind !== 'dead' && !v.slip?.out) {
       // the next place with room off the track where nobody stands; after a while away, it is already there
       const taken = [...VIS.values()].filter(o => o.slip?.kind === 'dead').map(o => o.slip!.at),
         free = WIDE.filter(w => !taken.includes(w.at)),
