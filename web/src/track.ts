@@ -1,5 +1,5 @@
 import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import {localAt, rainAt, sorting, stopNow, tankOf, yellowAt} from './race';
+import {localAt, rainAt, stopNow, tankOf, yellowAt} from './race';
 import {LOCAL_ZONE, PIT_IN, SC_LAP} from './rules';
 import * as THREE from 'three';
 import {lit} from './lamps';
@@ -2235,7 +2235,15 @@ function putCars(dt: number) {
     const way = lineOf(yellow || over ? 'GTD' : c.cls);
     // waved past the queue, and still so until the car itself, not only its timetable, is clear of the front of it
     const clear = R.sc == null || fresh ? 1 : wrap(fAt(way, v.a) - R.sc, 1);
-    v.by = yellow && (c.wave || sorting(R!, c) || (!!v.by && clear < 0.004));
+    // or of those in the queue that it is ahead of by now
+    const {a: here} = v,
+      beside = () =>
+        carObjs.some(({c: o}) => {
+          const w = o !== c && !o.dnf && !o.pit && VIS.get(o),
+            gap = w && !w.by && !w.lane ? wrap(w.a - here, N) * STEP : -99;
+          return gap > -6 && gap < 40 && wrap(o.dist - c.dist, 1) < 0;
+        });
+    v.by = yellow && (c.wave || (!!v.by && (clear < 0.004 || beside())));
     const by = v.by;
     const d = {
       ...{c: car, g, b: v, way, f, a: arcAt(way, f)},
