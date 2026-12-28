@@ -456,9 +456,10 @@ function zoomBy(f: number, x: number, y: number) {
     faceGlobe(la + a[0] - b[0], lo + ((a[1] - b[1] + 540) % 360) - 180);
   } else if (G.cam === 'aerial') {
     VC.ah = clampN(VC.ah / f, 60, AMAX);
-  } else if (G.cam === 'tv')
-    tvOf().zoom = clampN(tvOf().zoom / f, tvOf().own ? TV_ZOOM[0] : 0.3, tvOf().own ? 2 : TV_ZOOM[1]);
-  else VC.dist = clampN(VC.dist / f, 3, 400);
+  } else if (G.cam === 'tv') {
+    const t = VC.tv < 0 ? holdTV() : tvOf(); // a still picture stays as it is: the player takes its tower
+    t.zoom = clampN(t.zoom / f, VC.tv ? TV_ZOOM[0] : 0.3, VC.tv ? 2 : TV_ZOOM[1]);
+  } else VC.dist = clampN(VC.dist / f, 3, 400);
 }
 $('gl').addEventListener('pointerdown', (e: PointerEvent) => {
   if (intro()) return; // New team: the garage car turns by itself
