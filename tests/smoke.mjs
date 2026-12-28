@@ -1748,6 +1748,38 @@ function debris() {
   return bad;
 }
 
+/** Sound: silent until the player touches the page; then the closest cars, no more than eight, each in the gear for its speed,
+    none from far up, and nothing at all once it is off. */
+async function sounds() {
+  const {G, R, cars, soundNow, SND, renderAll} = window.PE,
+    wait = ms => new Promise(ok => setTimeout(ok, ms)),
+    until = async f => {
+      for (let i = 0; i < 150 && !f(); i++) await wait(100);
+      return f();
+    },
+    bad = [];
+  if (soundNow().state) bad.push('sound starts before the player touches the page');
+  document.body.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
+  if (!(await until(() => soundNow().ready))) return ['the engine sounds do not load'];
+  Object.assign(R, {startMs: Date.now() - 100000, t: 100});
+  G.cam = 'chase';
+  renderAll();
+  if (!(await until(() => soundNow().cars.length > 1))) return [`no cars heard (${soundNow().state})`];
+  await wait(2000);
+  const now = soundNow().cars;
+  if (now.length > 8) bad.push(`${now.length} cars heard at once`);
+  if (!now.some(c => c.num === R.me.num)) bad.push('your own car is not heard from behind it');
+  if (now.some(c => c.speed > 60 && c.gear < 4)) bad.push(`wrong gear: ${JSON.stringify(now)}`);
+  G.cam = 'aerial';
+  renderAll();
+  if (!(await until(() => !soundNow().cars.length))) bad.push('cars heard from high above the circuit');
+  G.menu = 'options';
+  renderAll();
+  document.querySelector('#mSound').click();
+  if (SND.on || !(await until(() => soundNow().state === 'suspended'))) bad.push('the sound does not go off');
+  return bad;
+}
+
 /** Cars that run wide after a mistake: a race of its own, green or under yellow. */
 const inRace = (test, arg) => async pg => {
     await pg.evaluate("Object.assign(PE.G, {phase: 'arrived', view: 'track'}); PE.tickWeekend()");
@@ -1771,7 +1803,8 @@ const inRace = (test, arg) => async pg => {
   calm = inRace(localYellow),
   lamps = inRace(lampLight),
   heads = inRace(beams),
-  still = inRace(stills);
+  still = inRace(stills),
+  sound = inRace(sounds);
 
 try {
   // each on its own page, all at once
@@ -1798,7 +1831,8 @@ try {
       calm,
       lamps,
       heads,
-      still
+      still,
+      sound
     }).map(async ([name, part]) => {
       const t = Date.now();
       try {

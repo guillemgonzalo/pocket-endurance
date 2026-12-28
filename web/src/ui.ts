@@ -94,6 +94,7 @@ import {
   toPaddock
 } from './sim';
 import {GFX, MODEL, PTS, TRACK, VIS, paintPlayer, pitNow, trackPoint2D, setGfx, zone2D} from './track';
+import {SND, SOUND_GROUPS, setSnd} from './sound';
 import {buildRoute, goTo, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
 import {BRONZE_MIN, bronzeTime, forecast, fuelLaps, rivals, setOrder, stintLaps, type Car, type Order} from './race';
@@ -135,7 +136,7 @@ export function renderIcons() {
   renderMenu();
 }
 const CREDITS =
-  'Earth imagery: NASA Earth Observatory, Blue Marble (public domain) · Base city map (buildings, land cover, water, airport layout, roads): © Overture Maps Foundation (ODbL and CDLA Permissive 2.0), including © OpenStreetMap contributors, ESA WorldCover, Microsoft and Google Open Buildings · Countries and coastlines: Natural Earth (public domain), via world-atlas · Airports: OurAirports (public domain) · Cities: Natural Earth (public domain) · Road routes: OSRM on © OpenStreetMap contributors · Sebring layout: drawn from the circuit map · Elevation: 3DEP, GMTED2010 and SRTM, courtesy of the U.S. Geological Survey; Terrain Tiles accessed from registry.opendata.aws/terrain-tiles · Forest, dry grass and sand classified from USDA NAIP orthoimagery (USGS The National Map, public domain) · Track, pit lane, airport runways, roads, water and buildings: © OpenStreetMap contributors (ODbL) · Car models from Sketchfab, simplified and recoloured. GTP: "Cadillac V Series R" by MattDoesBlender, "BMW M Hybrid V8" by vecarz, "2024 Lamborghini SC63 LMDH" by Ddiaz Design (CC BY 4.0), "Acura ARX-06" by vecarz (CC BY-NC 4.0), "2023 Porsche 963 LMDh Racecar No.5" by Ddiaz Design (CC BY-NC-SA 4.0). LMP2: "KatAttak KA01 LMP2 Prototype Full" by mosigana (CC BY 4.0). GT: "2025 BMW M4 GT3 EVO G82" by Ddiaz Design, "Porsche 992 GT3 R Rexy Skeleton", "Mustang GT3 #77", "Mercedes-AMG GT3 Red Bull Racing" and "Ferrari 296 GT3 Verstappen.com Racing" by VTX (CC BY-NC-SA 4.0). Simplified CC BY-NC-SA models are shared under the same licence · Live weather: Open-Meteo.com (CC BY 4.0), from NOAA GFS and other national weather services';
+  'Earth imagery: NASA Earth Observatory, Blue Marble (public domain) · Base city map (buildings, land cover, water, airport layout, roads): © Overture Maps Foundation (ODbL and CDLA Permissive 2.0), including © OpenStreetMap contributors, ESA WorldCover, Microsoft and Google Open Buildings · Countries and coastlines: Natural Earth (public domain), via world-atlas · Airports: OurAirports (public domain) · Cities: Natural Earth (public domain) · Road routes: OSRM on © OpenStreetMap contributors · Sebring layout: drawn from the circuit map · Elevation: 3DEP, GMTED2010 and SRTM, courtesy of the U.S. Geological Survey; Terrain Tiles accessed from registry.opendata.aws/terrain-tiles · Forest, dry grass and sand classified from USDA NAIP orthoimagery (USGS The National Map, public domain) · Track, pit lane, airport runways, roads, water and buildings: © OpenStreetMap contributors (ODbL) · Car models from Sketchfab, simplified and recoloured. GTP: "Cadillac V Series R" by MattDoesBlender, "BMW M Hybrid V8" by vecarz, "2024 Lamborghini SC63 LMDH" by Ddiaz Design (CC BY 4.0), "Acura ARX-06" by vecarz (CC BY-NC 4.0), "2023 Porsche 963 LMDh Racecar No.5" by Ddiaz Design (CC BY-NC-SA 4.0). LMP2: "KatAttak KA01 LMP2 Prototype Full" by mosigana (CC BY 4.0). GT: "2025 BMW M4 GT3 EVO G82" by Ddiaz Design, "Porsche 992 GT3 R Rexy Skeleton", "Mustang GT3 #77", "Mercedes-AMG GT3 Red Bull Racing" and "Ferrari 296 GT3 Verstappen.com Racing" by VTX (CC BY-NC-SA 4.0). Simplified CC BY-NC-SA models are shared under the same licence · Sounds: engines made by the game; recordings from Freesound and the Internet Archive (radio aporee), trimmed, filtered and looped. "metal side impacts hollow", "metal thump" and "metal screech and scraping" by Halleck, "A car approaching, braking on gravel, shutting down, Ford Mustang" by YleArkisto, "replacing_gas_nozzle" by joedeshon and "Fire truck recorded from driver’s seat" by Work With Sounds / Torsten Nilsson, via Wikimedia Commons (CC BY 4.0), "AMBIENT - Rain - On Pavement (LOOP)" by Arctura, "drain_loop" by PhreaKsAccount, "Heavy_impact_plastic" by MaxDemianAGL and "Kendale Lakes, FL, USA - Severe Rainstorm passing" by shadowline (CC BY 3.0); the others are CC0 or public domain · Live weather: Open-Meteo.com (CC BY 4.0), from NOAA GFS and other national weather services';
 function menuStatus() {
   if (G.phase === 'race' && R)
     return `Racing at Sebring · P${standings(R.me.cls).indexOf(R.me) + 1} in ${esc(R.me.cls)} · hour ${(Math.max(0, R.t) / 3600).toFixed(1)} of 12`;
@@ -173,7 +174,10 @@ function renderMenu() {
       <button class="mb" id="mDev">${G.dev ? '☑' : '☐'} Time ×60 <span class="js">(testing only; the game runs in real time)</span></button>
       <div class="grp" style="color:var(--amber)">GRAPHICS</div>
       <button class="mb" id="mShadow">${GFX.shadows ? '☑' : '☐'} Shadows <span class="js">(off: smoother on slow computers)</span></button>
-      <button class="mb" id="mFps">${GFX.fps ? '☑' : '☐'} Show FPS <span class="js">(frames a second, top right)</span></button>`;
+      <button class="mb" id="mFps">${GFX.fps ? '☑' : '☐'} Show FPS <span class="js">(frames a second, top right)</span></button>
+      <div class="grp" style="color:var(--amber)">SOUND</div>
+      <button class="mb" id="mSound">${SND.on ? '☑' : '☐'} Sound</button>
+      ${SOUND_GROUPS.map(k => `<label class="vol"><span>${k[0].toUpperCase() + k.slice(1)}</span><input type="range" min="0" max="1" step="0.05" value="${SND[k]}" data-vol="${k}" ${SND.on ? '' : 'disabled'} /></label>`).join('')}`;
   } else if (G.menu === 'credits') {
     h =
       top('Credits', true) +
@@ -256,6 +260,14 @@ function renderMenu() {
       setGfx('fps', !GFX.fps);
       renderAll();
     };
+  if ($('mSound'))
+    $('mSound').onclick = () => {
+      setSnd('on', !SND.on);
+      renderAll();
+    };
+  m.querySelectorAll('[data-vol]').forEach(
+    (i: HTMLInputElement) => (i.oninput = () => setSnd(i.dataset.vol as (typeof SOUND_GROUPS)[number], +i.value))
+  );
   if ($('mDev'))
     $('mDev').onclick = () => {
       const was = MULT();
