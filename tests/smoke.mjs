@@ -603,6 +603,32 @@ async function open(save) {
   return pg;
 }
 
+/** After a release the browser may still have an old data file: the page gets itself again, and if that fails it says so. */
+async function stale(pg) {
+  const plain = await pg.evaluate(
+    "[...document.scripts].map(s => s.getAttribute('src')).filter(s => s && !/[?-]/.test(s))"
+  );
+  if (plain.length) errs.push(`scripts with no version, that may be old ones: ${plain}`);
+  for (const times of [1, 9]) {
+    const p = await pg.context().newPage();
+    let n = 0;
+    // (the update notice asks for its date too: only the script counts)
+    await p.route('**/terrain.js*', r =>
+      r.request().resourceType() === 'script' && n++ < times
+        ? r.fulfill({contentType: 'text/javascript', body: 'window.TERRAIN = {}'})
+        : r.continue()
+    );
+    await p.goto(base);
+    await p.waitForFunction(
+      times === 1 ? 'window.PE' : "document.getElementById('loadT').textContent.includes('COULD NOT START')",
+      null,
+      {timeout: 60000}
+    );
+    if (n !== 2) errs.push(`an old terrain.js: the page loads ${n} times, not 2`);
+    await p.close();
+  }
+}
+
 /** Step 1 of a new game: name the team on a card over the globe. */
 async function newGame(pg) {
   await pg.waitForTimeout(2500);
@@ -1647,6 +1673,7 @@ try {
   await Promise.all(
     Object.entries({
       newGame,
+      stale,
       globe,
       city,
       cameras,

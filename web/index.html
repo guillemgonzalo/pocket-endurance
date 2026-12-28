@@ -31,6 +31,21 @@
     <div class="pn" id="upd" hidden role="alertdialog" aria-labelledby="updT"></div>
     <div class="pn" id="vmenu" role="group" aria-label="Circuit view"></div>
     <div id="load" role="status"><b>POCKET ENDURANCE</b><span id="loadT">LOADING THE WORLD</span><i></i></div>
+    <script>
+      // it broke before the game was up (a file of an older version in the browser's cache): get the page again, once
+      addEventListener(
+        'error',
+        e => {
+          const text = document.getElementById('loadT');
+          if (window.PE || !(e.message || e.target.tagName === 'SCRIPT') || text.textContent.startsWith('NO 3D'))
+            return;
+          const again = /[?&]again/.test(location.search);
+          text.textContent = again ? 'THE GAME COULD NOT START · RELOAD THE PAGE' : 'LOADING THE WORLD';
+          if (!again) location.replace('?again=' + Date.now());
+        },
+        true
+      );
+    </script>
     <script src="world.js"></script>
     <script src="airports.js"></script>
     <script src="terrain.js"></script>
