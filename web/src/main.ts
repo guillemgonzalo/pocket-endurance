@@ -52,12 +52,14 @@ import {
   track,
   VIS,
   WRECK,
+  headlights,
+  shade,
   MARKS,
   lineOf,
   arcAt
 } from './track';
 import {FLOODS, lightUp, yours} from './crowd';
-import {setLamps} from './lamps';
+import {drawBeams, glare, setLamps} from './lamps';
 import {PANELS, flagLights} from './lights';
 import {crews, pits, yards} from './pitcrew';
 import {
@@ -205,6 +207,8 @@ let planT = 0; // circuit camera
 let lastF = performance.now(),
   uiT = 0,
   saveT = 0;
+track.add(glare);
+let beam = 0; // how much their light shows on the ground: at night and in the rain (they are always on)
 function lighting(ms: number, rain: boolean) {
   const h = sebHour(ms),
     night = Math.min(1, Math.max(0, nightF(h))),
@@ -220,27 +224,29 @@ function lighting(ms: number, rain: boolean) {
   sun.intensity = 1 - night * 0.85 - (rain ? 0.4 : 0);
   hemi.intensity = 0.65 - night * 0.3;
   sun.color.set(dusk > 0.2 && night < 0.8 ? 0xffc08a : 0xffffff);
-  for (const m of Object.values(classMat)) m.emissive.set(m.color).multiplyScalar(night * 0.3);
-  playerMat.emissive.set(playerMat.color).multiplyScalar(night * 0.3);
+  for (const m of Object.values(classMat)) m.emissive.set(m.color).multiplyScalar(night * 0.12);
+  playerMat.emissive.set(playerMat.color).multiplyScalar(night * 0.12);
   lightUp(night);
+  beam = Math.max(night, rain ? 0.4 : 0);
   flagLights(performance.now());
 }
-function fitSun() {
-  // the shadow covers what the camera sees: centred where the view hits the ground, sized by distance
+function fitSun(me: {x: number; z: number} | null) {
+  // the shadow covers what the camera sees: centred where the view hits the ground, sized by distance; the fine one goes
+  // round your car, or in AERIAL round the middle of the view
   const d = cam.getWorldDirection(tmpV0),
     t = Math.min(d.y < -0.05 ? -cam.position.y / d.y : 300, 900),
-    S = Math.min(Math.max(t * 0.7, 80), 700);
-  sun.target.position.copy(cam.position).addScaledVector(d, t * 0.8);
-  sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 1500);
-  const sc = sun.shadow.camera;
-  if (sc.right !== S) {
-    sc.left = sc.bottom = -S;
-    sc.right = sc.top = S;
-    sc.near = 500;
-    sc.far = 2600;
-    sc.updateProjectionMatrix();
-  }
+    S = Math.min(Math.max(t * 0.7, 80), 700),
+    at = new THREE.Vector3().copy(cam.position).addScaledVector(d, t * 0.8),
+    close = G.cam !== 'aerial' && me;
+  shade(
+    SUN_DIR,
+    at,
+    S,
+    close ? new THREE.Vector3(me.x, 0, me.z) : new THREE.Vector3().copy(cam.position).addScaledVector(d, t),
+    close ? 20 : Math.max(20, S * 0.3)
+  );
   sky.position.copy(cam.position);
+  drawBeams(renderer, headlights(), beam, at.x, at.z, S * 1.5);
 }
 let chaseAt = {x: 0, z: 0}; // where the car was on the last CHASE frame
 export function viewOffset(c: THREE.PerspectiveCamera) {
@@ -356,7 +362,7 @@ function frame(now: number) {
     } else {
       if (G.cam !== 'tv') cam.fov = 55;
       viewOffset(cam);
-      fitSun();
+      fitSun(me);
       wet = clampN(wet + (R && raining(R.t) ? dt : -dt) / 2, 0, 1);
       wetSky.fall(cam.position, 14, dt, wet, {
         dim: 1 - 0.55 * clampN(nightF(sebHour(R ? raceMs(R.t) : wkNow())), 0, 1)
@@ -616,6 +622,7 @@ window.PE = {
   pits,
   flagLights,
   WRECK,
+  headlights,
   MARKS,
   crews,
   yards,

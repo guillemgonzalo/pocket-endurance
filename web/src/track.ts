@@ -3,6 +3,7 @@ import {localAt, rainAt, sorting, stopNow, tankOf, yellowAt} from './race';
 import {LOCAL_ZONE, PIT_IN, SC_LAP} from './rules';
 import * as THREE from 'three';
 import {lit} from './lamps';
+import {twoShadows} from './shadows';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {$, CHASSIS, CLASSES, LIVERIES, chassisOf} from './data';
 import {G, R} from './save';
@@ -158,8 +159,8 @@ export function resize() {
 }
 addEventListener('resize', resize);
 export const sun = new THREE.DirectionalLight(0xffffff, 1);
-sun.position.set(-300, 500, 200);
-track.add(sun, sun.target);
+/** Aims the sun's shadows (shadows.ts). */
+export const shade = twoShadows(track, sun, 1300);
 export const SUN_DIR = new THREE.Vector3(-0.45, 0.75, 0.3).normalize();
 /** Graphics options (Options menu), this browser's: shadows on or off (off by default: they cost about a third of the
     frame rate), the frame-rate counter. */
@@ -174,8 +175,6 @@ export function setGfx(k: keyof typeof GFX, on: boolean) {
   localStorage.setItem('pe-gfx', JSON.stringify(GFX));
 }
 sun.castShadow = GFX.shadows;
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.bias = -0.0003;
 export const sky = (() => {
   // sky dome: gradient + blurred clouds, follows the camera
   const m = new THREE.Mesh(
@@ -1206,8 +1205,41 @@ function pitPoint(t: number) {
     m4.makeScale(s, s, s).setPosition(x, y + 2 * s, z);
     km.setMatrixAt(k, m4);
   }
-  tm.castShadow = km.castShadow = true;
-  track.add(tm, km);
+  // in plots, each one drawn only when the camera (or a shadow map) sees it: all of them at once are 3 million triangles
+  const PLOT = 500, // units a side
+    plots = new Map<string, number[]>();
+  for (let k = 0; k < n; k++) {
+    tm.getMatrixAt(k, m4);
+    if (!m4.elements[5]) continue; // it stood in the way of a TV camera
+    const key = [12, 14].map(i => Math.floor(m4.elements[i] / PLOT)).join();
+    if (!plots.has(key)) plots.set(key, []);
+    plots.get(key)!.push(k);
+  }
+  for (const list of plots.values()) {
+    const box = new THREE.Box3();
+    for (const k of list) {
+      tm.getMatrixAt(k, m4);
+      box.expandByPoint(tmpV0.setFromMatrixPosition(m4));
+    }
+    const ball = box.getBoundingSphere(new THREE.Sphere());
+    ball.radius += 12; // the tallest tree
+    // trunks only near the circuit: farther ones are under a pixel
+    for (const all of Math.hypot(ball.center.x, ball.center.z) < 1300 ? [tm, km] : [tm]) {
+      const m = new THREE.InstancedMesh(all.geometry.clone(), all.material, list.length);
+      m.geometry.boundingSphere = ball;
+      m.frustumCulled = true; // off by default in an InstancedMesh
+      list.forEach((k, i) => {
+        all.getMatrixAt(k, m4);
+        m.setMatrixAt(i, m4);
+        if (all.instanceColor) {
+          all.getColorAt(k, cc);
+          m.setColorAt(i, cc);
+        }
+      });
+      m.castShadow = true;
+      track.add(m);
+    }
+  }
 }
 /* cars */
 export const CAR_S = 0.29; // real scale: 10×5 units ×0.29 ×1.607 m ≈ 4.7 × 2.3 m (a GT)
@@ -1229,6 +1261,8 @@ export function paintPlayer() {
 // The box stays as a fallback while a model loads
 const M_UNIT = 1.607; // metres per scene unit (the track fit onto OSM)
 export const MODEL: Record<string, THREE.Object3D> = {}; // by file, sized for the track (the garage resets that)
+const YELLOW = 0xffdc6b,
+  LAMPS: Record<string, number[]> = {}; // where each model's headlights are: units ahead, up and to each side
 export const FAR: typeof MODEL = {}, // the same cars in few triangles (the far_* meshes), drawn from FAR_D units away
   FAR_D = 70;
 /** The dark lining lies a few mm under the bodywork and came through it as black patches: its depth counts as 3 cm
@@ -1252,6 +1286,16 @@ for (const file of new Set(Object.values(CHASSIS).flatMap(l => l.map(h => h.file
       else if (!(t instanceof THREE.MeshBasicMaterial))
         o.material = new THREE.MeshLambertMaterial({color: t.color, side: t.side, vertexColors: t.vertexColors});
       if (/^(far_)?dark$/.test(o.name)) (o.material as THREE.Material).onBeforeCompile = lining;
+      // yellow headlights on every car (user's choice), always on. far_light carries the red ones too, in its vertices
+      if (o.name === 'light') {
+        (o.material as THREE.MeshBasicMaterial).color.set(YELLOW);
+        const p = o.geometry.getAttribute('position'),
+          mid = [0, 0, 0]; // the middle of the lamp on one side, metres ahead, up and to the side
+        let n = 0;
+        for (let i = 0; i < p.count; i++)
+          if (p.getZ(i) > 0.45) [-p.getX(i), p.getY(i), p.getZ(i)].forEach((v, j) => ((mid[j] += v), j || n++));
+        LAMPS[file] = (n ? mid.map(v => v / n) : [2.1, 0.65, 0.7]).map(v => v / M_UNIT);
+      }
       o.castShadow = true;
       if (o.name === 'inner') o.visible = false; // seen only where a part has come off
     });
@@ -1730,6 +1774,7 @@ type Seen = Body & {
   held: number; // seconds its clock had to stand still last frame: more = it has just made a mistake
   was: number; // m/s last frame, -1 = no frame yet
   ride: Ride; // on its springs
+  beam?: number; // how far its headlights reach, of the most
   ready?: boolean; // standing in its stall: it may spin its wheels when it goes
   hard?: string; // braking or cornering hard, last frame
   skid?: {on: number[]; dark: number; left: number; lock?: boolean; burn?: boolean}; // the wheels leaving rubber, for `left` s more
@@ -1744,6 +1789,16 @@ type Seen = Body & {
   ease: number[]; // from the lane to where it was on track, (x, z, heading): fades out
 };
 export {MARKS}; // for tests
+/** The headlights that are on: each car's nose, its heading and how far its beam reaches (less on the brakes). */
+export const headlights = () =>
+  carObjs.flatMap(({g, c}) => {
+    const v = VIS.get(c);
+    if (!R || !v || c.dnf || !g.visible) return [];
+    v.beam = (v.beam ?? 1) + ((v.hard === 'brake' ? 0.75 : 1) - (v.beam ?? 1)) * 0.15;
+    const h = -g.rotation.y;
+    const lamp = LAMPS[chassisOf(c).file] ?? [1.3, 0.4, 0.43];
+    return [{x: g.position.x + Math.cos(h) * 1.4, z: g.position.z + Math.sin(h) * 1.4, h, reach: v.beam, g, lamp}];
+  });
 export const VIS = new Map<Car, Seen>();
 /** Units covered in the t seconds next to a point passed at speed v, changing to the lane's speed at a units/s². */
 const rolled = (t: number, v: number, a: number) => {

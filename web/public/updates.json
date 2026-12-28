@@ -1,4 +1,5 @@
 [
+  {"v": "2026-12-28.13", "changes": ["Yellow headlights on every car, always on: they dazzle from ahead, and at night and in the rain they light the track, the walls and the cars in front", "Sharper shadows on the circuit and the city map (Options → Shadows)", "Smoother circuit: trees out of view are no longer drawn"]},
   {"v": "2026-12-28.10", "changes": ["At night the light comes from the lamps: over the crews and the garages in the pits, with no more glowing haze at wheel height", "New floodlights at the corners and at the pit entry and exit; the straights stay dark"]},
   {"v": "2026-12-28.9", "changes": ["Nobody passes anybody past a local yellow, not even a faster class: cars wait behind until the green panel"]},
   {"v": "2026-12-28.8", "changes": ["Light panels round the circuit show the flags: they blink yellow with the safety car, only near the trouble in a local yellow, and turn green at the restart"]},
