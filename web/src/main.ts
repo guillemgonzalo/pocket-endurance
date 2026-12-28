@@ -64,6 +64,7 @@ import {chassisOf, partsOf, spread} from './rules';
 import {FLOODS, lightUp, yours} from './crowd';
 import {drawBeams, glare, setLamps} from './lamps';
 import {PANELS, flagLights} from './lights';
+import {SND, frameSound, soundNow} from './sound';
 import {crews, pits, yards} from './pitcrew';
 import {
   AMAX,
@@ -393,6 +394,7 @@ function frame(now: number) {
       renderer.render(track, cam);
     }
   }
+  frameSound(dt);
   // loading screen when entering a view whose imagery is not there yet (globe, or the circuit's ground; MAP needs none),
   // at least LOAD_MS so it doesn't flicker, at most LOAD_MAX on a slow network (the rest streams in while playing; the
   // city map SITE_MAX: it opens whole);
@@ -661,6 +663,8 @@ window.PE = {
   FLOODS,
   pits,
   flagLights,
+  SND,
+  soundNow,
   WRECK,
   headlights,
   MARKS,

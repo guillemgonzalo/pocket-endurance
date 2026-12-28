@@ -2000,6 +2000,16 @@ function under(a: number, lat: number) {
   if (out <= (KERB[s].has(i) ? KERB_W : 0)) return '';
   return VERGE.kind[(2 * i + s) * 3 + (out < 3.5 ? 0 : out < 6.5 ? 1 : 2)];
 }
+/** What a car on the track has under the worst of its sides, by ear. */
+export function groundUnder(v: Seen) {
+  const at = [v.lat - 0.5, v.lat + 0.5],
+    u = at.map(lat => under(v.a, lat));
+  if (u.includes('d')) return 'dirt';
+  if (u.includes('g')) return 'grass';
+  return at.some(lat => kerbY(v.a, lat) > 0) ? 'kerb' : 'asphalt';
+}
+/** A car has bodywork hanging from it. */
+export const partsHang = (w?: Wheels) => !!(w?.m.userData.hurt as Hurt | undefined)?.hang.length;
 /** Corners a car can run wide out of: past the tight part, with nothing solid near for the next 200 m. */
 const WIDE = (() => {
   const {k} = LINES.GT3,

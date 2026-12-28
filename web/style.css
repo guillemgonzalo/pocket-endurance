@@ -976,6 +976,16 @@ button:focus-visible,
   cursor: pointer;
   min-height: 44px;
 }
+.vol {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 10px;
+}
+.vol input {
+  accent-color: var(--amber);
+}
 .gtag {
   position: fixed;
   z-index: 0;

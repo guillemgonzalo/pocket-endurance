@@ -1,4 +1,5 @@
 [
+  {"v": "2026-12-28.32", "changes": ["The game has sound: every car model with its own engine and gearbox, tyres, kerbs, contact, pit stops, rain, the crowd, the radio and the trips", "It changes with the camera: intake from ahead, the engine from the side, the exhaust from behind, and duller and later from far away", "Volumes and mute in Menu, Options"]},
   {"v": "2026-12-28.31", "changes": ["A car about to be lapped no longer slows down in front of the faster one to make room for a third car"]},
   {"v": "2026-12-28.30", "changes": ["Blue flags: a car about to be lapped by a faster one less than 2 seconds behind keeps its line and stops defending", "The light panels round the circuit blink blue for it, and your car panel says BLUE FLAG when it is yours"]},
   {"v": "2026-12-28.29", "changes": ["Faster cars run into the back of slower classes less often when lapping them"]},
