@@ -1301,6 +1301,37 @@ function sameDamage() {
     file = chassisOf(c).file,
     bad = [];
   Object.assign(R, {t: 1000, caut: [], local: []});
+  // hours of knocks in traffic leave dents you can see, up to a limit, and none where the menu says nothing
+  const knocks = [-2.1, -1.4, 0, 1.4, 1.8, 2.2].flatMap(x => [
+    [x, 0.9, 1.5, 2],
+    [x, -0.9, 1.5, 2]
+  ]);
+  for (const [parts, most] of [
+    [{}, 0.001],
+    [Object.fromEntries(partsOf(file).map(p => [p, 0.3])), 0.27]
+  ]) {
+    Object.assign(c, {parts, blows: knocks, damage: 0, mech: {}, crash: false, touch: null, hold: 0, pit: 0});
+    VIS.delete(c);
+    placeCars(1 / 60);
+    const [a, b] = [me.w.m, MODEL[file]].map(
+      m => m.children.find(o => o.name === 'body').geometry.attributes.position.array
+    );
+    let deep = a.length === b.length ? 0 : 9; // 9 = parts hang or are gone
+    for (let i = 0; i < a.length; i++) deep = Math.max(deep, Math.abs(a[i] - b[i]));
+    if (deep > most) bad.push(`knocks in traffic bend the car ${deep.toFixed(2)} m`);
+    if (most > 0.1 && deep < 0.1) bad.push('knocks in traffic leave no dent');
+  }
+  // a broken suspension leans its wheel, and only that one; changed, it stands straight
+  for (const mech of [{suspension: {bad: 1, wheel: 2}}, {}]) {
+    Object.assign(c, {mech, crash: false, touch: null, hold: 0, pit: 0});
+    VIS.delete(c);
+    placeCars(1 / 60);
+    placeCars(1 / 60);
+    const lean = me.w.m.children
+      .filter(o => o.name.startsWith('wheel_') && Math.abs(o.rotation.x) > 0.1)
+      .map(o => o.name);
+    if (lean.join() !== (mech.suspension ? 'wheel_rl' : '')) bad.push(`wheels that lean: ${lean.join() || 'none'}`);
+  }
   for (const [x, z, hard] of [
     [-2.1, 0.6, 0.4],
     [2.1, -0.6, 0.4],

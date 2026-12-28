@@ -1,5 +1,5 @@
 import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import {localAt, rainAt, stopNow, tankOf, yellowAt} from './race';
+import {localAt, rainAt, scuff, stopNow, tankOf, yellowAt} from './race';
 import {LOCAL_ZONE, PIT_IN, SC_LAP} from './rules';
 import * as THREE from 'three';
 import {lit} from './lamps';
@@ -1579,12 +1579,28 @@ function steerOf(v: Seen) {
   const a = v.lane && v.du < 1 ? 0 : Math.atan((WHEELBASE * v.k) / M_UNIT) - (v.lane ? 0 : v.yaw / 2);
   return LOCK * Math.tanh((STEER * a * Math.abs(a)) / (Math.abs(a) + 0.004) / LOCK);
 }
+/** What is broken under a car, on its wheels: a bent suspension leans one in at the top, bent steering points it outwards.
+    Such a car also runs a little sideways. */
+function bendWheels(m: THREE.Object3D, bent: Car['mech'] = {}) {
+  const {suspension: lean, steering: toe} = bent;
+  for (const w of m.children) {
+    const k = WHEELS.indexOf(w.name);
+    if (k < 0) continue;
+    const side = k % 2 ? -1 : 1;
+    w.rotation.x = lean?.wheel === k ? -side * 0.22 * lean.bad : 0;
+    if (toe?.wheel === k) w.rotation.y += side * 0.3 * toe.bad;
+    else if (k > 1) w.rotation.y = lean?.wheel === k ? side * 0.12 * lean.bad : 0;
+  }
+  const worst = toe ?? lean;
+  if (m.parent) m.parent.rotation.y = worst ? (worst.wheel % 2 ? -1 : 1) * 0.045 * worst.bad : 0;
+}
 /** Wheels of a car on the circuit: they roll what it moved since the last frame and steer into the bend it takes. */
 function turnWheels(g: THREE.Group, w: Wheels, v: Seen | undefined, dt: number) {
   const ds = Math.hypot(g.position.x - w.x, g.position.z - w.z) * M_UNIT,
     jump = ds > 30; // a skip, the page back in view: not driving
   w.steer = jump || !v ? 0 : w.steer + (steerOf(v) - w.steer) * Math.min(1, dt * 8);
   rollWheels(w.m, jump ? 0 : ds, w.steer, v?.skid?.lock ? v.skid.on : [], v?.skid?.burn ? 15 * dt : 0);
+  bendWheels(w.m, w.m.userData.bent);
   Object.assign(w, {x: g.position.x, z: g.position.z});
 }
 const bodyOf = (c: Car) => (c.me ? playerMat : classMat[c.cls]);
@@ -1779,6 +1795,7 @@ type Seen = Body & {
   hard?: string; // braking or cornering hard, last frame
   skid?: {on: number[]; dark: number; left: number; lock?: boolean; burn?: boolean}; // the wheels leaving rubber, for `left` s more
   met?: boolean; // the contact under way has been seen
+  knocked?: {t: number; hard: number}; // its last knock: race time and how hard
   hurt?: boolean; // the crash under way has already dented it
   rub1?: number; // how much it has scraped since the last scratch
   wall?: number; // and units along the wall since the last mark on it
@@ -1958,7 +1975,7 @@ function damage(g: THREE.Group, c: Car, m: THREE.Object3D, v: Seen | undefined, 
     // the same place takes it again, or a new one; a few are enough to wreck a car
     blow = (l: number[]) => {
       const old = now.find(o => o[3] === l[3] && Math.hypot(o[0] - l[0], o[1] - l[1]) < 0.4);
-      if (old) old[2] = Math.min(1.5, Math.round((old[2] + l[2]) * 100) / 100);
+      if (old) old[2] = Math.min(l[3] === 2 ? 0.6 : 1.5, Math.round((old[2] + l[2]) * 100) / 100);
       else if (now.length < 14) now.push(round(l));
     };
   if (v && !v.lane) {
@@ -1971,7 +1988,14 @@ function damage(g: THREE.Group, c: Car, m: THREE.Object3D, v: Seen | undefined, 
     v.hurt = !!s?.hit;
     if (v.knock) {
       const [on, side, hard] = v.knock;
-      blow([Math.max(-2.2, Math.min(2.2, -on * 0.8)), Math.max(-0.92, Math.min(0.92, -side * 0.8)), hard, 2]);
+      const at = [Math.max(-2.2, Math.min(2.2, -on * 0.8)), Math.max(-0.92, Math.min(0.92, -side * 0.8))];
+      // two cars that lean on each other touch on every frame: the hardest moment is what counts
+      const same = R!.t - (v.knocked?.t ?? -9) < 1 ? v.knocked!.hard : 0;
+      if (hard > same) {
+        blow([...at, hard - same, 2]);
+        if (c.me) scuff(c, at[0], at[1], hard - same);
+      }
+      v.knocked = {t: R!.t, hard: Math.max(hard, same)};
       if (near)
         SPARKS.add(
           Math.ceil(hard * 20),
@@ -2042,12 +2066,13 @@ function damage(g: THREE.Group, c: Car, m: THREE.Object3D, v: Seen | undefined, 
       0
     ]);
   // mended in its stall, not on the way there
-  if (v?.lane && !v.ready && m.userData.hurt) return;
+  if (v?.lane && !v.ready && (m.userData.hurt || Object.keys(m.userData.bent ?? {}).length)) return;
   // the engine already knows of a crash that is still to be seen
   const yet =
     v &&
     !v.lane &&
     (s ? s.stage === 'soon' || (s.kind === 'crash' && s.hit == null) : c.hold > 0 || (hit && !hit.seen));
+  if (!yet) m.userData.bent = c.mech;
   if (c.me && yet) return;
   const fresh = !v || v.was < 0;
   for (const {group, high, at} of hurt(m, MODEL[chassisOf(c).file], now, bodyOf(c), c.me ? c.parts : undefined)) {
