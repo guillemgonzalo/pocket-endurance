@@ -1,6 +1,6 @@
 import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import {rainAt, stopNow, tankOf, yellowAt} from './race';
-import {PIT_IN, SC_LAP} from './rules';
+import {localAt, rainAt, sorting, stopNow, tankOf, yellowAt} from './race';
+import {LOCAL_ZONE, PIT_IN, SC_LAP} from './rules';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {$, CHASSIS, CLASSES, LIVERIES, chassisOf} from './data';
@@ -112,6 +112,13 @@ export function arcAt({arc}: Line, f: number) {
 type XZ = {x: number; z: number};
 /** A fixed TV camera: tower at (x, y, z) looking at (tx, tz) on track point i. */
 type TV = XZ & {i: number; y: number; tx: number; tz: number; yaw: number; pitch: number};
+/** The stretch of the plan under a local yellow, as points of an SVG line. */
+export const zone2D = (at: number) =>
+  Array.from({length: 8}, (_, i) => {
+    const f = at - LOCAL_ZONE[0] + ((LOCAL_ZONE[0] + LOCAL_ZONE[1]) * i) / 7,
+      p = PTS[Math.floor(arcAt(lineOf('GTD'), ((f % 1) + 1) % 1)) % N];
+    return `${p.sx},${p.sy}`;
+  }).join(' ');
 export function trackPoint2D(c: Car) {
   const v = R?.done ? VIS.get(c) : undefined; // after the flag it is wherever it is drawn
   if (v ? v.lane : c.pit > 0) return [362 + ((c.num * 23) % 170), 525];
@@ -1879,7 +1886,10 @@ const WALLS = (() => {
 const SOOT = new THREE.Color(0.35, 0.35, 0.37),
   CARBON = new THREE.Color(0x1d2026);
 /** A car that has retired stands by the track until the safety car it brought out leaves; then, in its garage. */
-const stranded = (c: Car) => !!R && !R.done && R.caut.some(([a, b]) => c.stopped >= a && c.stopped < b && R!.t < b);
+const stranded = (c: Car) =>
+  !!R &&
+  !R.done &&
+  (R.caut.some(([a, b]) => c.stopped >= a && c.stopped < b && R!.t < b) || !!R.local?.some(l => l.num === c.num));
 /** The blows a car takes on the track, and what it looks like after them. */
 function damage(g: THREE.Group, c: Car, m: THREE.Object3D, v: Seen | undefined, dt: number) {
   const now = (c.blows ??= []) as Blow[],
@@ -2164,7 +2174,7 @@ function putCars(dt: number) {
     const way = lineOf(yellow || over ? 'GTD' : c.cls);
     // waved past the queue, and still so until the car itself, not only its timetable, is clear of the front of it
     const clear = R.sc == null || fresh ? 1 : wrap(fAt(way, v.a) - R.sc, 1);
-    v.by = yellow && (c.wave || (!!v.by && clear < 0.004));
+    v.by = yellow && (c.wave || sorting(R!, c) || (!!v.by && clear < 0.004));
     const by = v.by;
     const d = {
       ...{c: car, g, b: v, way, f, a: arcAt(way, f)},
@@ -2179,6 +2189,7 @@ function putCars(dt: number) {
         wave: yellow && by && !c.in && !dead,
         kerbs: dry,
         ram: ramOf(c, v),
+        local: !form && !over && !!localAt(R, c),
         held: c.hold > 0 || dead,
         quick: (1.25 / MASS[chassisOf(c).file].spin) ** 2
       },
@@ -2213,11 +2224,15 @@ function putCars(dt: number) {
         all = crash || (!c.touch?.off && dice(c.num, c.laps) >= 0.55 && dice(c.num, c.laps) < 0.75) ? WALLS : WIDE,
         free = all.filter(w => ![...VIS.values()].some(o => o.slip && Math.abs(o.slip.at - w.at) < 30)),
         spots = free.length ? free : all,
+        near = ({at}: {at: number}) => Math.abs(at - arcAt(way, c.at)),
         ahead = ({at}: {at: number}) => ((at - v!.a) * STEP - 200 + 2 * N * STEP) % (N * STEP),
         // after a contact, the first one with time for the two to come together; else anywhere on the lap
         pick = c.touch?.off
           ? spots.reduce<(typeof spots)[number]>((m, w) => (ahead(w) < ahead(m) ? w : m), spots[0])
-          : spots[(c.num * 7 + c.laps * 3) % spots.length],
+          : c.at
+            ? // the one nearest to where the engine has the trouble, and the flags
+              spots.reduce<(typeof spots)[number]>((m, w) => (near(w) < near(m) ? w : m), spots[0])
+            : spots[(c.num * 7 + c.laps * 3) % spots.length],
         {at, side} = pick,
         room = 'room' in pick ? (pick as {room: number}).room : 7.5,
         stage = c.hold > 40 ? 'limp' : yellow && !crash ? 'pay' : 'soon',

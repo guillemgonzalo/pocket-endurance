@@ -29,6 +29,7 @@ import {
   order,
   rainAt,
   stepRace,
+  pitsOpen,
   yellowAt,
   type Ask,
   type Car,
@@ -321,6 +322,13 @@ export function startRace() {
 }
 export const raining = (t: number) => rainAt(R, t);
 export const cautionAt = (t: number) => yellowAt(R, t);
+/** The flags in words: the whole track, and whether our class may stop; or the sectors with a local yellow. */
+export function flagText() {
+  if (yellowAt(R, R.t)) return `Full course yellow · pits ${pitsOpen(R, R.me) ? 'open' : 'closed'}`;
+  const at = [...new Set(yellowSpots().map(l => Math.floor(l.at * 3) + 1))].sort();
+  return at.length ? `Yellow in sector ${at.join(' and ')}` : 'Green';
+}
+export const yellowSpots = () => (R.done ? [] : R.local.filter(l => R.t >= l.from));
 export const standings = (cls: string) => order(R, cls);
 function addLog(s: string) {
   R.log = [`${sebClock(raceMs(R.t)).slice(0, 5)} ${s}`]; // only the last one is shown

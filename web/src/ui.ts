@@ -76,6 +76,8 @@ import {
   FORM,
   begun,
   cautionAt,
+  flagText,
+  yellowSpots,
   drv,
   gridNow,
   jumpTrip,
@@ -91,7 +93,7 @@ import {
   tankOf,
   toPaddock
 } from './sim';
-import {GFX, PTS, TRACK, paintPlayer, pitNow, trackPoint2D, setGfx} from './track';
+import {GFX, PTS, TRACK, paintPlayer, pitNow, trackPoint2D, setGfx, zone2D} from './track';
 import {buildRoute, goTo, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
 import {BRONZE_MIN, bronzeTime, forecast, fuelLaps, rivals, setOrder, stintLaps, type Car, type Order} from './race';
@@ -1238,6 +1240,7 @@ export function renderRaceUI() {
     pos = st.indexOf(c) + 1,
     tank = tankOf(c);
   const y = cautionAt(R.t),
+    flag = R.t < 0 ? 'Safety car' : flagText(),
     rain = raining(R.t),
     left = RACE - R.t;
   const prize = prizeFor(pos, c.dnf, c.cls)[0];
@@ -1259,7 +1262,7 @@ export function renderRaceUI() {
         : ''
     }`;
   $('wx').innerHTML =
-    `${sebClock(raceMs(R.t))} <span class="${y || R.t < 0 ? 'ye' : 'gr'}">${R.t < 0 ? 'Safety car' : y ? 'Yellow' : 'Green'}</span> <span class="${rain ? 'bl' : 'mu'}">${rain ? 'Rain' : 'Dry'}</span>${isNight(R.t) ? ' <span class="mu">Night</span>' : ''}`;
+    `${sebClock(raceMs(R.t))} <span class="${flag === 'Green' ? 'gr' : 'ye'}">${flag}</span> <span class="${rain ? 'bl' : 'mu'}">${rain ? 'Rain' : 'Dry'}</span>${isNight(R.t) ? ' <span class="mu">Night</span>' : ''}`;
   // the last radio message, for RADIO_MS
   if (R.log[0] !== radio.s) {
     radio = {s: R.log[0], t: performance.now()};
@@ -1277,7 +1280,7 @@ export function renderRaceUI() {
       : R.t < 0
         ? ['t-amber', R.t < -FORM ? 'GRID' : 'FORM.']
         : y
-          ? ['t-amber', 'YELLOW']
+          ? ['t-amber', 'FCY']
           : rain
             ? ['t-blue', 'RAIN']
             : ['t-green', 'GREEN'];
@@ -1407,8 +1410,16 @@ export function miniSVG(cars: any[] = R.cars, big?: boolean) {
       })
       .join('');
   const m = trackPoint2D(me),
-    sf = PTS[0];
-  return `<svg viewBox="0 0 850 690" role="img" aria-label="Circuit ${big ? 'map' : 'minimap'}"><path d="${TRACK}" fill="none" stroke="#5d6774" stroke-width="22"/>${big ? `<path d="${TRACK}" fill="none" stroke="#3e4651" stroke-width="14"/><path d="M362 525H532" stroke="#2c333d" stroke-width="8"/><rect x="${sf.sx - 3}" y="${sf.sy - 13}" width="6" height="26" fill="#e6e8eb"/>` : ''}${dots}<circle cx="${m[0]}" cy="${m[1]}" r="17" fill="${LIVERIES[G.livery].c}" stroke="#000" stroke-width="5"/></svg>`;
+    sf = PTS[0],
+    line = (attr: string) => `${attr} fill="none" stroke="#f5b301" stroke-width="22"/>`,
+    flags = !R
+      ? ''
+      : R.t >= 0 && !R.done && cautionAt(R.t)
+        ? line(`<path d="${TRACK}" opacity=".55"`)
+        : yellowSpots()
+            .map(l => line(`<polyline points="${zone2D(l.at)}"`))
+            .join('');
+  return `<svg viewBox="0 0 850 690" role="img" aria-label="Circuit ${big ? 'map' : 'minimap'}"><path d="${TRACK}" fill="none" stroke="#5d6774" stroke-width="22"/>${big ? `<path d="${TRACK}" fill="none" stroke="#3e4651" stroke-width="14"/><path d="M362 525H532" stroke="#2c333d" stroke-width="8"/><rect x="${sf.sx - 3}" y="${sf.sy - 13}" width="6" height="26" fill="#e6e8eb"/>` : ''}${flags}${dots}<circle cx="${m[0]}" cy="${m[1]}" r="17" fill="${LIVERIES[G.livery].c}" stroke="#000" stroke-width="5"/></svg>`;
 }
 let wallHTML = '';
 /** Pit wall: the pace, the stop at the end of this lap and the plan of stops to the flag. The orders are kept in the race

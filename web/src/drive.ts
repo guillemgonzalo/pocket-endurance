@@ -81,7 +81,8 @@ export type Driver = {
   bold: number; // 0-1
   kerbs: boolean; // rides them: not on a wet track, nor behind the safety car
   file?: boolean; // yellow flag: single file, in the engine's order, no fighting
-  wave?: boolean; // yellow flag: waved past the queue, on the left of it
+  wave?: boolean; // yellow flag: going by the queue, on the right of it (IMSA 46.2.3)
+  local?: boolean; // yellow flags just here: no passing
   cls: string;
   ram?: {num: number; left: number}; // the car ahead it is about to run into, and in how many units: the engine has decided it
   held: boolean; // the engine keeps its clock still, after a mistake
@@ -230,7 +231,7 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
   const plans = all.map(d => {
     const {b, way} = d,
       calm = d.file || d.wave,
-      // under yellow the queue keeps right for those waved past it, who go by on the left
+      // under yellow the queue keeps left for those waved past it, who go by on the right
       side = !calm
         ? 0
         : all.some(o => {
@@ -238,8 +239,8 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
               return (d.wave ? o.file : o.wave) && gap > -10 && gap < ROOM;
             })
           ? d.wave
-            ? -1
-            : 1
+            ? 1
+            : -1
           : 0,
       aim = (a: number) => (side ? edge(side, a) : at(way.lat, a)),
       line = at(way.lat, b.a),
@@ -308,7 +309,11 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     // PATIENCE seconds late it goes anyway
     const tightAhead = [0, 0.4, 0.8, 1.2].some(s => Math.abs(at(way.k, b.a + (b.v * s) / step)) > TIGHT),
       waits = ({o, gap}: {o: Driver; gap: number}) =>
-        !calm && d.place == null && gap >= CAR && lag < PATIENCE && (lapped || (tightAhead && laps(d, o)));
+        !calm &&
+        d.place == null &&
+        gap >= CAR &&
+        (d.local || lag < PATIENCE) &&
+        (d.local || lapped || (tightAhead && laps(d, o)));
     // which of them are in the way: those alongside, and those ahead that it should be past by now
     const by = near.filter(
         ({o, gap, wish}) =>
