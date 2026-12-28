@@ -1,4 +1,6 @@
 [
+  {"v": "2026-12-28.29", "changes": ["Faster cars run into the back of slower classes less often when lapping them"]},
+  {"v": "2026-12-28.28", "changes": ["Cars side by side in a corner no longer slow each other down almost to a stop"]},
   {"v": "2026-12-28.27", "changes": ["The cameras of TV MANUAL stand still: they only move when you move them"]},
   {"v": "2026-12-28.26", "changes": ["New TV FIXED view: cameras that stand still while your car goes through the picture", "New TV MANUAL view: go through the circuit's cameras with the arrows next to the TV button"]},
   {"v": "2026-12-28.25", "changes": ["The update notice only shows up when there is something new", "The top bar no longer shows slipstream and dirty air"]},
