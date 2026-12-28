@@ -603,8 +603,7 @@ async function open(save) {
 }
 
 /** Step 1 of a new game: name the team on a card over the globe. */
-async function newGame() {
-  const pg = await open(null);
+async function newGame(pg) {
   await pg.waitForTimeout(2500);
   await shot(pg, '1-new');
   if ((await pg.evaluate('PE.G.step')) !== 'team' || !(await pg.locator('#side.intro #tName').count()))
@@ -642,8 +641,7 @@ async function turn(pg) {
   await pg.waitForTimeout(200);
 }
 /** Cameras stay where they are left, also after a reload; only their reset button puts them back. */
-async function cameras() {
-  const pg = await open(SAVE);
+async function cameras(pg) {
   await pg.evaluate("Object.assign(PE.G, {phase: 'arrived', view: 'track'}); PE.tickWeekend(); PE.renderAll()");
   await pg.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))'); // the loading screen is up
   await pg.waitForFunction("document.getElementById('load').hidden", null, {timeout: 30000}); // it takes the mouse
@@ -682,8 +680,7 @@ async function cameras() {
 }
 
 /** The globe, zooming in until its tiles load. */
-async function globe() {
-  const pg = await open(SAVE);
+async function globe(pg) {
   await pg.evaluate("PE.G.view = 'globe'; PE.renderAll()");
   await pg.mouse.move(300, 200);
   for (let i = 0; i < 25; i++) {
@@ -695,8 +692,7 @@ async function globe() {
 }
 
 /** Base step, 2nd part: the city map, and out of it to the menu. */
-async function city() {
-  const pg = await open(SAVE);
+async function city(pg) {
   await pg.evaluate("PE.G.view = 'globe'; PE.G.step = 'base'; PE.G.site = true; PE.renderAll()");
   // the map itself, to the horizon (the loading screen is not up yet on the first frame)
   await pg.waitForFunction("PE.siteReady() && document.getElementById('load').hidden", null, {timeout: 120000});
@@ -773,8 +769,7 @@ function panels() {
   return out;
 }
 /** Race weekend: at the circuit, the sessions one by one, then the race in every view and a lap of all the cars. */
-async function weekend() {
-  const pg = await open(SAVE);
+async function weekend(pg) {
   await pg.evaluate("Object.assign(PE.G, {phase: 'arrived', view: 'track'}); PE.tickWeekend()");
   for (let i = 0; i < 3 && (await pg.locator('[data-skip]').count()); i++) await click(pg, '[data-skip]');
   await shot(pg, '3-weekend');
@@ -1177,8 +1172,7 @@ function debris() {
 }
 
 /** Cars that run wide after a mistake: a race of its own, green or under yellow. */
-const inRace = (test, arg) => async () => {
-    const pg = await open(SAVE);
+const inRace = (test, arg) => async pg => {
     await pg.evaluate("Object.assign(PE.G, {phase: 'arrived', view: 'track'}); PE.tickWeekend()");
     for (let i = 0; i < 3 && (await pg.locator('[data-skip]').count()); i++) await click(pg, '[data-skip]');
     await click(pg, '#cta');
@@ -1211,7 +1205,13 @@ try {
       touches
     }).map(async ([name, part]) => {
       const t = Date.now();
-      await part().catch(e => errs.push(`${name}: ${e.message}`)); // the others still get to finish
+      try {
+        const pg = await open(name === 'newGame' ? null : SAVE);
+        await part(pg);
+        await pg.context().close(); // or it keeps drawing, and slows the ones still running
+      } catch (e) {
+        errs.push(`${name}: ${e.message}`); // the others still get to finish
+      }
       console.log(`${name} ${((Date.now() - t) / 1000).toFixed(1)} s`);
     })
   );
