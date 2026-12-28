@@ -385,6 +385,14 @@ function checkRepairs() {
   revive(old);
   if (old.kit !== 4 || old.me.parts.bumper_r !== 0.8 || old.me.parts.bumper_f !== 0.15)
     throw new Error('Repairs: an old race');
+  // up to v0.2.0-alpha.13 the damage was yes or no
+  const older = start(2);
+  for (const c of older.cars) Object.assign(c, {damage: !!c.me, parts: undefined, blows: undefined, mech: undefined});
+  delete older.byPart;
+  delete older.scuffs;
+  revive(older);
+  if (older.me.damage !== 0.57 || older.cars.some(c => !c.me && c.damage !== 0) || !Object.keys(older.me.parts).length)
+    throw new Error(`Repairs: a race of alpha.13: ${JSON.stringify([older.me.damage, older.me.parts])}`);
 }
 /** Contact between cars: only close together and under green, more with a bold driver, in the rain and at night. */
 function checkContact() {

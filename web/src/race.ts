@@ -335,6 +335,8 @@ export function revive(R: Race) {
     c.air ??= '';
     c.tow ??= 0;
     c.dirty ??= 0;
+    // it used to be yes or no, and cost 1 % of the lap
+    if (typeof c.damage !== 'number') c.damage = c.damage ? 0.57 : 0;
     if (!c.parts && c.me) R.kit *= 2; // it used to count whole repairs
     c.parts ??= {};
     if (c.me && !R.byPart && c.damage) {
