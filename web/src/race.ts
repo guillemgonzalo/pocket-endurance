@@ -123,6 +123,8 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         holdWets: -1,
         damage: false,
         dnf: false,
+        stopped: -1, // race time it retired, -1 = not yet: it stands by the track until the safety car leaves
+        crash: false, // its last mistake ended against a wall
         stint: 0,
         pit: 0, // seconds left of the stop under way
         stop: undefined as (Jobs & {t: number}) | undefined, // the last stop: its jobs and its length
@@ -511,7 +513,8 @@ function onLap(R: Race, c: Car, H: Host) {
       paceOf(c).err;
   if (!y && r() < err) {
     c.hold += 8 + r() * 12;
-    if (r() < 0.1) {
+    c.crash = r() < 0.1;
+    if (c.crash) {
       damageEvt(R, c, H, 'Driver error: hit a wall');
       caution(R, c, 'hit a wall', H);
     } else if (c.me) H.log('Spin: you lose a few seconds.');
@@ -526,6 +529,7 @@ function onLap(R: Race, c: Car, H: Host) {
     if (c.me) note(R, H, 'Major failure: retired.');
     else if (r() < 0.5) H.log(`#${c.num} (${c.cls}) retires.`);
     c.dnf = true;
+    c.stopped = R.t;
     caution(R, c, 'stopped on track', H);
     return;
   }

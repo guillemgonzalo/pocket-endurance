@@ -8,9 +8,9 @@ import {G, R} from './save';
 import {FORM, makeCars, type Car} from './sim';
 import LINE_DATA from './line.json';
 import {MASS, bodyY, ride, still, type Ride, type Shape} from './springs';
-import {mud, smoke, strips} from './dust';
+import {bits, mud, smoke, strips} from './dust';
 import {sparks} from './sparks';
-import {CLEAR, drive, kerbRoom, put, wrap, type Body, type Driver, type Way} from './drive';
+import {CLEAR, dice, drive, kerbRoom, put, wrap, type Body, type Driver, type Way} from './drive';
 /* ================= 3D: circuit ================= */
 export const TRACK =
   'M335 497L545 500Q610 498 628 465Q640 440 636 400L632 285Q630 215 618 205Q600 198 585 195Q560 175 530 172Q505 175 490 200Q450 290 380 320Q330 335 250 336L90 338Q62 340 58 325Q56 305 70 290L90 245Q110 205 140 192Q200 165 250 148Q270 135 345 65Q380 30 400 18Q412 15 425 35Q445 60 470 62Q500 75 540 70Q580 55 610 42L680 40Q692 45 690 70L688 280Q688 310 700 330L790 450Q805 475 790 500L770 600Q760 630 730 632L210 632Q140 632 112 600Q95 575 108 530Q120 505 170 500Z';
@@ -1321,6 +1321,7 @@ function bump(a: number, lat: number) {
 const SPARKS = sparks();
 track.add(SPARKS.mesh);
 const MUD = mud(),
+  BITS = bits(),
   CLOUDS = smoke(), // of tyres and of dry earth
   MARKS = strips(1, 3600, 0.15), // dirt: a couple of dozen wheels clean it
   SKIDS = strips(20, 3600, 0.015), // rubber left by tyres that lock, slide, scrub or spin: it sticks much longer
@@ -1330,7 +1331,7 @@ const MUD = mud(),
     g: [0x9a8c62, 0x3d3420].map(c => new THREE.Color(c)), // dry earth and grass, and mud
     d: [0xb9a377, 0x4a3d26].map(c => new THREE.Color(c))
   };
-track.add(MUD.mesh, CLOUDS.mesh, ...MARKS.meshes.map(paint));
+track.add(MUD.mesh, BITS.mesh, CLOUDS.mesh, ...MARKS.meshes.map(paint));
 for (const mesh of SKIDS.meshes) {
   track.add(paint(mesh));
   mesh.name = 'skids';
@@ -1439,6 +1440,7 @@ function rideCars(dt: number) {
   SPARKS.move(dt, ROAD_Y); // before the new ones: the cars have moved already
   const lit = Math.min(1, (sun.intensity + hemi.intensity) / 1.65);
   MUD.move(dt, lit);
+  BITS.move(dt, ROAD_Y);
   CLOUDS.move(dt, lit);
   MARKS.move(dt);
   SKIDS.move(R && rainAt(R, R.t) ? dt * 4 : dt); // the rain washes them off sooner
@@ -1469,6 +1471,7 @@ function rideCars(dt: number) {
     pose(w.m, file, v.ride);
     soil(v, g, s, dt);
     if (dt > 0) skid(v, c, g, s, -push[0], push[1], dt);
+    if (dt > 0) wreck(v, c, g, dt);
     // the front wheels clean what they go over (the back ones follow them)
     const h = -g.rotation.y,
       [cx, cz, rolled] = [Math.cos(h), Math.sin(h), (speed / M_UNIT) * dt];
@@ -1525,6 +1528,7 @@ function turnWheels(g: THREE.Group, w: Wheels, v: Seen | undefined, dt: number) 
   rollWheels(w.m, jump ? 0 : ds, w.steer, v?.skid?.lock ? v.skid.on : [], v?.skid?.burn ? 15 * dt : 0);
   Object.assign(w, {x: g.position.x, z: g.position.z});
 }
+const bodyOf = (c: Car) => (c.me ? playerMat : classMat[c.cls]);
 export function buildCars() {
   carObjs.forEach(o => track.remove(o.g));
   carObjs = [];
@@ -1533,7 +1537,7 @@ export function buildCars() {
   for (const c of list) {
     let w: Wheels | undefined, lod: THREE.LOD | undefined;
     const g = new THREE.Group(),
-      mat = c.me ? playerMat : classMat[c.cls],
+      mat = bodyOf(c),
       model = MODEL[chassisOf(c).file];
     if (model) {
       const m = model.clone();
@@ -1714,6 +1718,7 @@ type Seen = Body & {
   ready?: boolean; // standing in its stall: it may spin its wheels when it goes
   hard?: string; // braking or cornering hard, last frame
   skid?: {on: number[]; dark: number; left: number; lock?: boolean; burn?: boolean}; // the wheels leaving rubber, for `left` s more
+  broke?: boolean; // its crash has already thrown its bits
   heat?: number; // of tyres that slide, 0..1: how much they smoke
   rub?: ({x: number; z: number} | undefined)[]; // where each of them left the last bit
   feet?: ({x: number; z: number; dirt: number; u: 'g' | 'd'} | undefined)[]; // its wheels while they carry dirt
@@ -1847,6 +1852,45 @@ const WIDE = (() => {
   }
   return out;
 })();
+/** And those where it ends against the wall: one near enough, with some ground before it. */
+const WALLS = (() => {
+  const {k} = LINES.GT3,
+    out: {at: number; side: number}[] = [];
+  for (let i = 200; i < N * 0.45; i++) {
+    if (out.length && i - out[out.length - 1].at < 60) continue;
+    const top = Array.from({length: 40}, (_, j) => k[i - j]).reduce((m, x) => (Math.abs(x) > Math.abs(m) ? x : m)),
+      side = -Math.sign(top);
+    if (Math.abs(top) < 0.012 || Math.abs(k[i]) > Math.abs(top) * 0.6) continue;
+    const room = Array.from({length: 40}, (_, j) => VERGE.room[2 * (i + j) + (side < 0 ? 0 : 1)]);
+    if (Math.min(...room) > 2.6 && Math.max(...room) < 11) out.push({at: i, side});
+  }
+  return out;
+})();
+const SOOT = new THREE.Color(0.35, 0.35, 0.37),
+  CARBON = new THREE.Color(0x1d2026);
+/** A car that has retired stands by the track until the safety car it brought out leaves; then, in its garage. */
+const stranded = (c: Car) => !!R && !R.done && R.caut.some(([a, b]) => c.stopped >= a && c.stopped < b && R!.t < b);
+/** What a crash and a broken engine leave behind: bits, dust and dark smoke. */
+function wreck(v: Seen, c: Car, g: THREE.Group, dt: number) {
+  const s = v.slip,
+    h = -g.rotation.y,
+    [x, z] = [Math.cos(h), Math.sin(h)],
+    p = g.position;
+  if (!s || p.distanceTo(cam.position) > 200) return;
+  if (s.hit && !v.broke) {
+    const out = onTrack(v.a, 0).h,
+      [ox, oz] = [-Math.sin(out) * s.side, Math.cos(out) * s.side]; // towards the wall
+    BITS.add(14, p.x + ox * 0.7, ROAD_Y, p.z + oz * 0.7, x * s.hit * 0.6, z * s.hit * 0.6, bodyOf(c).color, CARBON);
+    SPARKS.add(24, p.x + ox * 0.7, ROAD_Y + 0.2, p.z + oz * 0.7, x * s.hit, z * s.hit);
+    for (let i = 0; i < 6; i++) CLOUDS.add(p.x + ox * 0.6, ROAD_Y, p.z + oz * 0.6, 0, 0, 1, SOIL.d[0], false, 0.1);
+  }
+  v.broke = s.hit != null;
+  // the engine: thick while it still rolls, then less and less
+  if (s.kind === 'dead') {
+    const heat = v.v > 1 ? 0.9 : 0.6 * Math.exp(-s.t / 25);
+    if (heat > 0.05) CLOUDS.add(p.x - x, ROAD_Y + 0.4, p.z - z, x * v.v, z * v.v, heat, SOOT, false, dt);
+  }
+}
 const COURSE = {
   room: (a: number, side: number) => VERGE.room[2 * (Math.floor(a + N) % N) + (side < 0 ? 0 : 1)],
   // two wheels off cost little, all four a lot
@@ -1900,9 +1944,10 @@ function putCars(dt: number) {
   carObjs.forEach(({g, c: car}, i) => {
     let c = car;
     let v = VIS.get(c);
-    if (!R || c.dnf) {
+    const dead = c.dnf && stranded(c) && !v?.lane;
+    if (!R || (c.dnf && !dead)) {
       VIS.delete(c);
-      return show(c, g, boxPoint(i)); // before the start or retired: in its garage
+      return show(c, g, boxPoint(i)); // before the start, or retired and towed away: in its garage
     }
     const fresh = !v;
     if (!v)
@@ -1927,10 +1972,10 @@ function putCars(dt: number) {
       );
     if (fresh) Object.assign(v, {lap: 0, lane: false, u: 0, du: 0, from: 0, ease: [0, 0, 0]});
     if (over) c = homeward(car, v, slot(i) * PLEN);
-    const oops = c.hold > v.held + 1;
+    const oops = !dead && c.hold > v.held + 1;
     v.held = c.hold;
     if (!v.lane || !v.lap) v.lap = over ? COOL : yellow ? SC_LAP : CLASSES[c.cls].base; // kept for the whole stop
-    const t = form ? null : pitClock(c, i, v),
+    const t = form || dead ? null : pitClock(c, i, v),
       l = lane(i, v.lap, lineOf(c.cls));
     // it turns in where it really is, not where the timetable has it
     const past = wrap(v.a - ENDS.in.a, N) * STEP;
@@ -1966,13 +2011,13 @@ function putCars(dt: number) {
         base: CLASSES[c.cls].base,
         bold: c.bold,
         cls: c.cls,
-        file: over || (yellow && !by && !c.in),
-        wave: yellow && by && !c.in,
+        file: over || (yellow && !by && !c.in && !dead),
+        wave: yellow && by && !c.in && !dead,
         kerbs: dry,
-        held: c.hold > 0,
+        held: c.hold > 0 || dead,
         quick: (1.25 / MASS[chassisOf(c).file].spin) ** 2
       },
-      place: form ? (i % 2 ? 2.2 : -2.2) : c.in ? ENDS.in.lat : undefined // grid two by two; over to the pit entry
+      place: form ? (i % 2 ? 2.2 : -2.2) : c.in && !dead ? ENDS.in.lat : undefined // grid two by two; over to the pit entry
     };
     if (v.lane) {
       const line = mix(d.way.lat, ENDS.out.a);
@@ -1983,12 +2028,31 @@ function putCars(dt: number) {
       v.rate = 1 / v.lap;
     } else if (fresh) put(d, COURSE, form ? (R.t < -FORM ? 0 : 1 / FORM) : 1 / v.lap);
     if (fresh) v.f = f;
+    if (dead && v.slip?.kind !== 'dead') {
+      // the next place with room off the track where nobody stands; after a while away, it is already there
+      const taken = [...VIS.values()].filter(o => o.slip?.kind === 'dead').map(o => o.slip!.at),
+        free = WIDE.filter(w => !taken.includes(w.at)),
+        far = (w: {at: number}) => (w.at - v!.a - 30 + 2 * N) % N,
+        {at, side, room} = (free.length ? free : WIDE).reduce((m, w) => (far(w) < far(m) ? w : m));
+      v.slip = {stage: 'soon', kind: 'dead', at, side, far: Math.min(5.5, room - CLEAR), t: 0};
+      if (fresh || R.t - c.stopped > 60) {
+        Object.assign(v, {a: at + 12, v: 0, h: COURSE.bend(at + 12), yaw: 0, dYaw: 0, dOff: 0, k: 0});
+        v.lat = COURSE.within(v.a, side * 99, false) + side * (0.85 + v.slip.far);
+        v.off = v.lat - mix(d.way.lat, v.a);
+        Object.assign(v.slip, {stage: 'off', t: 99});
+      }
+    }
     if (oops) {
       // a corner where nobody else is off
-      const free = WIDE.filter(w => ![...VIS.values()].some(o => o.slip?.at === w.at)),
-        {at, side, room} = (free.length ? free : WIDE)[(c.num * 7 + c.laps * 3) % (free.length || WIDE.length)];
-      const stage = c.hold > 40 ? 'limp' : yellow ? 'pay' : 'soon';
-      v.slip = {stage, at, side, far: Math.min(5.5, room - CLEAR), t: 0};
+      const crash = c.crash && c.hold < 40,
+        all = crash ? WALLS : WIDE,
+        free = all.filter(w => ![...VIS.values()].some(o => o.slip && Math.abs(o.slip.at - w.at) < 30)),
+        pick = (free.length ? free : all)[(c.num * 7 + c.laps * 3) % (free.length || all.length)],
+        {at, side} = pick,
+        room = 'room' in pick ? (pick as {room: number}).room : 7.5,
+        stage = c.hold > 40 ? 'limp' : yellow && !crash ? 'pay' : 'soon',
+        kind = crash ? 'crash' : dice(c.num, c.laps) < 0.6 ? 'spin' : undefined;
+      v.slip = {stage, kind, at, side, far: Math.min(5.5, room - CLEAR), t: 0};
     }
     run.push(d);
   });

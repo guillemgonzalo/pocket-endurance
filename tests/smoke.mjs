@@ -957,7 +957,7 @@ function walls() {
         c.in = i % 6 === 2 && d > 0.9 && d < 1;
         if (d < 1) return;
         c.laps++;
-        if (i % 3 === 1) c.hold = i % 12 === 1 ? 60 : 8 + (i % 13);
+        if (i % 3 === 1) Object.assign(c, {hold: i % 12 === 1 ? 60 : 8 + (i % 13), crash: i % 12 === 4});
         if (i % 6 === 2) Object.assign(c, {out: c.laps, pit: 60, stop: {fuel: 40, tyres: 20, t: 60}});
       });
     placeCars(dt);
@@ -969,7 +969,8 @@ function walls() {
         for (const j of [-4, 0, 4])
           for (const [wx, wz, half, name] of grid.get(cell(x + i, z + j)) ?? []) {
             const [dx, dz] = [wx - x, wz - z],
-              deep = half + Math.min(long - Math.abs(dx * cos + dz * sin), wide - Math.abs(dz * cos - dx * sin));
+              [u, w] = [Math.abs(dx * cos + dz * sin) - long, Math.abs(dz * cos - dx * sin) - wide], // out of each side
+              deep = half - (u > 0 && w > 0 ? Math.hypot(u, w) : Math.max(u, w));
             if (deep < 0.05) continue;
             const v = VIS.get(c),
               k = `${name} ${v?.lane ? 'in the pit lane' : `at point ${Math.round(v?.a / 20) * 20}`}`;
@@ -978,6 +979,92 @@ function walls() {
     }
   }
   return [...hits].map(([k, deep]) => `a car goes ${(deep / M).toFixed(1)} m into the ${k}`);
+}
+
+/** What the engine says goes wrong is seen: spins go all the way round, crashes end against the wall and throw bits off,
+    and a car that retires stands off the track until the safety car leaves, then is in its garage. */
+function crashes() {
+  const {cars, R, placeCars, VIS, cam, pits} = window.PE,
+    base = {GTP: 108.5, LMP2: 111.5, 'GTD PRO': 122, GTD: 122},
+    dt = 1 / 60,
+    n = TERRAIN.loop.length / 2,
+    {edge} = TERRAIN,
+    seen = new Map(),
+    [dead, late] = [cars[10], cars[30]],
+    bad = [];
+  let scene = cars[0].g,
+    bits = 0,
+    jump = 0;
+  while (scene.parent) scene = scene.parent;
+  const pile = scene.getObjectByName('bits');
+  VIS.clear();
+  Object.assign(R, {t: 1000, caut: [], sc: null});
+  cars.forEach(({c}, i) =>
+    Object.assign(c, {pit: 0, hold: 0, stop: null, in: false, dnf: false, wave: false, dist: (i * 0.618) % 1})
+  );
+  const off = ({c}) => {
+    const v = VIS.get(c),
+      i = Math.floor(v.a) % n;
+    return v.lat < 0 ? edge[2 * i] - v.lat : v.lat - edge[2 * i + 1];
+  };
+  let parked = 0,
+    was = null;
+  for (let s = 0; s < 260 * 60; s++) {
+    R.t += dt;
+    cars.forEach((o, i) => {
+      const {c} = o;
+      if (c.dnf) return;
+      if (c.hold > 0) return void (c.hold = Math.max(0, c.hold - dt));
+      c.dist += dt / base[c.cls];
+      if (c.dist < 1) return;
+      c.dist -= 1;
+      c.laps++;
+      if (o === dead && s > 600) {
+        Object.assign(c, {dnf: true, stopped: R.t});
+        R.caut = [[R.t, R.t + 90]];
+      } else if (i % 5 === 1 && !seen.has(o) && !R.caut.length) {
+        Object.assign(c, {hold: 14, crash: i % 10 === 1});
+        seen.set(o, {crash: c.crash, turned: 0, hit: false, kind: ''});
+      }
+    });
+    const on = [...seen.keys()].find(({c}) => VIS.get(c)?.slip?.stage === 'off');
+    if (on) cam.position.copy(on.g.position).y += 5;
+    placeCars(dt);
+    bits = Math.max(bits, pile.count);
+    for (const [{c}, m] of seen) {
+      const v = VIS.get(c);
+      m.turned = Math.max(m.turned, Math.abs(v.yaw));
+      m.kind ||= v.slip?.kind ?? '';
+      m.hit ||= v.slip?.hit != null;
+    }
+    if (dead.c.dnf && R.t < R.caut[0][1]) {
+      const {x, z} = dead.g.position;
+      if (was) jump = Math.max(jump, Math.hypot(x - was.x, z - was.z));
+      was = {x, z};
+      if (R.t > R.caut[0][1] - 5) parked = VIS.get(dead.c).v > 0.1 ? -1 : off(dead);
+    }
+  }
+  const all = [...seen.values()],
+    spins = all.filter(m => m.kind === 'spin'),
+    hits = all.filter(m => m.crash);
+  if (!spins.length || spins.some(m => m.turned < 3)) bad.push(`${spins.length} spins, not all of them go round`);
+  if (!hits.length || hits.some(m => !m.hit))
+    bad.push(`${hits.filter(m => !m.hit).length} of ${hits.length} crashes miss the wall`);
+  if (bits < 10) bad.push('no bits fly off in a crash');
+  if (jump > 1) bad.push(`a car that retires jumps ${jump.toFixed(1)} units`);
+  if (!(parked > 1)) bad.push(`a car that retires stands ${parked.toFixed(1)} units off the track`);
+  const box = pits[10];
+  if (Math.hypot(dead.g.position.x - box.x, dead.g.position.z - box.z) > 0.5)
+    bad.push('a car that retired is not in its garage after the safety car');
+  // the page opened again in the middle of it
+  Object.assign(late.c, {dnf: true, stopped: R.t - 200});
+  R.caut = [[R.t - 200, R.t + 500]];
+  VIS.clear();
+  placeCars(dt);
+  const at = off(late);
+  if (!(at > 1) || VIS.get(late.c).v > 0)
+    bad.push(`back in the game, a retired car stands ${at.toFixed(1)} units off the track`);
+  return bad;
 }
 
 /** Cars that run wide after a mistake: a race of its own, green or under yellow. */
@@ -992,12 +1079,13 @@ const inRace = (test, arg) => async () => {
   slipsGreen = inRace(mistakes, false),
   slipsYellow = inRace(mistakes, true),
   finish = inRace(home),
-  solid = inRace(walls);
+  solid = inRace(walls),
+  mishaps = inRace(crashes);
 
 try {
   // each on its own page, all at once
   await Promise.all(
-    Object.entries({newGame, globe, city, cameras, weekend, slipsGreen, slipsYellow, finish, solid}).map(
+    Object.entries({newGame, globe, city, cameras, weekend, slipsGreen, slipsYellow, finish, solid, mishaps}).map(
       async ([name, part]) => {
         const t = Date.now();
         await part().catch(e => errs.push(`${name}: ${e.message}`)); // the others still get to finish

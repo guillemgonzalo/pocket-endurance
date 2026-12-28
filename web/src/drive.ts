@@ -14,6 +14,8 @@ export type Road = {
     corner with room to run wide, goes off, waits for its time and a gap, comes back and pays what is left. */
 export type Slip = {
   stage: 'soon' | 'off' | 'back' | 'pay' | 'limp'; // limp = a puncture: slow, on its edge
+  kind?: 'spin' | 'crash' | 'dead'; // all the way round, into the wall, or broken down: it coasts to its place and stays
+  hit?: number; // how fast it met the wall, units/s
   at: number; // track point where it runs wide
   side: number; // to the left (−1) or the right (1)
   far: number; // how far past the edge it means to end up, units
@@ -93,6 +95,10 @@ const CAR = 4, // units between the middles of two cars nose to tail (a car is �
   ROOM = 90, // from how far the queue moves over for a car waved past it
   THICK = 0.5, // from the middle line of a tyre wall, where the free room ends, to its face
   G = 9.81 / 1.607;
+const ease = (x: number) => {
+  const t = Math.max(0, Math.min(1, x));
+  return t * t * (3 - 2 * t);
+};
 export const wrap = (x: number, n: number) => x - Math.round(x / n) * n;
 const at = (l: number[], a: number) => {
     const n = l.length,
@@ -101,8 +107,10 @@ const at = (l: number[], a: number) => {
     return p + (l[(((i + 1) % n) + n) % n] - p) * (a - i);
   },
   clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x)),
+  /** The same luck for the same car and lap, 0..1. */
   dice = (a: number, b: number) => Math.abs(Math.sin(a * 12.9898 + b * 78.233) * 43758.5453) % 1;
 
+export {dice};
 /** Racing each other for a place: the same class and the same lap. */
 const rivals = (o: Driver, d: Driver) => o.cls === d.cls && Math.abs(o.run - d.run) < 0.5;
 /** Car o is there to lap d: a faster class, or the same pace in another race and quicker right now. */
@@ -147,9 +155,16 @@ function err(d: Driver, all: Driver[], road: Road, pace: number, lag: number, dt
   s.t += dt;
   const edge = road.within(b.a, s.side * 99, false),
     over = b.lat * s.side > edge * s.side + 0.3; // still off the track
+  if (s.kind === 'dead') {
+    const left = wrap(s.at - b.a, road.n) * road.step;
+    if (s.stage === 'soon' && left < 0) next('off');
+    if (s.stage === 'soon') return {place: edge, v: Math.max(10, pace * 0.45)};
+    const place = outside(road, b.a, s);
+    return {place, v: Math.abs(place - b.lat) > 0.6 && s.t < 8 ? 7 : 0};
+  }
   if (s.stage === 'soon') {
-    if (d.file || d.wave)
-      next('pay'); // nobody runs wide in the queue
+    // nobody runs wide in the queue, but a crash is what brought the safety car out
+    if ((d.file || d.wave) && s.kind !== 'crash') next('pay');
     else if (wrap(b.a - s.at, road.n) >= 0) next('off');
   } else if (s.stage === 'off') {
     // it has lost what it had to, less what getting back up to speed takes, and nobody is coming (or it waited enough)
@@ -163,6 +178,9 @@ function err(d: Driver, all: Driver[], road: Road, pace: number, lag: number, dt
   } else if (s.stage === 'back') {
     if (!over && b.v > pace * 0.6) next('pay');
   } else if (lag > -1.5 && !d.held) b.slip = undefined;
+  // straight on, into the wall
+  if (s.stage === 'off' && s.kind === 'crash' && s.hit == null && s.t < 4)
+    return {place: edge + s.side * (0.85 + road.room(b.a, s.side)), v: Math.max(14, pace * 0.7)};
   if (s.stage === 'off')
     // too fast at first; then it slows down on the grass, to a crawl until it can come back
     return {place: outside(road, b.a, s), v: s.t < 0.6 && b.v > 8 ? pace : 1.5};
@@ -188,6 +206,7 @@ export function drive(all: Driver[], road: Road, t: number, dt: number) {
     d.b.way = d.way;
     // the engine jumped (a skip, the page back in view) or runs faster than cars can (Time ×60): straight to its place
     const late = wrap(d.a - d.b.a, n) / (n * Math.max(d.b.rate, 1 / 300)); // seconds, near enough
+    if (d.b.slip?.kind === 'dead') continue; // it stays where it broke down
     if (go > 0.03 || late > 20 || (late < -4 && !d.b.slip)) put(d, road, clamp(go, 0, 1 / 95) || 1 / 120);
     // (its clock stands still after a mistake, the car does not)
     else if (!d.b.slip || go > d.b.rate / 2) d.b.rate += (Math.max(0, go) - d.b.rate) * Math.min(1, dt * 2);
@@ -224,7 +243,7 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     const near = [];
     if (oops && isOff(b)) {
       const p = b.a + 1,
-        drift = (b.v * (outside(road, p, b.slip!) - oops.place!)) / step;
+        drift = (b.v * (outside(road, p, b.slip!) - outside(road, b.a, b.slip!))) / step;
       return {want: oops.place!, v: oops.v, line, slip: drift - b.v * Math.sin(slope(way, b.a, road)), w: 1.6};
     }
     for (const o of all) {
@@ -371,11 +390,18 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     b.a = (b.a + (b.v * Math.cos(off) * dt) / (step * Math.max(0.3, 1 - curve * b.lat)) + n) % n;
     b.lat += b.v * Math.sin(off) * dt;
     const s = b.slip;
-    solid(b, road);
     // the tail steps out as it runs wide and swings until the tyres bite again
-    const aim = s?.stage === 'off' ? -s.side * (0.5 + 0.35 * dice(d.num, d.lap)) * clamp((b.v - 5) / 10, 0, 1) : 0;
-    b.dYaw += ((aim - b.yaw) * 14 - b.dYaw * 3) * dt;
+    const round = s?.stage === 'off' && s.kind === 'spin',
+      aim =
+        s?.stage !== 'off' || s.kind === 'dead'
+          ? 0
+          : round
+            ? -s.side * 2 * Math.PI * ease(s.t / 1.8)
+            : -s.side * (0.5 + 0.35 * dice(d.num, d.lap)) * clamp((b.v - 5) / 10, 0, 1);
+    b.dYaw += round ? ((aim - b.yaw) * 90 - b.dYaw * 18) * dt : ((aim - b.yaw) * 14 - b.dYaw * 3) * dt;
     b.yaw += b.dYaw * dt;
+    if (!round) b.yaw = wrap(b.yaw, 2 * Math.PI); // all the way round is straight again
+    solid(b, road);
     if (!s && Math.abs(b.yaw) + Math.abs(b.dYaw) < 1e-3) b.yaw = b.dYaw = 0;
   });
   touch(all, road, dt);
@@ -385,9 +411,14 @@ function solid(b: Body, road: Road) {
   const side = Math.sign(b.lat) || 1,
     turned = b.h + b.yaw - road.bend(b.a),
     reach = (Math.abs(Math.sin(turned)) * LONG + Math.abs(Math.cos(turned)) * WIDE) / 2,
-    free = [-1, 0, 1].reduce((m, i) => Math.min(m, road.room(b.a + i, side)), 99),
-    wall = road.within(b.a, side * 99, false) * side + Math.max(0, 0.85 + free - THICK - reach);
+    free = [-2, -1, 0, 1, 2].reduce((m, i) => Math.min(m, road.room(b.a + i, side)), 99),
+    wall = road.within(b.a, side * 99, false) * side + 0.85 + free - THICK - reach;
   if (b.lat * side <= wall) return;
+  if (b.slip?.kind === 'crash' && b.slip.stage === 'off' && b.slip.hit == null) {
+    b.slip.hit = b.v;
+    b.v *= 0.35;
+    b.dYaw += side * 4;
+  }
   b.off += side * wall - b.lat;
   b.lat = side * wall;
   if (b.dOff * side > 0) b.dOff = 0;
