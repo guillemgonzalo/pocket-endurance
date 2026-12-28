@@ -183,6 +183,62 @@ export function smoke(max = 2500) {
   };
 }
 
+/** Bits of bodywork that fly off in a crash, fall and lie there for a while. */
+export function bits(max = 150, lasts = 240) {
+  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 0.05, 0.2), new THREE.MeshLambertMaterial(), max),
+    live: {p: THREE.Vector3; v: number[]; turn: number[]; c: THREE.Color; size: number; t: number}[] = [],
+    o = new THREE.Object3D();
+  mesh.name = 'bits';
+  mesh.setColorAt(0, new THREE.Color()); // from the start: the shader is made with colours or without
+  mesh.frustumCulled = false;
+  mesh.count = 0;
+  return {
+    mesh,
+    /** A car that was moving at (vx, vz) units/s breaks n bits off, some of its colour and some of carbon. */
+    add(n: number, x: number, y: number, z: number, vx: number, vz: number, c: THREE.Color, dark: THREE.Color) {
+      const r = () => Math.random() - 0.5;
+      for (let i = 0; i < n; i++) {
+        if (live.length >= max) live.shift();
+        const k = 0.2 + Math.random() * 0.5;
+        live.push({
+          p: new THREE.Vector3(x + r(), y + 0.3, z + r()),
+          v: [vx * k + r() * 7, 1.5 + Math.random() * 4, vz * k + r() * 7],
+          turn: [r() * 20, r() * 20],
+          c: Math.random() < 0.6 ? c : dark,
+          size: 0.4 + Math.random(),
+          t: 0
+        });
+      }
+    },
+    move(dt: number, floor: number) {
+      for (let i = live.length - 1; i >= 0; i--) if ((live[i].t += dt) > lasts) live.splice(i, 1);
+      live.forEach(({p, v, turn, c, size, t}, i) => {
+        if (p.y > floor + 0.04 || v[1] > 0) {
+          v[1] -= 6 * dt;
+          p.set(p.x + v[0] * dt, p.y + v[1] * dt, p.z + v[2] * dt);
+          if (p.y <= floor + 0.04) {
+            p.y = floor + 0.04;
+            const up = -v[1] * 0.35; // it bounces, and in the end it lies flat
+            for (let j = 0; j < 3; j++) v[j] *= 0.5;
+            v[1] = up > 0.6 ? up : 0;
+            if (!v[1]) turn[0] = 0;
+          }
+        }
+        const lies = !v[1] && p.y <= floor + 0.04;
+        o.position.copy(p);
+        o.rotation.set(lies ? 0 : turn[0] * t, turn[1], 0);
+        o.scale.setScalar(size);
+        o.updateMatrix();
+        mesh.setMatrixAt(i, o.matrix);
+        mesh.setColorAt(i, c);
+      });
+      mesh.count = live.length;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+  };
+}
+
 /** Marks of wheels on the asphalt, dirt or rubber: strips that the tyres going over them wear off (`wear` = share gone
  *  each time), and that fade anyway in `lasts` seconds. In batches: each new strip sends its whole batch to the GPU. */
 export function strips(batches: number, lasts: number, wear: number) {
