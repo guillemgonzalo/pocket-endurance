@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {N, PTS, TVS, canvasTex, carObjs, groundY, inShot, playerMat, solids, track} from './track';
 import {stand} from './lights';
-import {bakeLamps, lamp, setLamps} from './lamps';
+import {bakeLamps, bakeWalls, lamp, setLamps} from './lamps';
 import {TEAM, dressCrew, figures, from, pits} from './pitcrew';
 /* ================= race weekend: public, campers, pit crews, signs and lights at night ================= */
 const TER = TERRAIN,
@@ -290,6 +290,13 @@ people.forEach(({x, y, z, h}, i) => public_.place(i, x, y, z, h));
 const things = add(),
   bulbs = lamps.add(new THREE.MeshBasicMaterial({vertexColors: true}));
 bakeLamps(groundY);
+// headlights stop at walls, tyres and buildings; a fence lets them through
+bakeWalls([
+  ...(TER.barriers as [number, number[]][]).flatMap(([kind, r]) => (kind === 2 ? [] : [r])),
+  ...(TER.buildings as [number, string, number[], number][]).flatMap(([, , l, base]) =>
+    base > 0 ? [] : [[...l, l[0], l[1]]]
+  )
+]);
 /** How dark it is, 0 to 1: the lamps and what they light. */
 export function lightUp(night: number) {
   setLamps(night);

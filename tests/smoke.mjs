@@ -1551,9 +1551,11 @@ async function beams() {
     },
     away = c => Math.min(...FLOODS.map(p => Math.abs(p.i / n - c.dist))),
     // how bright the ground is from above
-    bright = (x, z) => {
-      cam.position.set(x, 30, z + 0.1);
-      cam.lookAt(x, 0, z);
+    bright = (x, z) => look([x, 30, z + 0.1], [x, 0, z]),
+    // how bright what the camera has in the middle is
+    look = (from, to) => {
+      cam.position.set(...from);
+      cam.lookAt(...to);
       cam.updateMatrixWorld();
       renderer.render(scene, cam);
       const px = new Uint8Array(4 * 100);
@@ -1569,11 +1571,13 @@ async function beams() {
       return px.reduce((s, v, i) => s + (i % 4 < 3 ? v : 0), 0) / 300;
     },
     bad = [];
-  window.PE.G.cam = 'aerial'; // the beams of the whole field
-  window.PE.VC.ah = 700;
+  // the camera low and looking down at one end of the circuit: the cars at the other end light the track all the same
+  window.PE.G.cam = 'aerial';
+  Object.assign(window.PE.VC, {ax: 0, az: 0, ah: 60, apitch: 1});
   for (let k = 0; k < 90; k++) await frame();
   const on = headlights(),
     far = cars
+      .filter(({g}) => Math.hypot(g.position.x, g.position.z) > 200)
       .map(o => o.c)
       .filter(c => !c.dnf && !c.pit)
       .sort((a, b) => away(b) - away(a))[0],
@@ -1581,11 +1585,95 @@ async function beams() {
     h = -g.rotation.y,
     at = d => [g.position.x + Math.cos(h) * d, g.position.z + Math.sin(h) * d];
   if (on.length < 40) bad.push(`only ${on.length} cars with their headlights on`);
-  cars.forEach(o => (o.g.visible = false));
-  const lit = bright(...at(9)),
-    dark = bright(at(9)[0] - Math.sin(h) * 45, at(9)[1] + Math.cos(h) * 45);
+  const spot = at(9),
+    hide = () => cars.forEach(o => (o.g.visible = false));
+  hide();
+  const lit = bright(...spot);
+  for (const {c} of cars) Object.assign(c, {dnf: true, stopped: 0}); // the same place with no headlights
+  for (let k = 0; k < 3; k++) await frame();
+  hide();
+  const dark = bright(...spot);
   if (lit < dark * 1.3)
-    bad.push(`headlights do not light the track: ${lit.toFixed(0)}, and ${dark.toFixed(0)} away from it`);
+    bad.push(`far headlights do not light the track: ${lit.toFixed(0)}, and ${dark.toFixed(0)} without them`);
+  // the wall between the pits and the track stops them, both ways
+  const box = window.PE.pits[27],
+    road = Array.from({length: n}, (_, i) => TERRAIN.loop.slice(2 * i, 2 * i + 2)).sort(
+      (a, b) => Math.hypot(a[0] - box.x, a[1] - box.z) - Math.hypot(b[0] - box.x, b[1] - box.z)
+    )[0],
+    [wx, wz] = [road[0] - box.x, road[1] - box.z],
+    gap = Math.hypot(wx, wz),
+    walls = TERRAIN.barriers
+      .filter(([kind]) => kind !== 2)
+      .flatMap(([, r]) =>
+        Array.from({length: r.length / 2 - 1}, (_, i) => {
+          const [x, z, x1, z1] = r.slice(2 * i, 2 * i + 4),
+            [ex, ez] = [x1 - x, z1 - z],
+            k = wx * ez - wz * ex,
+            t = ((x - box.x) * ez - (z - box.z) * ex) / k,
+            u = ((x - box.x) * wz - (z - box.z) * wx) / k;
+          return t > 0 && t < 1 && u >= 0 && u <= 1 ? t * gap : NaN;
+        }).filter(t => t === t)
+      )
+      .sort((a, b) => a - b),
+    place = t => [box.x + (wx / gap) * t, box.z + (wz / gap) * t];
+  if (!walls.length) bad.push('no wall between the pits and the track');
+  else
+    for (const [name, from, before, past, turn] of [
+      ['from the pits', walls[0] - 5, walls[0] - 2, walls[walls.length - 1] + 2.5, 0],
+      ['from the track', walls[walls.length - 1] + 5, walls[walls.length - 1] + 2, walls[0] - 2.5, Math.PI]
+    ]) {
+      const [x, z] = place(from),
+        car = {x, z, h: Math.atan2(wz, wx) + turn, reach: 1, g: cars[0].g, lamp: [1.3, 0.4, 0.43]},
+        shine = t => {
+          const [off, on] = [[], [car]].map(l => {
+            window.PE.drawBeams(renderer, l, 1, x, z, 100);
+            return bright(...place(t));
+          });
+          return on - off;
+        },
+        [here, there] = [shine(before), shine(past)];
+      // its two faces, looked at from each side, a little above the ground
+      const wall = turn ? [walls[walls.length - 1], walls[0]] : [walls[0], walls[walls.length - 1]],
+        s = turn ? -1 : 1,
+        face = (t, side) => {
+          const [off, on] = [[], [car]].map(l => {
+            window.PE.drawBeams(renderer, l, 1, x, z, 100);
+            const [a, b] = [place(t + side * 4), place(t)],
+              y = window.PE.groundY(...b) + 0.35;
+            return look([a[0], y + 0.6, a[1]], [b[0], y, b[1]]);
+          });
+          return on - off;
+        },
+        [front, back] = [face(wall[0], -s), face(wall[1], s)];
+      if (front < 10) bad.push(`headlights ${name} do not light the wall: ${front.toFixed(0)}`);
+      if (back > 3)
+        bad.push(
+          `headlights ${name} light the far face of the wall: ${back.toFixed(0)}, ${front.toFixed(0)} on the near one`
+        );
+      if (here < 10) bad.push(`headlights ${name} do not light up to the wall: ${here.toFixed(0)}`);
+      if (there > 3)
+        bad.push(`headlights ${name} go through the wall: ${there.toFixed(0)}, ${here.toFixed(0)} before it`);
+    }
+  // nor through another car: one 6 units ahead, on the same stretch of track
+  {
+    const [x, z] = road,
+      p = TERRAIN.loop,
+      q = Array.from({length: n}, (_, i) => i).find(i => p[2 * i] === x && p[2 * i + 1] === z),
+      h = Math.atan2(p[(2 * q + 5) % (2 * n)] - z, p[(2 * q + 4) % (2 * n)] - x),
+      ahead = d => [x + Math.cos(h) * d, z + Math.sin(h) * d],
+      car = {x, z, h, reach: 1, g: cars[0].g, lamp: [1.3, 0.4, 0.43]},
+      other = {position: {x: ahead(6)[0], z: ahead(6)[1]}, rotation: {y: -h}},
+      shine = (d, bodies) => {
+        const [off, on] = [[], [car]].map(l => {
+          window.PE.drawBeams(renderer, l, 1, x, z, 100, bodies);
+          return bright(...ahead(d));
+        });
+        return on - off;
+      },
+      [open, shut, gap] = [shine(9, []), shine(9, [other]), shine(3, [other])];
+    if (open < 10 || gap < 10) bad.push(`headlights do not reach the car ahead: ${open.toFixed(0)}, ${gap.toFixed(0)}`);
+    if (shut > 3) bad.push(`headlights go through the car ahead: ${shut.toFixed(0)}, ${open.toFixed(0)} without it`);
+  }
   if (gl.getError()) bad.push('the graphics card complains about the headlights');
   return bad;
 }

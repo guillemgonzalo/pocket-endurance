@@ -269,7 +269,15 @@ function fitSun(me: {x: number; z: number} | null) {
     close ? 20 : Math.max(20, S * 0.3)
   );
   sky.position.copy(cam.position);
-  drawBeams(renderer, headlights(), beam, at.x, at.z, S * 1.5);
+  drawBeams(
+    renderer,
+    headlights(),
+    beam,
+    at.x,
+    at.z,
+    S * 1.5,
+    carObjs.flatMap(({g}) => (g.visible ? [g] : []))
+  );
 }
 let chaseAt = {x: 0, z: 0}; // where the car was on the last CHASE frame
 export function viewOffset(c: THREE.PerspectiveCamera) {
@@ -667,6 +675,8 @@ window.PE = {
   soundNow,
   WRECK,
   headlights,
+  drawBeams,
+  groundY,
   MARKS,
   crews,
   yards,
