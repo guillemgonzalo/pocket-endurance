@@ -51,36 +51,52 @@ export function wear(parts: Parts, blows: Blow[]) {
   );
 }
 
-const scratched = new Map<THREE.Material, THREE.Material>();
-/** The same paint with scratches where the bodywork has them: pixelated streaks along the car. */
-function scratch(mat: THREE.MeshLambertMaterial) {
-  let m = scratched.get(mat) as THREE.MeshLambertMaterial | undefined;
-  if (m) return m;
-  m = mat.clone();
+const MOST = 16; // blows a car's paint can show
+/** The same paint with dark streaks only where each blow landed, worked out pixel by pixel: a big triangle or a whole
+    part does not get dirty because one end of it was hit. */
+function scratch(mat: THREE.MeshLambertMaterial, blows: Blow[], width: number) {
+  const m = mat.clone();
   m.color = mat.color; // the very same: a new livery paints it too
+  const list = Array.from({length: MOST}, (_, i) => new THREE.Vector4(...(blows[i] ?? [0, 0, 0, -1])));
   m.onBeforeCompile = sh => {
+    sh.uniforms.blows = {value: list};
+    sh.uniforms.side = {value: width};
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float scar;\nvarying float vScar;\nvarying vec3 vAt;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvScar = scar;\nvAt = position;');
+      .replace('#include <common>', '#include <common>\nattribute vec3 was;\nvarying vec3 vWas;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWas = was;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vScar;\nvarying vec3 vAt;')
+      .replace(
+        '#include <common>',
+        `#include <common>\nvarying vec3 vWas;\nuniform vec4 blows[${MOST}];\nuniform float side;`
+      )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        float streak = fract(sin(dot(floor(vec2(vAt.y * 60.0, (vAt.x + vAt.z * 0.6) * 2.5)), vec2(12.99, 78.23))) * 43758.5);
-        if (streak < vScar) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12), 0.6);`
+        float scar = 0.0;
+        for (int i = 0; i < ${MOST}; i++) {
+          vec4 b = blows[i]; // x, z, how hard, kind
+          if (b.w < 0.0) continue;
+          if (b.w == 1.0) {
+            // along the side: only the strip that sticks out, which is what touches the wall
+            if (vWas.z * b.y > 0.0)
+              scar = max(scar, smoothstep(side - 0.1, side - 0.02, abs(vWas.z)) * step(vWas.y, 0.75) * (0.25 + b.z * 0.4));
+          } else {
+            float far = length(vec3(vWas.x - b.x, (vWas.y - 0.45) * 0.8, vWas.z - b.y));
+            scar = max(scar, (1.0 - smoothstep(0.1, 0.28 + 0.27 * b.z, far)) * (0.45 + 0.35 * b.z));
+          }
+        }
+        float streak = fract(sin(dot(floor(vec2(vWas.y * 60.0, (vWas.x + vWas.z * 0.6) * 5.0)), vec2(12.99, 78.23))) * 43758.5);
+        if (streak < scar) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12), 0.6);`
       );
   };
-  scratched.set(mat, m);
   return m;
 }
 
-/** The mesh of a car as its blows leave it: its points pushed in, and how scratched each one is. */
-function batter(src: THREE.BufferGeometry, blows: Blow[], width: number) {
+/** The mesh of a car as its blows leave it: its points pushed in. `was` keeps where they were, for the scratches. */
+function batter(src: THREE.BufferGeometry, blows: Blow[]) {
   const g = src.clone(),
     at = g.attributes.position as THREE.BufferAttribute,
     nor = g.attributes.normal as THREE.BufferAttribute,
-    scar = new Float32Array(at.count),
     [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   for (let i = 0; i < at.count; i += 3) {
     let moved = false;
@@ -88,16 +104,11 @@ function batter(src: THREE.BufferGeometry, blows: Blow[], width: number) {
       const [x, y, z] = [at.getX(j), at.getY(j), at.getZ(j)];
       let [dx, dy, dz] = [0, 0, 0];
       for (const [bx, bz, hard, kind] of blows) {
-        if (kind === 1) {
-          if (z * bz > 0 && Math.abs(z) > width - 0.16 && y < 0.8)
-            scar[j] = Math.max(scar[j], Math.min(0.45, 0.15 + hard * 0.3));
-          continue;
-        }
+        if (kind === 1) continue;
         const far = Math.hypot(x - bx, z - bz),
           wide = (kind ? 0.5 : 0.7) + 0.5 * hard,
           near = Math.max(0, 1 - far / wide);
         if (!near) continue;
-        scar[j] = Math.max(scar[j], Math.min(0.4, near * (0.2 + hard * 0.4)));
         if (y > 1 || (kind && hard < 0.25)) continue;
         const k = near * hard * (kind ? 0.12 : 0.3) * (0.7 + 0.6 * dice(x, y, z)); // the same for points in the same place: no cracks
         if (Math.abs(bx) > 1.2) dx -= Math.sign(bx) * k;
@@ -113,7 +124,7 @@ function batter(src: THREE.BufferGeometry, blows: Blow[], width: number) {
     b.cross(c.sub(a)).normalize();
     for (let j = i; j < i + 3; j++) nor.setXYZ(j, b.x, b.y, b.z);
   }
-  g.setAttribute('scar', new THREE.BufferAttribute(scar, 1));
+  g.setAttribute('was', src.attributes.position);
   return g;
 }
 /** Some runs of points of a mesh, [from, count] each, as a mesh of their own around a point. */
@@ -129,7 +140,6 @@ function take(g: THREE.BufferGeometry, runs: number[][], o = [0, 0, 0]) {
     }
     out.setAttribute(name, new THREE.BufferAttribute(l, at.itemSize, at.normalized));
   }
-  // the scratches keep to the place they had on the car only roughly: nobody can tell on a part that is loose
   return out.translate(-o[0], -o[1], -o[2]);
 }
 
@@ -172,12 +182,16 @@ export function hurt(m: THREE.Object3D, model: THREE.Object3D, blows: Blow[], pa
     if (!mesh || !whole) continue;
     if (mesh.geometry !== whole.geometry) mesh.geometry.dispose();
     const mat = (
-      name === 'body' ? (blows.length ? scratch(paint as THREE.MeshLambertMaterial) : paint) : whole.material
+      name === 'body'
+        ? blows.length
+          ? scratch(paint as THREE.MeshLambertMaterial, blows, width)
+          : paint
+        : whole.material
     ) as THREE.Material;
     mesh.material = mat;
     mesh.geometry = whole.geometry;
     if (!blows.length) continue;
-    const g = batter(whole.geometry, blows, width),
+    const g = batter(whole.geometry, blows),
       runs = (whole.userData.parts ?? {}) as Record<string, number[]>,
       piece = (group: THREE.Group, part: string, o: number[]) => {
         if (!runs[part]) return;

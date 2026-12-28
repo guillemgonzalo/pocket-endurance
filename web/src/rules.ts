@@ -158,7 +158,10 @@ export const TYRE_LIFE = 45, // laps of a set of slicks with the Balanced preset
 export const TRAFFIC = [0.8, 0.6], // seconds lost at most by a car lapping another, and by the one it laps
   SLOW = 0.04, // share of its speed a car held up by others loses until it has paid those seconds
   FIGHT = 0.003, // laps a car stays behind a rival of its class it cannot pass (0.4 s)
-  NEAR = 0.016; // laps between two cars fighting for a place (2 s)
+  NEAR = 0.016, // laps between two cars fighting for a place (2 s)
+  CLOSE = 0.008, // laps behind another car, whatever its class, from where a driver can run into it (1 s)
+  TOUCH = 1, // chance of that each lap, × the driver's chance of a mistake
+  WALLED = 0.07; // share of the mistakes made alone that end against a wall
 /** Chance, each lap, of getting past a rival of the class; d = how much faster, as a share of its speed. */
 export const passF = (d: number) => (d > 0.2 ? 1 : Math.max(0.1, Math.min(0.8, 0.2 + 40 * d)));
 /** How dark it is at an hour of the day at the circuit, 0-1; over 0.5 counts as night driving. */
