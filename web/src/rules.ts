@@ -250,6 +250,43 @@ export function repairBill(cls: string, hits: number, dnf: boolean, money: numbe
 export const HANGS = 0.5,
   COMES_OFF = 0.75,
   DAMAGE_PACE = 0.0175; // share of a lap lost with damage 1; about 1 % for an average crash
+/** The parts a car is cut into, by the names in the models (.glb): what the player reads, the ground it covers [from x, to x,
+    from z, to z] (model metres: front −x, left +z) and how much of a blow there it takes. */
+export const PART: Record<string, {n: string; box: number[]; soft: number}> = {
+  bumper_f: {n: 'Front bumper', box: [-2.5, -1.6, -1, 1], soft: 1},
+  nose: {n: 'Nose', box: [-2.5, -1, -1, 1], soft: 1},
+  hood: {n: 'Hood', box: [-2.3, -0.9, -0.7, 0.7], soft: 0.6},
+  fender_fl: {n: 'Left front fender', box: [-2.1, -0.7, 0.5, 1], soft: 0.75},
+  fender_fr: {n: 'Right front fender', box: [-2.1, -0.7, -1, -0.5], soft: 0.75},
+  mirror_l: {n: 'Left mirror', box: [-0.9, -0.5, 0.8, 1], soft: 0.6},
+  mirror_r: {n: 'Right mirror', box: [-0.9, -0.5, -1, -0.8], soft: 0.6},
+  door_l: {n: 'Left door', box: [-0.7, 0.7, 0.7, 1], soft: 1},
+  door_r: {n: 'Right door', box: [-0.7, 0.7, -1, -0.7], soft: 1},
+  pod_l: {n: 'Left sidepod', box: [-1.2, 1.2, 0.4, 1], soft: 0.9},
+  pod_r: {n: 'Right sidepod', box: [-1.2, 1.2, -1, -0.4], soft: 0.9},
+  cover: {n: 'Engine cover', box: [0.2, 1.9, -0.6, 0.6], soft: 0.5},
+  tail: {n: 'Tail', box: [1.2, 2.4, -1, 1], soft: 1},
+  bumper_r: {n: 'Rear bumper', box: [1.2, 2.4, -1, 1], soft: 1},
+  wing: {n: 'Rear wing', box: [2, 2.5, -0.9, 0.9], soft: 0.6}
+};
+const GT_PARTS = 'bumper_f hood fender_fl fender_fr mirror_l mirror_r door_l door_r bumper_r wing'.split(' '),
+  PROTO_PARTS = 'nose mirror_l mirror_r pod_l pod_r cover tail wing'.split(' '),
+  WITHOUT: Record<string, string[]> = {gtp_4: ['mirror_l', 'mirror_r']};
+/** The parts a model is cut into, but for its shell. */
+export const partsOf = (file: string) =>
+  (file.startsWith('gt3') ? GT_PARTS : PROTO_PARTS).filter(p => !WITHOUT[file]?.includes(p));
+const DENT = 0.7; // metres around a blow that it bends
+/** What a blow at a point does to each part, 0..1: only what is near enough to be seen bent. */
+export function spread(parts: string[], x: number, z: number, hard: number) {
+  const out: Record<string, number> = {};
+  for (const p of parts) {
+    const {box, soft} = PART[p],
+      far = Math.hypot(Math.max(box[0] - x, 0, x - box[1]), Math.max(box[2] - z, 0, z - box[3])),
+      v = Math.round(100 * hard * soft * Math.max(0, 1 - far / DENT)) / 100;
+    if (v > 0.02) out[p] = v;
+  }
+  return out;
+}
 /** Seconds in the pits to repair damage: 45 for a dent, 135 with a part to replace. */
 export const repairTime = (damage: number) => (damage ? 30 + 105 * damage : 0);
 export const JAM = 40, // more seconds in a stop in the first 5 minutes of rain: the whole field is in the pit lane

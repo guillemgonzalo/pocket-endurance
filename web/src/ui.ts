@@ -93,11 +93,26 @@ import {
   tankOf,
   toPaddock
 } from './sim';
-import {GFX, PTS, TRACK, paintPlayer, pitNow, trackPoint2D, setGfx, zone2D} from './track';
+import {GFX, MODEL, PTS, TRACK, paintPlayer, pitNow, trackPoint2D, setGfx, zone2D} from './track';
 import {buildRoute, goTo, raceOn} from './globe';
 import {renderAll, renderVM} from './main';
 import {BRONZE_MIN, bronzeTime, forecast, fuelLaps, rivals, setOrder, stintLaps, type Car, type Order} from './race';
-import {LEARN_H, PACES, PREP, QUALI, SC_LAP, SESSIONS, SC_SAVE, TYRES, tyresOf} from './rules';
+import {topView} from './topview';
+import {
+  COMES_OFF,
+  DAMAGE_PACE,
+  HANGS,
+  LEARN_H,
+  PACES,
+  PART,
+  PREP,
+  QUALI,
+  SC_LAP,
+  SESSIONS,
+  SC_SAVE,
+  TYRES,
+  tyresOf
+} from './rules';
 import {flyCam, nextFlyCam, siteMsg, siteTurn} from './site';
 import {intro as isIntro} from './save';
 /* ================= interface: top-left buttons ================= */
@@ -551,13 +566,13 @@ export function renderSide() {
           .join('');
     } else if (G.step === 'kit') {
       list =
-        `<div class="grp">What you take to Sebring · spares to repair damage during the race</div>` +
+        `<div class="grp">What you take to Sebring · spare parts for the bodywork that breaks; dents need none</div>` +
         KITS.map(k =>
           rowHTML({
             tag: 't-grey',
             tg: 'KIT ' + k.id,
             t: k.n,
-            s: `${k.rep} repair${k.rep > 1 ? 's' : ''} during the race`,
+            s: `${k.rep} spare parts`,
             p: fmt(k.cost),
             sel: G.kit === k.id,
             data: `data-k="${k.id}"`
@@ -1455,20 +1470,67 @@ function renderWall() {
       <span>Fuel</span><div class="tabs">${step('fuel', Math.floor(x.fuel), 1, tank, x.fuel >= tank ? 'full tank' : `${Math.floor(x.fuel)} laps`)}</div>
       <span>Tyres</span><div class="tabs">${pick(x.n, 'tyres', undefined, !o.tyres, 'Auto')}${pick(x.n, 'tyres', 'keep', o.tyres === 'keep', 'Keep')}${[...slicks, 'wet'].map(t => pick(x.n, 'tyres', t, o.tyres === t, tName(t))).join('')}</div>
       <span>Driver</span><div class="tabs">${pick(x.n, 'driver', undefined, o.driver === undefined, 'Auto')}${c.lineup.map((d, i) => pick(x.n, 'driver', i, o.driver === i, `${esc(d.n)} <small>${d.r}</small>`)).join('')}</div>
-      ${Object.keys(o).length ? `<span></span><div class="tabs"><button data-auto="${x.n}">Leave it to the team</button></div>` : ''}</div>`;
+      ${Object.keys(o).length ? `<span></span><div class="tabs"><button data-auto="${x.n}">Leave it to the team</button></div>` : ''}</div>${mending(x)}`;
+  };
+  // the bodywork as the car comes in, on the car itself and in a list: tap a part to repair it or leave it
+  const mending = (x: (typeof stops)[number]) => {
+    const {parts, damage, kit} = x.was,
+      names = Object.keys(parts).sort((a, b) => parts[b] - parts[a]),
+      all = names.reduce((s, p) => s + parts[p], 0),
+      share = (p: string) => (damage * parts[p]) / all, // of the damage of the car
+      left = kit - x.fix.filter(p => parts[p] >= HANGS).length,
+      stuck = (p: string) => !x.fix.includes(p) && parts[p] >= HANGS && left <= 0,
+      pace = CLASSES[c.cls].base * DAMAGE_PACE,
+      col = (v: number) => `hsl(${Math.round(120 * (1 - Math.min(1, v)))} 70% 45%)`,
+      pcOf = (p: string) => Math.round((parts[p] ?? 0) * 100) + '%',
+      swap = (p: string) => (x.fix.includes(p) ? x.fix.filter(q => q !== p) : [...x.fix, p]).join(','),
+      tap = (p: string) => (parts[p] && !stuck(p) ? `data-fix="${x.n}:${swap(p)}"` : ''),
+      car = topView(chassisOf(c).file, MODEL[chassisOf(c).file], p =>
+        PART[p]
+          ? {fill: col(parts[p] ?? 0), data: tap(p), on: x.fix.includes(p), title: `${PART[p].n} ${pcOf(p)}`}
+          : null
+      ),
+      laps = Math.max(0, (RACE - x.t) / CLASSES[c.cls].base),
+      mended = x.fix.reduce((s, p) => s + share(p), 0),
+      can = names.filter(p => parts[p] < HANGS).length || kit > 0;
+    return `<div class="grp">Repairs · ${kit} spare part${kit === 1 ? '' : 's'} left</div><div>${car}</div>${
+      !names.length
+        ? '<div class="grp">Nothing to repair: scratches cost no time.</div>'
+        : `<div class="tabs"><button data-fix="${x.n}:${names.join(',')}" ${can ? '' : 'disabled'} class="${x.fix.length === names.length ? 'on' : ''}">Repair all</button><button data-fix="${x.n}:" class="${x.fix.length ? '' : 'on'}">Nothing</button></div>
+          <div class="grp">${
+            x.fix.length
+              ? `${Math.round(x.jobs.repair)} s in the pits · wins back about ${Math.round(laps * pace * mended)} s by the flag`
+              : can
+                ? `Left as it is: about ${Math.round(laps * pace * damage)} s lost by the flag`
+                : 'No spare parts left'
+          }</div>` +
+          names
+            .map(p =>
+              rowHTML({
+                tag: 't-grey',
+                tg: `<i class="dot" style="background:${col(parts[p])}"></i>${pcOf(p)}`,
+                t: PART[p].n,
+                s: `${parts[p] >= COMES_OFF ? 'torn off · replace it, 1 spare part' : parts[p] >= HANGS ? 'hanging loose · replace it, 1 spare part' : 'dented · repair it, no spare part'}${stuck(p) ? ' · none left' : ''}`,
+                p: x.fix.includes(p) ? 'Repair' : 'Leave',
+                ps: `${(pace * share(p)).toFixed(1)} s a lap`,
+                sel: x.fix.includes(p),
+                dis: stuck(p),
+                data: tap(p) + ` aria-pressed="${x.fix.includes(p)}"`
+              })
+            )
+            .join('')
+    }`;
   };
   const rows = stops
-    .map(
-      x =>
-        rowHTML({
-          tag: Object.keys(x.order).length ? 't-amber' : 't-grey',
-          tg: 'L' + x.lap,
-          t: `${x.tyres ? tName(x.tyres) + ' tyres' : 'Same tyres'} · ${esc(c.lineup[x.driver].n)}`,
-          s: `${x.fuel >= tankOf(c) ? 'full tank' : `fuel for ${Math.floor(x.fuel)} laps`} · ${Object.keys(x.order).length ? 'your orders' : 'team’s choice'}`,
-          ps: '~' + sebClock(raceMs(x.t)).slice(0, 5),
-          sel: x.n === G.wallStop,
-          data: `data-stop="${x.n}" aria-expanded="${x.n === G.wallStop}"`
-        }) + (x === open ? edit(x) : '')
+    .map(x =>
+      rowHTML({
+        tag: Object.keys(x.order).length ? 't-amber' : 't-grey',
+        tg: 'L' + x.lap,
+        t: `${x.tyres ? tName(x.tyres) + ' tyres' : 'Same tyres'} · ${esc(c.lineup[x.driver].n)}`,
+        s: `${x.fuel >= tankOf(c) ? 'full tank' : `fuel for ${Math.floor(x.fuel)} laps`}${x.fix.length ? ` · ${x.fix.length} repair${x.fix.length > 1 ? 's' : ''}` : ''} · ${Object.keys(x.order).length ? 'your orders' : 'team’s choice'}`,
+        ps: '~' + sebClock(raceMs(x.t)).slice(0, 5),
+        data: `data-stop="${x.n}" `
+      })
     )
     .join('');
   // hours of each driver, now and by the flag; the Bronze also against the 3 h the rules ask for
@@ -1500,25 +1562,34 @@ function renderWall() {
     })
     .join('');
   const html =
-    header(
-      'BOX',
-      'Pit wall',
-      c.laps + ' L',
-      `${esc(drv(c).n)} · ${stintLaps(c)} laps into the stint · fuel for ${fuelLaps(c)} more`
-    ) +
+    (open
+      ? header(
+          'L' + open.lap,
+          'Pit stop',
+          `~${Math.round(open.pit)} s`,
+          `about ${sebClock(raceMs(open.t)).slice(0, 5)} · ${Object.keys(open.order).length ? 'your orders' : 'team’s choice'} · followed with the game closed too`
+        )
+      : header(
+          'BOX',
+          'Pit wall',
+          c.laps + ' L',
+          `${esc(drv(c).n)} · ${stintLaps(c)} laps into the stint · fuel for ${fuelLaps(c)} more`
+        )) +
     `<div class="list">${
-      c.dnf
-        ? '<div class="grp">The car is out of the race.</div>'
-        : `<div class="grp">Pace</div>${paces}` +
-          (R.t < -FORM && slicks.length > 1
-            ? `<div class="grp">Tyres for the start</div><div class="tabs">${slicks.map(t => `<button data-start="${t}" class="${c.comp === t ? 'on' : ''}">${tName(t)}</button>`).join('')}</div>`
-            : '') +
-          `<div class="grp">Stops to the flag · tap one to change it · followed with the game closed too</div>` +
-          (bronze !== null && bronze < BRONZE_MIN
-            ? `<div class="hint"><b>BRONZE</b>${hm(bronze)} at the wheel by the flag: under 3 h costs 2 laps</div>`
-            : '') +
-          (rows || '<div class="grp">No more stops: fuel to the flag.</div>') +
-          `<div class="grp">Drivers · hours at the wheel</div>${crew}`
+      open
+        ? `<div class="tabs"><button data-stop="${open.n}">‹ Back to the pit wall</button></div>${edit(open)}`
+        : c.dnf
+          ? '<div class="grp">The car is out of the race.</div>'
+          : `<div class="grp">Pace</div>${paces}` +
+            (R.t < -FORM && slicks.length > 1
+              ? `<div class="grp">Tyres for the start</div><div class="tabs">${slicks.map(t => `<button data-start="${t}" class="${c.comp === t ? 'on' : ''}">${tName(t)}</button>`).join('')}</div>`
+              : '') +
+            `<div class="grp">Stops to the flag · tap one to change it · followed with the game closed too</div>` +
+            (bronze !== null && bronze < BRONZE_MIN
+              ? `<div class="hint"><b>BRONZE</b>${hm(bronze)} at the wheel by the flag: under 3 h costs 2 laps</div>`
+              : '') +
+            (rows || '<div class="grp">No more stops: fuel to the flag.</div>') +
+            `<div class="grp">Drivers · hours at the wheel</div>${crew}`
     }</div><div class="ft"><button class="cta" id="bBox" ${c.dnf || c.pit > 0 || c.in || R.t < 0 ? 'disabled' : ''}>${
       c.pit > 0 ? 'In the pits' : c.in ? 'Coming in' : R.box ? 'Cancel the stop' : 'Box this lap'
     }<small>${c.pit > 0 ? `back on track in ${Math.ceil(c.pit)} s` : c.in ? 'on the way to the pit entry' : R.box ? `the car comes in at the end of ${c.in === false ? 'the next' : 'this'} lap` : 'stop now, with the first stop’s orders'}</small></button></div>`;
@@ -1535,8 +1606,18 @@ function renderWall() {
     );
   on('[data-pace]', d => (c.pace = d.pace!));
   on('[data-start]', d => (c.comp = d.start!));
-  on('[data-stop]', d => (G.wallStop = G.wallStop === +d.stop! ? -1 : +d.stop!));
-  on('[data-auto]', d => delete R.plan![+d.auto!]);
+  on('[data-stop]', d => {
+    G.wallStop = G.wallStop === +d.stop! ? -1 : +d.stop!;
+    side.querySelector('.list')!.scrollTop = 0; // another screen
+  });
+  on('[data-fix]', d => {
+    const [n, names] = d.fix!.split(':');
+    setOrder(R, +n, {fix: names ? names.split(',') : []});
+  });
+  on('[data-auto]', d => {
+    delete R.plan![+d.auto!];
+    c.noFix = false;
+  });
   on('[data-o]', d => {
     const [n, key, v] = d.o!.split(':');
     setOrder(R, +n, {[key]: v === '' ? undefined : key === 'tyres' ? v : +v});

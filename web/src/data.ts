@@ -432,9 +432,9 @@ export const isRaceStep = (k: string) => RACE_STEPS.includes(k);
 export const stepsOf = (k: string) => STEPS.filter(([s]) => s !== 'team' && isRaceStep(s) === isRaceStep(k));
 export const stepNo = (k: string) => stepsOf(k).findIndex(([s]) => s === k) + 1;
 export const KITS = [
-  {id: 'S', n: 'Small kit', cost: 5000, rep: 1},
-  {id: 'M', n: 'Medium kit', cost: 10000, rep: 2},
-  {id: 'L', n: 'Large kit', cost: 18000, rep: 4}
+  {id: 'S', n: 'Small kit', cost: 5000, rep: 2},
+  {id: 'M', n: 'Medium kit', cost: 10000, rep: 4},
+  {id: 'L', n: 'Large kit', cost: 18000, rep: 8}
 ];
 export const TEAMS = [
   'Arrow',

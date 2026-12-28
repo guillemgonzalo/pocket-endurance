@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {lit} from './lamps';
+import {COMES_OFF, HANGS} from './rules';
 
 /* Damage you can see on a race car: bodywork pushed in, scratches, and parts that hang or are gone. A car carries its
    blows as plain data (saved with the race) and its looks are worked out from them, always the same. Only a damaged car
@@ -95,18 +96,24 @@ function scratch(mat: THREE.MeshLambertMaterial, blows: Blow[], width: number) {
 }
 
 /** The mesh of a car as its blows leave it: its points pushed in. `was` keeps where they were, for the scratches. */
-function batter(src: THREE.BufferGeometry, blows: Blow[]) {
+function batter(
+  src: THREE.BufferGeometry,
+  blows: Blow[],
+  whole: number[][] = [], // runs of points of the parts with no damage, when the engine says which
+  known = false // then a touch only scratches: what is bent is what the player can repair
+) {
   const g = src.clone(),
     at = g.attributes.position as THREE.BufferAttribute,
     nor = g.attributes.normal as THREE.BufferAttribute,
     [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   for (let i = 0; i < at.count; i += 3) {
+    if (whole.some(([from, count]) => i >= from && i < from + count)) continue;
     let moved = false;
     for (let j = i; j < i + 3; j++) {
       const [x, y, z] = [at.getX(j), at.getY(j), at.getZ(j)];
       let [dx, dy, dz] = [0, 0, 0];
       for (const [bx, bz, hard, kind] of blows) {
-        if (kind === 1) continue;
+        if (kind === 1 || (known && kind)) continue;
         const far = Math.hypot(x - bx, z - bz),
           wide = (kind ? 0.5 : 0.7) + 0.5 * hard,
           near = Math.max(0, 1 - far / wide);
@@ -126,7 +133,11 @@ function batter(src: THREE.BufferGeometry, blows: Blow[]) {
     b.cross(c.sub(a)).normalize();
     for (let j = i; j < i + 3; j++) nor.setXYZ(j, b.x, b.y, b.z);
   }
-  g.setAttribute('was', src.attributes.position);
+  const was = (src.attributes.position as THREE.BufferAttribute).clone();
+  // nor do they show the marks of the crash that bent the one next to them
+  if (blows.some(b => !b[3]))
+    for (const [from, count] of whole) for (let i = from; i < from + count; i++) was.setX(i, 99);
+  g.setAttribute('was', was);
   return g;
 }
 /** Some runs of points of a mesh, [from, count] each, as a mesh of their own around a point. */
@@ -146,12 +157,24 @@ function take(g: THREE.BufferGeometry, runs: number[][], o = [0, 0, 0]) {
 }
 
 /** Makes a car (its own copy `m` of `model`) look as its blows leave it. Returns the parts that have just come off. */
-export function hurt(m: THREE.Object3D, model: THREE.Object3D, blows: Blow[], paint: THREE.Material) {
+export function hurt(
+  m: THREE.Object3D,
+  model: THREE.Object3D,
+  blows: Blow[],
+  paint: THREE.Material,
+  known?: Record<string, number> // what the engine says of each part, 0..1: over what the blows would do
+) {
   const was = m.userData.hurt as Hurt | undefined,
-    key = JSON.stringify(blows);
+    any = blows.length || Object.keys(known ?? {}).length,
+    key = any ? JSON.stringify([blows, known ?? 0]) : '[]';
   if ((was?.key ?? '[]') === key) return [];
   const parts = (model.userData.parts ?? {}) as Parts,
-    state = wear(parts, blows),
+    state = Object.fromEntries(
+      Object.entries(wear(parts, blows)).map(([p, w]) => {
+        const v = known?.[p] ?? 0; // it hangs from HANGS and comes off from COMES_OFF
+        return [p, p === 'shell' || !known ? w : v < HANGS ? v / HANGS : 1 + (0.5 * (v - HANGS)) / (COMES_OFF - HANGS)];
+      })
+    ),
     gone = new Set(Object.keys(state).filter(p => state[p] >= 1.5)),
     hang: Hanging[] = Object.keys(state)
       .filter(p => state[p] >= 1 && !gone.has(p))
@@ -184,17 +207,19 @@ export function hurt(m: THREE.Object3D, model: THREE.Object3D, blows: Blow[], pa
     if (!mesh || !whole) continue;
     if (mesh.geometry !== whole.geometry) mesh.geometry.dispose();
     const mat = (
-      name === 'body'
-        ? blows.length
-          ? scratch(paint as THREE.MeshLambertMaterial, blows, width)
-          : paint
-        : whole.material
+      name === 'body' ? (any ? scratch(paint as THREE.MeshLambertMaterial, blows, width) : paint) : whole.material
     ) as THREE.Material;
     mesh.material = mat;
     mesh.geometry = whole.geometry;
-    if (!blows.length) continue;
-    const g = batter(whole.geometry, blows),
-      runs = (whole.userData.parts ?? {}) as Record<string, number[]>,
+    if (!any) continue;
+    const runs = (whole.userData.parts ?? {}) as Record<string, number[]>,
+      fine = known ? Object.keys(runs).filter(p => p !== 'shell' && !known[p]) : [],
+      g = batter(
+        whole.geometry,
+        blows,
+        fine.map(p => runs[p]),
+        !!known
+      ),
       piece = (group: THREE.Group, part: string, o: number[]) => {
         if (!runs[part]) return;
         const one = new THREE.Mesh(take(g, [runs[part]], o), mat);
@@ -221,7 +246,7 @@ export function hurt(m: THREE.Object3D, model: THREE.Object3D, blows: Blow[], pa
   for (const h of hang) body.add(h.group);
   const inner = m.children.find(o => o.name === 'inner');
   if (inner) inner.visible = !!(hang.length || gone.size);
-  m.userData.hurt = blows.length ? {key, gone, hang} : undefined;
+  m.userData.hurt = any ? {key, gone, hang} : undefined;
   return off.map(({name, group, high}) => {
     const {box} = parts[name];
     return {group, high, at: box[0].map((x, i) => (x + box[1][i]) / 2)};

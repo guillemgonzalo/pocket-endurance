@@ -1248,6 +1248,107 @@ async function lastYellow() {
   ].filter(Boolean);
 }
 
+/** A stop has a screen of its own, with the car from above in the parts of its model: tap one to repair it or leave it. */
+function stopMenu() {
+  const {R, MODEL, chassisOf, partsOf, renderAll} = window.PE,
+    $ = q => document.querySelector(q),
+    all = q => [...document.querySelectorAll(q)],
+    bad = [];
+  for (const [file, m] of Object.entries(MODEL)) {
+    const cut = Object.keys(m.userData.parts ?? {}).filter(p => p !== 'shell');
+    if (cut.sort().join() !== partsOf(file).sort().join()) bad.push(`${file}: its parts are ${cut}`);
+  }
+  const c = R.me,
+    names = partsOf(chassisOf(c).file),
+    [torn, hangs, dent] = names;
+  Object.assign(c, {parts: {[torn]: 0.9, [hangs]: 0.6, [dent]: 0.3}, damage: 0.9, noFix: false});
+  Object.assign(R, {kit: 1, plan: {}});
+  if (!$('#side .list') || $('#side').hidden) $('#bWall').click();
+  renderAll();
+  $('[data-stop]').click();
+  const rows = () => all('#side .jr[aria-pressed]'),
+    on = () => rows().map(e => e.getAttribute('aria-pressed') === 'true'),
+    fix = () => Object.values(R.plan)[0]?.fix?.join();
+  if ($('#side [data-pace]')) bad.push('the stop is not a screen of its own');
+  if (all('.topview > g').length !== names.length)
+    bad.push(`${all('.topview > g').length} parts drawn of ${names.length}`);
+  if (on().join() !== 'true,false,true') bad.push(`with one spare part: ${on()}`);
+  if (!rows()[1].disabled) bad.push('a part can be replaced with no spares');
+  rows()[0].click(); // leave the torn one: its spare is free for the other
+  if (on().join() !== 'false,false,true' || rows()[1].disabled) bad.push(`after leaving a part: ${on()}`);
+  rows()[1].click();
+  if (on().join() !== 'false,true,true') bad.push(`after choosing another one: ${on()}`);
+  const g = all('.topview g[data-fix]').find(e => e.textContent.includes('30%'));
+  g?.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+  if (fix() !== hangs) bad.push(`tapping the car orders ${fix()}`);
+  const fills = all('.topview > g').map(e => e.querySelector('use:last-child').getAttribute('fill'));
+  if (new Set(fills).size !== 4) bad.push(`${new Set(fills).size} colours of damage, 4 expected`);
+  const list = $('#side .list');
+  const boxes = [...list.children].map(e => e.getBoundingClientRect());
+  if (boxes.some((r, i) => i && r.top < boxes[i - 1].bottom - 1))
+    bad.push('things on the stop screen cover each other');
+  if (list.scrollWidth > list.clientWidth + 1) bad.push('the stop screen is wider than the panel');
+  $('[data-stop]').click();
+  if (!$('#side [data-pace]')) bad.push('no way back to the pit wall');
+  return bad;
+}
+
+/** What the car shows is what the menu says: the parts that are bent, hang or are gone are those with damage, and no other. */
+function sameDamage() {
+  const {cars, R, MODEL, chassisOf, partsOf, spread, placeCars, VIS} = window.PE,
+    me = cars.find(o => o.c.me),
+    {c} = me,
+    file = chassisOf(c).file,
+    bad = [];
+  Object.assign(R, {t: 1000, caut: [], local: []});
+  for (const [x, z, hard] of [
+    [-2.1, 0.6, 0.4],
+    [2.1, -0.6, 0.4],
+    [-2.1, -0.6, 0.95],
+    [2.1, 0.6, 0.95]
+  ]) {
+    const parts = spread(partsOf(file), x, z, hard),
+      // a touch at the other end, which only scratches
+      blows = [
+        [x, z, hard, 0],
+        [-x, z, 0.5, 2]
+      ];
+    Object.assign(c, {parts, blows, damage: hard, crash: false, touch: null, hold: 0, pit: 0});
+    VIS.delete(c);
+    placeCars(1 / 60);
+    const {gone, hang} = me.w.m.userData.hurt,
+      what = `hit ${hard} at ${x}`,
+      list = f =>
+        Object.keys(parts)
+          .filter(p => f(parts[p]))
+          .sort()
+          .join();
+    if ([...gone].sort().join() !== list(v => v >= 0.75))
+      bad.push(`${what}: gone ${[...gone]}, not ${list(v => v >= 0.75)}`);
+    if (
+      hang
+        .map(h => h.name)
+        .sort()
+        .join() !== list(v => v >= 0.5 && v < 0.75)
+    )
+      bad.push(`${what}: other parts hang`);
+    if (gone.size || hang.length) continue;
+    for (const name of ['body', 'dark', 'glass']) {
+      const mesh = me.w.m.children.find(o => o.name === name),
+        whole = MODEL[file].children.find(o => o.name === name);
+      if (!mesh || !whole) continue;
+      const [a, b] = [mesh, whole].map(m => m.geometry.attributes.position.array);
+      for (const [p, [from, count]] of Object.entries(whole.userData.parts ?? {})) {
+        let most = 0;
+        for (let i = 3 * from; i < 3 * (from + count); i++) most = Math.max(most, Math.abs(a[i] - b[i]));
+        if (p !== 'shell' && !parts[p] && most > 0.001)
+          bad.push(`${what}: ${p} is bent ${most.toFixed(2)} m with no damage`);
+      }
+    }
+  }
+  return bad;
+}
+
 /** At night the lamps light the track at the corners and the floor of the pits, not the straights. */
 async function lampLight() {
   const {R, FLOODS, pits, cam, cars, renderer} = window.PE,
@@ -1503,6 +1604,8 @@ const inRace = (test, arg) => async pg => {
   touches = inRace(contacts),
   pile = inRace(pileup),
   queue = inRace(lastYellow),
+  menu = inRace(stopMenu),
+  seen = inRace(sameDamage),
   flags = inRace(flagPanels),
   calm = inRace(localYellow),
   lamps = inRace(lampLight),
@@ -1526,6 +1629,8 @@ try {
       touches,
       pile,
       queue,
+      menu,
+      seen,
       flags,
       calm,
       lamps,

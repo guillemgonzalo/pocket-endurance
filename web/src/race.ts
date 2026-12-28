@@ -22,6 +22,9 @@ import {
   WALLED,
   DAMAGE_PACE,
   HANGS,
+  PART,
+  partsOf,
+  spread,
   repairTime,
   FCY_DAMAGE,
   LOCAL_GAP,
@@ -138,6 +141,8 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         wets: false,
         holdWets: -1,
         damage: 0, // how bad, 0..1
+        parts: {} as Record<string, number>, // and part by part (PART in rules.ts), only the player's car
+        struck: null as number[] | null, // its last crash: where it hit it, [x, z] of the model, and how hard
         blows: [] as number[][], // where it is dented and scratched (damage.ts): only looks, written by the drawing
         dnf: false,
         stopped: -1, // race time it retired, -1 = not yet: it stands by the track until the safety car leaves
@@ -179,6 +184,7 @@ export type Order = {
   tyres?: string; // a slick of the class, 'wet' or 'keep'
   fuel?: number; // laps of fuel on board when it leaves
   driver?: number;
+  fix?: string[]; // the parts to repair, [] = none
 };
 /** A race in progress. Plain data (it is saved as JSON; `me` is found again on load). */
 export type Race = {
@@ -192,7 +198,8 @@ export type Race = {
   local: Local[]; // yellow flags at one place of the track
   sc?: number; // where the safety car is, in laps
   asked: {tyres?: boolean}; // alerts already given this stint
-  kit: number; // repairs left
+  byPart?: boolean; // the damage of the player's car is kept part by part
+  kit: number; // spare parts left: a part that hangs or is gone takes one, a dent none
   plan?: Record<number, Order>; // the player's orders by stop number (0 = the first)
   box?: Order; // pit at the end of this lap, with these orders over the plan's
   done: boolean;
@@ -263,6 +270,7 @@ export function newRace(entry: Entry, teams: string[], kit: number, seed: number
     local: [],
     asked: {},
     kit,
+    byPart: true,
     done: false
   });
 }
@@ -305,8 +313,18 @@ export function revive(R: Race) {
     c.touch ??= null;
     c.at ??= 0;
     c.owes ??= false;
+    c.struck ??= null;
+    if (!c.parts && c.me) R.kit *= 2; // it used to count whole repairs
+    c.parts ??= {};
+    if (c.me && !R.byPart && c.damage) {
+      // the damage goes where the car shows it
+      if (!c.blows?.some(b => !b[3])) (c.blows ??= []).push([...hitAt(c), c.damage, 0]);
+      c.parts = {};
+      for (const [x, z, hard, kind] of c.blows) if (!kind) hurtParts(c, x, z, hard);
+    }
     c.bold ??= (c.num * 0.37) % 1;
   }
+  R.byPart = true;
 }
 /** Hours the class rules ask of the Bronze drivers, and how long they have driven (null: no such rule here). */
 export const BRONZE_MIN = 3 * 3600;
@@ -394,21 +412,44 @@ function autoStop(s: Car & {t: number}, o: Order) {
   return {fuel, tyres, driver};
 }
 /** A stop, always at the end of a lap (from onLap): in the middle of one the car would jump to the pits. */
-function mend(R: Race, c: Car) {
-  Object.assign(c, {damage: 0, crash: false, blows: []});
-  if (c.me) R.kit--;
+function mend(R: Race, c: Car, {names, damage}: Fix) {
+  R.kit -= names.filter(p => c.parts[p] >= HANGS).length;
+  const all = partsOf(chassisOf(c).file),
+    left = c.damage - damage;
+  c.crash = false;
+  if (!c.me || left < 1e-6) return void Object.assign(c, {damage: 0, blows: [], parts: {}});
+  c.damage = left;
+  c.parts = Object.fromEntries(Object.entries(c.parts).filter(([p]) => !names.includes(p)));
+  // the marks go with the last part that has them
+  c.blows = c.blows.filter(([x, z]) => Object.keys(spread(all, x, z, 1)).some(p => c.parts[p]));
 }
+type Fix = {names: string[]; damage: number}; // what a repair takes in: the parts (player's car) and how much of the damage
+/** The parts of the player's car a stop repairs: those ordered, or all of them, the worst first while there are spares. */
+export function toFix(R: Race, c: Car, o: Order = {}, least = 0): Fix {
+  if (!c.me) return {names: [], damage: c.damage >= least ? c.damage : 0};
+  let spares = R.kit;
+  const all = Object.values(c.parts).reduce((s, v) => s + v, 0),
+    names = Object.keys(c.parts)
+      .sort((a, b) => c.parts[b] - c.parts[a])
+      .filter(p => c.parts[p] >= least && (o.fix ? o.fix.includes(p) : !c.noFix))
+      .filter(p => c.parts[p] < HANGS || spares-- > 0);
+  return {names, damage: names.length ? (c.damage * names.reduce((s, p) => s + c.parts[p], 0)) / all : 0};
+}
+/** The player's orders for the stop it is coming to. */
+const orderNow = (R: Race, c: Car): Order => ({...R.plan?.[c.stint], ...R.box});
+/** What cannot wait for the pits to open. */
+const urgent = (R: Race, c: Car) => toFix(R, c, c.me ? orderNow(R, c) : {}, COMES_OFF);
 /** Emergency service with the pits closed: only what cannot wait, and the car owes another stop (IMSA 46.3.1.A). */
 function emergency(R: Race, c: Car, H: Host) {
   const wet = rainAt(R, R.t) && !c.wets,
     splash = fuelLaps(c) < 1 ? Math.min(c.fuel, tankOf(c) * SPLASH) : 0,
-    repair = c.damage >= COMES_OFF && mends(R, c),
-    jobs = pitJobs(splash / tankOf(c), wet, false, repair ? c.damage : 0);
+    repair = urgent(R, c),
+    jobs = pitJobs(splash / tankOf(c), wet, false, repair.damage);
   c.pit = pitTime(true, jobs);
   c.stop = {...jobs, t: c.pit};
   c.fuel -= splash;
   if (wet) Object.assign(c, {wets: true, tyre: 0});
-  if (repair) mend(R, c);
+  if (repair.damage) mend(R, c, repair);
   c.owes = true;
   if (c.me) H.log('Emergency service with the pits closed: we must stop again when they open.');
 }
@@ -416,14 +457,14 @@ function doPit(R: Race, c: Car, H: Host) {
   if (!pitsOpen(R, c)) return emergency(R, c, H);
   c.owes = false;
   const rain = rainAt(R, R.t),
-    o: Order = c.me ? {...R.plan?.[c.stint], ...R.box} : c.call || {},
+    o: Order = c.me ? orderNow(R, c) : c.call || {},
     d = autoStop({...c, t: R.t}, o),
     wrong = c.wets !== rain && R.t > c.holdWets, // the weather decides over the plan
     wets = o.tyres === 'wet' || rain,
     tyres = !!d.tyres || wrong,
-    repair = mends(R, c),
+    repair = toFix(R, c, o),
     change = d.driver !== c.driver;
-  const jobs = pitJobs(Math.min(1, (c.fuel - d.fuel) / tankOf(c)), tyres, change, repair ? c.damage : 0);
+  const jobs = pitJobs(Math.min(1, (c.fuel - d.fuel) / tankOf(c)), tyres, change, repair.damage);
   c.pit = pitTime(yellowAt(R, R.t), jobs);
   if (rain && wrong && R.rain.some(([a]) => R.t >= a && R.t < a + 300)) c.pit += JAM;
   c.stop = {...jobs, t: c.pit};
@@ -433,7 +474,7 @@ function doPit(R: Race, c: Car, H: Host) {
     c.wets = wets;
     if (!wets && TYRES[d.tyres]) c.comp = d.tyres;
   }
-  if (repair) mend(R, c);
+  if (repair.damage) mend(R, c, repair);
   if (change) {
     c.driver = d.driver;
     c.cont = 0;
@@ -447,7 +488,7 @@ function doPit(R: Race, c: Car, H: Host) {
     R.asked = {};
     delete R.box;
     H.log(
-      `Pit stop${tyres ? ', ' + (c.wets ? 'wet' : TYRES[c.comp].n.toLowerCase()) + ' tyres' : ''}${change ? ', ' + drv(c).n + ' gets in' : ''}${repair ? ', repairs' : ''}.`
+      `Pit stop${tyres ? ', ' + (c.wets ? 'wet' : TYRES[c.comp].n.toLowerCase()) + ' tyres' : ''}${change ? ', ' + drv(c).n + ' gets in' : ''}${repair.damage ? ', repairs' : ''}.`
     );
   }
 }
@@ -475,6 +516,7 @@ export function forecast(R: Race) {
     k = CLASSES[c.cls],
     tank = tankOf(c),
     s = {...c, driveT: [...c.driveT], t: Math.max(0, R.t)},
+    car = {...R}, // its spares get used up on the way
     stops: {
       n: number;
       lap: number;
@@ -484,6 +526,9 @@ export function forecast(R: Race) {
       tyres: string;
       driver: number;
       pit: number;
+      jobs: Jobs;
+      fix: string[];
+      was: {parts: Record<string, number>; damage: number; kit: number}; // as it comes in
       order: Order;
     }[] = [];
   let done = stintLaps(c),
@@ -509,9 +554,27 @@ export function forecast(R: Race) {
     lap += go;
     s.fuel += go * p.fuel;
     s.tyre += go * p.tyre;
-    const d = autoStop(s, n === c.stint ? {...o, ...R.box} : o);
-    const pit = pitTime(false, pitJobs((s.fuel - d.fuel) / tank, !!d.tyres, d.driver !== s.driver, 0));
-    stops.push({n, lap, max: done + max, t: s.t, fuel: tank - d.fuel, tyres: d.tyres, driver: d.driver, pit, order: o});
+    const now = n === c.stint ? {...o, ...R.box} : o,
+      d = autoStop(s, now),
+      fix = toFix(car, s, now),
+      jobs = pitJobs((s.fuel - d.fuel) / tank, !!d.tyres, d.driver !== s.driver, fix.damage),
+      pit = pitTime(false, jobs);
+    const was = {parts: s.parts, damage: s.damage, kit: car.kit};
+    if (fix.damage) mend(car, s, fix);
+    stops.push({
+      n,
+      lap,
+      max: done + max,
+      t: s.t,
+      fuel: tank - d.fuel,
+      tyres: d.tyres,
+      driver: d.driver,
+      pit,
+      jobs,
+      fix: fix.names,
+      was,
+      order: o
+    });
     s.t += pit;
     s.fuel = d.fuel;
     if (d.tyres) s.tyre = 0;
@@ -533,7 +596,6 @@ const inPits = (p: {n: number; s: number}) => `${p.n} stop${p.n === 1 ? '' : 's'
 /** Laps to the flag at racing pace, and whether the fuel on board is enough for them. */
 const lapsTo = (R: Race, c: Car) => Math.ceil((RACE - R.t) / CLASSES[c.cls].base);
 const canFinish = (R: Race, c: Car) => fuelLaps(c) >= lapsTo(R, c);
-const mends = (R: Race, c: Car) => c.damage > 0 && (!c.me || (R.kit > 0 && !c.noFix));
 /** Does the car stop at the end of this lap? Asked at the pit entry, with the fuel and tyres it will have at the line. */
 function comesIn(R: Race, c: Car) {
   const fuel = c.fuel + paceOf(c).fuel,
@@ -541,7 +603,7 @@ function comesIn(R: Race, c: Car) {
     y = yellowAt(R, R.t),
     rain = rainAt(R, R.t);
   // closed: only what cannot wait
-  if (!pitsOpen(R, c)) return laps < 1 || (rain && !c.wets) || (c.damage >= COMES_OFF && mends(R, c));
+  if (!pitsOpen(R, c)) return laps < 1 || (rain && !c.wets) || urgent(R, c).damage > 0;
   if (c.owes) return true;
   if (laps < 1 || (rain && !c.wets) || (c.wets && !rain && R.t > c.holdWets)) return true;
   if (c.me) {
@@ -719,24 +781,52 @@ function caution(R: Race, c: Car, what: string, H: Host) {
       (short ? 'Short yellow: pits closed until the green.' : 'Pits closed until the field is behind it.')
   );
 }
+/** Where on the car its last trouble hit it, with luck of its own: the race's is not touched. */
+function hitAt(c: Car): [number, number] {
+  const luck = (k: number) => Math.abs(Math.sin(c.num * 12.9898 + c.laps * 78.233 + k * 37.7) * 43758.5453) % 1,
+    side = luck(1) < 0.5 ? 0.6 : -0.6;
+  return [luck(2) < 0.7 ? -2.1 : 2.1, side];
+}
+/** A blow to the player's car, part by part. */
+function hurtParts(c: Car, x: number, z: number, hard: number) {
+  for (const [p, v] of Object.entries(spread(partsOf(chassisOf(c).file), x, z, hard)))
+    c.parts[p] = Math.min(1, Math.round(((c.parts[p] ?? 0) + v) * 100) / 100);
+}
 function damageEvt(R: Race, c: Car, H: Host, why: string, hard: number) {
   const had = c.damage;
   c.damage = Math.min(1, had + hard);
-  if (!c.me || had) return;
-  R.hits++;
+  // a contact hits the end it was made with
+  const t = c.touch;
+  c.struck = [...(t?.t === R.t ? [2.1 * t.end, t.num % 2 ? 0.6 : -0.6] : hitAt(c)), hard];
+  if (!c.me) return;
+  hurtParts(c, c.struck[0], c.struck[1], hard);
+  if (!had) R.hits++;
   R.marks.push([R.t, why]);
   c.noFix = false;
-  const lap = CLASSES[c.cls].base * DAMAGE_PACE * c.damage, // seconds a lap lost with the damage
+  // what was ordered did not know of this
+  delete R.box?.fix;
+  for (const o of Object.values(R.plan ?? {})) delete o.fix;
+  const pace = CLASSES[c.cls].base * DAMAGE_PACE, // seconds a lap lost with damage 1
+    lap = pace * c.damage,
     all = Math.round(lapsTo(R, c) * lap),
-    fix = Math.round(repairTime(c.damage) + Math.min(fuelLaps(c), lapsTo(R, c)) * lap);
-  if (!R.kit) return H.log(`${why}. No spares left: ${lap.toFixed(1)} s a lap slower to the flag.`);
+    fix = toFix(R, c),
+    left = lapsTo(R, c) - Math.min(fuelLaps(c), lapsTo(R, c)), // laps after the stop
+    then = Math.round(repairTime(fix.damage) + all - left * pace * fix.damage),
+    spares = fix.names.filter(p => c.parts[p] >= HANGS).length,
+    worst = Object.keys(c.parts).reduce((m, p) => (c.parts[p] > c.parts[m] ? p : m)),
+    bad = c.parts[worst];
+  if (!fix.damage) return H.log(`${why}. No spares left: ${lap.toFixed(1)} s a lap slower to the flag.`);
   H.ask(
     'damage',
     {
       title: 'Car damage',
-      text: `${why}. ${c.damage >= COMES_OFF ? 'Bodywork has come off' : c.damage >= HANGS ? 'Bodywork is hanging loose' : 'The bodywork is dented'}: the car is ${lap.toFixed(1)} s a lap slower. Repairs left: ${R.kit}.`,
+      text: `${why}. ${PART[worst].n} ${bad >= COMES_OFF ? 'torn off' : bad >= HANGS ? 'hanging loose' : 'dented'}: the car is ${lap.toFixed(1)} s a lap slower. Spare parts left: ${R.kit}.`,
       a: {t: 'Carry on to the flag', d: `No repair · lose about ${all} s by the end`, s: all},
-      b: {t: 'Repair at the next stop', d: `Lose about ${fix} s in all · uses one repair`, s: fix}
+      b: {
+        t: 'Repair at the next stop',
+        d: `Lose about ${then} s in all · ${spares ? `uses ${spares} spare part${spares > 1 ? 's' : ''}` : 'no spare parts needed'}`,
+        s: then
+      }
     },
     ch => {
       c.noFix = ch === 'a';

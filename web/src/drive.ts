@@ -17,6 +17,7 @@ export type Slip = {
   stage: 'soon' | 'off' | 'back' | 'pay' | 'limp'; // limp = a puncture: slow, on its edge
   kind?: 'spin' | 'crash' | 'graze' | 'dead'; // all the way round, into the wall, along it, or broken down: it coasts to its place and stays
   hit?: number; // how fast it met the wall, units/s
+  tail?: boolean; // it goes into the wall tail first
   out?: boolean; // out of the race: it stays where the crash leaves it
   at: number; // track point where it runs wide
   side: number; // to the left (−1) or the right (1)
@@ -471,7 +472,9 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
           ? 0
           : round
             ? -s.side * 2 * Math.PI * ease(s.t / 1.8)
-            : -s.side * (0.5 + 0.35 * dice(d.num, d.lap)) * clamp((b.v - 5) / 10, 0, 1);
+            : s.tail && s.hit == null
+              ? -s.side * 2.5 * ease(s.t / 0.8)
+              : -s.side * (0.5 + 0.35 * dice(d.num, d.lap)) * clamp((b.v - 5) / 10, 0, 1);
     b.dYaw += round ? ((aim - b.yaw) * 90 - b.dYaw * 18) * dt : ((aim - b.yaw) * 14 - b.dYaw * 3) * dt;
     b.yaw += b.dYaw * dt;
     if (!round) b.yaw = wrap(b.yaw, 2 * Math.PI); // all the way round is straight again
