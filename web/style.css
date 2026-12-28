@@ -518,6 +518,9 @@ button:focus-visible,
   font-size: 12px;
   color: var(--mute);
 }
+.st .tg {
+  flex: none;
+}
 .nums {
   display: grid;
   grid-template-columns: 1fr 1fr;

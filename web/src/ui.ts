@@ -101,6 +101,7 @@ import {topView} from './topview';
 import {
   COMES_OFF,
   DAMAGE_PACE,
+  MECH,
   HANGS,
   LEARN_H,
   PACES,
@@ -1312,7 +1313,13 @@ export function renderRaceUI() {
   $('bWall').setAttribute('aria-pressed', String(G.wall));
   const foe = R.t > 0 && !y && !c.dnf && !c.pit ? rivals(R, c).sort((a, b) => gapTo(a) - gapTo(b))[0] : null; // the closest rival
   $('hudN').innerHTML =
-    `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · ${PACES[c.pace].n} · kit ${R.kit}${c.damage ? ' · <span style="color:var(--red)">damage</span>' : ''}</span></div>${foe ? `<div class="js am" style="margin:4px 0 8px">${st.indexOf(foe) < pos - 1 ? `Chasing #${foe.num} for P${pos - 1}` : `#${foe.num} is chasing you`} · ${(gapTo(foe) * k.base).toFixed(1)} s</div>` : ''}
+    `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · ${PACES[c.pace].n} · kit ${R.kit}${
+      Object.keys(c.mech).length
+        ? ` · <span style="color:var(--red)">${Object.keys(c.mech).length > 1 ? 'car' : MECH[Object.keys(c.mech)[0]].n.toLowerCase()} broken</span>`
+        : c.damage
+          ? ' · <span style="color:var(--red)">damage</span>'
+          : ''
+    }</span></div>${foe ? `<div class="js am" style="margin:4px 0 8px">${st.indexOf(foe) < pos - 1 ? `Chasing #${foe.num} for P${pos - 1}` : `#${foe.num} is chasing you`} · ${(gapTo(foe) * k.base).toFixed(1)} s</div>` : ''}
     <div class="nums"><div><b>${c.dnf ? '—' : 'P' + pos}</b><span>POS ${esc(k.short)}</span></div><div><b>${c.laps}</b><span>LAPS</span></div>
     ${stopHTML() || `<div><b>${Math.round(fuelF * 100)}%</b><span>FUEL</span>${segs(fuelF, '')}</div><div><b>${Math.round(tyreF * 100)}%</b><span>${c.wets ? 'WETS' : TYRES[c.comp].n.toUpperCase() + 'S'}</span>${segs(tyreF, tyreF < 0.12 ? 'w' : 't')}</div>`}</div>`;
   layoutRace();
@@ -1474,45 +1481,62 @@ function renderWall() {
   };
   // the bodywork as the car comes in, on the car itself and in a list: tap a part to repair it or leave it
   const mending = (x: (typeof stops)[number]) => {
-    const {parts, damage, kit} = x.was,
-      names = Object.keys(parts).sort((a, b) => parts[b] - parts[a]),
-      all = names.reduce((s, p) => s + parts[p], 0),
-      share = (p: string) => (damage * parts[p]) / all, // of the damage of the car
-      left = kit - x.fix.filter(p => parts[p] >= HANGS).length,
-      stuck = (p: string) => !x.fix.includes(p) && parts[p] >= HANGS && left <= 0,
-      pace = CLASSES[c.cls].base * DAMAGE_PACE,
+    const {parts, mech, damage, kit} = x.was,
+      broken = Object.keys(mech).sort((a, b) => mech[b].bad - mech[a].bad),
+      names = [...broken, ...Object.keys(parts).sort((a, b) => parts[b] - parts[a])],
+      all = Object.values(parts).reduce((s, v) => s + v, 0),
+      bad = (p: string) => mech[p]?.bad ?? parts[p] ?? 0,
+      spare = (p: string) => !!mech[p] || parts[p] >= HANGS, // it is changed, not repaired
+      // seconds a lap it costs
+      slow = (p: string) =>
+        CLASSES[c.cls].base * (mech[p] ? MECH[p].pace * mech[p].bad : (DAMAGE_PACE * damage * parts[p]) / all),
+      nameOf = (p: string) =>
+        mech[p]
+          ? `${MECH[p].n}, ${['left front', 'right front', 'left rear', 'right rear'][mech[p].wheel]}`
+          : PART[p].n,
+      left = kit - x.fix.filter(spare).length,
+      stuck = (p: string) => !x.fix.includes(p) && spare(p) && left <= 0,
       col = (v: number) => `hsl(${Math.round(120 * (1 - Math.min(1, v)))} 70% 45%)`,
-      pcOf = (p: string) => Math.round((parts[p] ?? 0) * 100) + '%',
+      pcOf = (p: string) => Math.round(bad(p) * 100) + '%',
       swap = (p: string) => (x.fix.includes(p) ? x.fix.filter(q => q !== p) : [...x.fix, p]).join(','),
-      tap = (p: string) => (parts[p] && !stuck(p) ? `data-fix="${x.n}:${swap(p)}"` : ''),
-      car = topView(chassisOf(c).file, MODEL[chassisOf(c).file], p =>
-        PART[p]
-          ? {fill: col(parts[p] ?? 0), data: tap(p), on: x.fix.includes(p), title: `${PART[p].n} ${pcOf(p)}`}
-          : null
+      tap = (p: string) => (bad(p) && !stuck(p) ? `data-fix="${x.n}:${swap(p)}"` : ''),
+      look = (p: string) => ({
+        fill: col(bad(p)),
+        data: tap(p),
+        on: x.fix.includes(p),
+        title: `${nameOf(p)} ${pcOf(p)}`
+      }),
+      car = topView(
+        chassisOf(c).file,
+        MODEL[chassisOf(c).file],
+        p => (PART[p] ? look(p) : null),
+        broken.map(p => ({...look(p), wheel: mech[p].wheel, tie: p === 'steering'}))
       ),
       laps = Math.max(0, (RACE - x.t) / CLASSES[c.cls].base),
-      mended = x.fix.reduce((s, p) => s + share(p), 0),
-      can = names.filter(p => parts[p] < HANGS).length || kit > 0;
+      mended = x.fix.reduce((s, p) => s + slow(p), 0),
+      can = names.some(p => !spare(p)) || kit > 0;
     return `<div class="grp">Repairs · ${kit} spare part${kit === 1 ? '' : 's'} left</div><div>${car}</div>${
       !names.length
         ? '<div class="grp">Nothing to repair: scratches cost no time.</div>'
         : `<div class="tabs"><button data-fix="${x.n}:${names.join(',')}" ${can ? '' : 'disabled'} class="${x.fix.length === names.length ? 'on' : ''}">Repair all</button><button data-fix="${x.n}:" class="${x.fix.length ? '' : 'on'}">Nothing</button></div>
           <div class="grp">${
-            x.fix.length
-              ? `${Math.round(x.jobs.repair)} s in the pits · wins back about ${Math.round(laps * pace * mended)} s by the flag`
-              : can
-                ? `Left as it is: about ${Math.round(laps * pace * damage)} s lost by the flag`
-                : 'No spare parts left'
+            !damage && !broken.length
+              ? 'Only dents from traffic: they cost no pace, and any stop puts them right in no time'
+              : x.fix.length
+                ? `${Math.round(x.jobs.repair)} s in the pits · wins back about ${Math.round(laps * mended)} s by the flag`
+                : can
+                  ? `Left as it is: about ${Math.round(laps * names.reduce((s, p) => s + slow(p), 0))} s lost by the flag`
+                  : 'No spare parts left'
           }</div>` +
           names
             .map(p =>
               rowHTML({
                 tag: 't-grey',
-                tg: `<i class="dot" style="background:${col(parts[p])}"></i>${pcOf(p)}`,
-                t: PART[p].n,
-                s: `${parts[p] >= COMES_OFF ? 'torn off · replace it, 1 spare part' : parts[p] >= HANGS ? 'hanging loose · replace it, 1 spare part' : 'dented · repair it, no spare part'}${stuck(p) ? ' · none left' : ''}`,
+                tg: `<i class="dot" style="background:${col(bad(p))}"></i>${pcOf(p)}`,
+                t: nameOf(p),
+                s: `${mech[p] ? 'broken · change it, 1 spare part' : parts[p] >= COMES_OFF ? 'torn off · replace it, 1 spare part' : parts[p] >= HANGS ? 'hanging loose · replace it, 1 spare part' : 'dented · repair it, no spare part'}${stuck(p) ? ' · none left' : ''}`,
                 p: x.fix.includes(p) ? 'Repair' : 'Leave',
-                ps: `${(pace * share(p)).toFixed(1)} s a lap`,
+                ps: `${slow(p).toFixed(1)} s a lap`,
                 sel: x.fix.includes(p),
                 dis: stuck(p),
                 data: tap(p) + ` aria-pressed="${x.fix.includes(p)}"`

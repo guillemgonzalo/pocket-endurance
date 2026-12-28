@@ -30,10 +30,13 @@ import {
   prizeFor,
   repairBill,
   tyresOf,
-  type Skills
+  type Skills,
+  RACE
 } from '../web/src/rules.ts';
 import {
   contact,
+  scuff,
+  toFix,
   forecast,
   localAt,
   pitsOpen,
@@ -297,12 +300,19 @@ function checkRepairs() {
       ),
     host: Host = {ask: (_, q, cb) => cb(q.b ? 'b' : 'a'), log: () => {}, night: () => false},
     near = (a: number, b: number) => Math.abs(a - b) < 1e-6,
-    stop = (what: string, kit: number, box: object, noFix: boolean, want: [string, number, number]) => {
+    stop = (
+      what: string,
+      kit: number,
+      box: object,
+      noFix: boolean,
+      want: [string, number, number],
+      parts: Record<string, number> = {bumper_f: 0.9, hood: 0.6, fender_fl: 0.3},
+      damage = 0.9
+    ) => {
       const R = start(kit);
       while (R.t < 600) stepRace(R, STEP, host);
       Object.assign(R, {rain: [], warns: [], box, plan: {}});
-      const parts = {bumper_f: 0.9, hood: 0.6, fender_fl: 0.3};
-      Object.assign(R.me, {parts, damage: 0.9, noFix, dnf: false, hold: 0, stint: 0});
+      Object.assign(R.me, {parts, damage, noFix, dnf: false, hold: 0, stint: 0});
       const [plan] = forecast(R).stops;
       for (let i = 0; i < 60 && !R.me.stint; i++) {
         Object.assign(R, {caut: [], local: []});
@@ -321,9 +331,46 @@ function checkRepairs() {
   stop('one spare, for the worst part', 1, {}, false, ['hood', 0, 0.3]);
   stop('told to carry on', 4, {}, true, ['bumper_f,hood,fender_fl', 4, 0.9]);
   stop('a change of mind', 4, {fix: ['bumper_f']}, true, ['hood,fender_fl', 3, 0.45]);
+  // what is broken under the car: for everybody, and slow to change
+  const broken = (what: string, t: number, box: object, kit: number, want: string) => {
+    const R = start(kit);
+    Object.assign(R, {t, box});
+    Object.assign(R.me, {mech: {steering: {bad: 0.6, wheel: 0}, suspension: {bad: 0.8, wheel: 0}}});
+    const got = toFix(R, R.me, box);
+    if (got.names.join() !== want || got.sec > 0 !== !!want)
+      throw new Error(`Repairs, ${what}: ${JSON.stringify(got)}`);
+  };
+  broken('broken', 3600, {}, 4, 'suspension,steering');
+  broken('broken, one spare', 3600, {}, 1, 'suspension');
+  broken('broken, no spares', 3600, {}, 0, '');
+  broken('broken near the flag', RACE - 1200, {}, 4, '');
+  broken('broken near the flag, but ordered', RACE - 1200, {fix: ['steering']}, 4, 'steering');
+  // the knocks of the drawing: dents that cost nothing, gone at the next stop
+  {
+    const R = start(4);
+    for (let i = 0; i < 40; i++) scuff(R.me, -2.1, 0.6, 0.6);
+    const worst = Math.max(...Object.values(R.me.parts)),
+      got = toFix(R, R.me);
+    if (worst !== 0.3 || R.me.damage || got.sec || !got.names.length)
+      throw new Error(`Repairs, scuffs: ${worst} ${JSON.stringify(got)}`);
+  }
+  stop('scuffs', 4, {}, false, ['', 4, 0], {bumper_f: 0.2, hood: 0.1}, 0);
+  stop('scuffs left alone', 4, {fix: []}, false, ['bumper_f,hood', 4, 0], {bumper_f: 0.2, hood: 0.1}, 0);
+  // two cars that touch are both damaged, whoever comes off worse
+  for (let seed = 1, seen = 0; seen < 5; seed++) {
+    const R = start(4),
+      [c, o] = R.cars.filter(x => !x.me);
+    Object.assign(R, {t: 9000, seed, caut: []});
+    for (const x of R.cars) x.dist = x === c ? 0.5 : x === o ? 0.5001 : 0.1;
+    contact(R, c, host);
+    if (!c.touch) continue;
+    seen++;
+    if (!c.damage || !o.damage) throw new Error(`Contact: a car comes out of it untouched (seed ${seed})`);
+  }
   const old = start(2);
   for (const c of old.cars) delete (c as Partial<Car>).parts;
   delete old.byPart;
+  delete old.scuffs;
   Object.assign(old.me, {
     damage: 0.8,
     blows: [
@@ -332,7 +379,8 @@ function checkRepairs() {
     ]
   }); // hit from behind, and a touch
   revive(old);
-  if (old.kit !== 4 || old.me.parts.bumper_r !== 0.8 || old.me.parts.bumper_f) throw new Error('Repairs: an old race');
+  if (old.kit !== 4 || old.me.parts.bumper_r !== 0.8 || old.me.parts.bumper_f !== 0.15)
+    throw new Error('Repairs: an old race');
 }
 /** Contact between cars: only close together and under green, more with a bold driver, in the rain and at night. */
 function checkContact() {

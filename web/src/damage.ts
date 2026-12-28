@@ -95,12 +95,12 @@ function scratch(mat: THREE.MeshLambertMaterial, blows: Blow[], width: number) {
   return m;
 }
 
+const KNOCK = 0.2; // m, about the deepest a dent from traffic gets
 /** The mesh of a car as its blows leave it: its points pushed in. `was` keeps where they were, for the scratches. */
 function batter(
   src: THREE.BufferGeometry,
   blows: Blow[],
-  whole: number[][] = [], // runs of points of the parts with no damage, when the engine says which
-  known = false // then a touch only scratches: what is bent is what the player can repair
+  whole: number[][] = [] // runs of points of the parts with no damage, when the engine says which
 ) {
   const g = src.clone(),
     at = g.attributes.position as THREE.BufferAttribute,
@@ -111,20 +111,30 @@ function batter(
     let moved = false;
     for (let j = i; j < i + 3; j++) {
       const [x, y, z] = [at.getX(j), at.getY(j), at.getZ(j)];
-      let [dx, dy, dz] = [0, 0, 0];
+      const crash = [0, 0, 0],
+        knock = [0, 0, 0];
       for (const [bx, bz, hard, kind] of blows) {
-        if (kind === 1 || (known && kind)) continue;
+        if (kind === 1 || y > 1) continue;
         const far = Math.hypot(x - bx, z - bz),
-          wide = (kind ? 0.5 : 0.7) + 0.5 * hard,
+          wide = kind ? 0.6 : 0.7 + 0.5 * hard,
           near = Math.max(0, 1 - far / wide);
         if (!near) continue;
-        if (y > 1 || (kind && hard < 0.25)) continue;
-        const k = near * hard * (kind ? 0.12 : 0.3) * (0.7 + 0.6 * dice(x, y, z)); // the same for points in the same place: no cracks
-        if (Math.abs(bx) > 1.2) dx -= Math.sign(bx) * k;
-        if (Math.abs(bz) > 0.3) dz -= Math.sign(bz) * k * 0.8;
-        dy -= k * 0.25;
+        // a knock in traffic leaves a dent, deeper with each one in the same place, up to a limit; the same for points in the same place: no cracks
+        const deep = kind ? KNOCK * (0.35 + 1.1 * Math.min(0.6, hard)) : Math.max(hard, 0.45) * 0.3,
+          k = near * deep * (0.7 + 0.6 * dice(x, y, z)),
+          way = [
+            Math.abs(bx) > 1.2 ? -Math.sign(bx) * k : 0,
+            -k * 0.25,
+            Math.abs(bz) > 0.3 ? -Math.sign(bz) * k * 0.8 : 0
+          ];
+        // crashes add up; of the knocks only the deepest shows, or a long race would eat the car away
+        way.forEach((w, q) => {
+          if (!kind) crash[q] += w;
+          else if (Math.abs(w) > Math.abs(knock[q])) knock[q] = w;
+        });
         moved = true;
       }
+      const [dx, dy, dz] = crash.map((w, q) => (Math.abs(w) > Math.abs(knock[q]) ? w : knock[q]));
       at.setXYZ(j, x + dx, Math.max(0.04, y + dy), z + dz);
     }
     if (!moved) continue;
@@ -169,6 +179,15 @@ export function hurt(
     key = any ? JSON.stringify([blows, known ?? 0]) : '[]';
   if ((was?.key ?? '[]') === key) return [];
   const parts = (model.userData.parts ?? {}) as Parts,
+    // the shell between the parts bends only next to one that is damaged, or whole parts would look loose
+    dents = blows.filter(
+      ([x, z]) =>
+        !known ||
+        Object.keys(known).some(p => {
+          const [lo, hi] = parts[p]?.box ?? [];
+          return lo && Math.hypot(x - clamp(x, lo[0], hi[0]), z - clamp(z, lo[2], hi[2])) < 0.7;
+        })
+    ),
     state = Object.fromEntries(
       Object.entries(wear(parts, blows)).map(([p, w]) => {
         const v = known?.[p] ?? 0; // it hangs from HANGS and comes off from COMES_OFF
@@ -216,9 +235,8 @@ export function hurt(
       fine = known ? Object.keys(runs).filter(p => p !== 'shell' && !known[p]) : [],
       g = batter(
         whole.geometry,
-        blows,
-        fine.map(p => runs[p]),
-        !!known
+        dents,
+        fine.map(p => runs[p])
       ),
       piece = (group: THREE.Group, part: string, o: number[]) => {
         if (!runs[part]) return;

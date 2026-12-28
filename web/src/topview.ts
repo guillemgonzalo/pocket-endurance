@@ -30,11 +30,13 @@ function shapes(file: string, model: Object3D) {
   DONE.set(file, out);
   return out;
 }
+type Look = {fill: string; data: string; on: boolean; title: string};
 /** The car as a drawing: the shapes go once in the page (they are long) and each part is painted and named by `look`. */
 export function topView(
   file: string,
   model: Object3D | undefined,
-  look: (part: string) => {fill: string; data: string; on: boolean; title: string} | null
+  look: (part: string) => Look | null,
+  bent: (Look & {wheel: number; tie: boolean})[] = [] // broken wheels (fl, fr, rl, rr): a tie rod or the wheel itself
 ) {
   if (!model) return '';
   const id = 'top-' + file;
@@ -55,6 +57,18 @@ export function topView(
       return l
         ? `<g ${l.data}><title>${l.title}</title>${use(`stroke="${l.on ? 'var(--amber)' : '#0b0d10'}" stroke-width="${l.on ? 12 : 6}" stroke-linejoin="round"`)}${use(`fill="${l.fill}" stroke="${l.fill}"`)}</g>`
         : use(n === 'glass' ? 'fill="#1b2027" pointer-events="none"' : 'fill="#4a525d" stroke="#4a525d"');
+    })
+    .join('')}${bent
+    .map(({wheel, tie, ...l}) => {
+      const at = model.children.find(o => o.name === ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'][wheel]);
+      if (!at) return '';
+      const [x, z] = [at.position.x * 100, at.position.z * 100],
+        side = Math.sign(z);
+      return `<g ${l.data}><title>${l.title}</title><g transform="translate(${x} ${z})" fill="${l.fill}" stroke="${l.on ? 'var(--amber)' : '#0b0d10'}" stroke-width="5">${
+        tie
+          ? `<rect x="-7" y="${side > 0 ? -z : 0}" width="14" height="${Math.abs(z)}" rx="5"/>`
+          : `<rect x="-35" y="-14" width="70" height="28" rx="8" transform="rotate(${side * -14})"/>`
+      }</g></g>`;
     })
     .join('')}</svg>`;
 }

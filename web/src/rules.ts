@@ -249,7 +249,15 @@ export function repairBill(cls: string, hits: number, dnf: boolean, money: numbe
 /** Damage goes from 0 (none) to 1: under 0.5 the bodywork is only dented, from there a part hangs, from 0.75 it comes off. */
 export const HANGS = 0.5,
   COMES_OFF = 0.75,
-  DAMAGE_PACE = 0.0175; // share of a lap lost with damage 1; about 1 % for an average crash
+  DAMAGE_PACE = 0.0175, // share of a lap lost with damage 1; about 1 % for an average crash
+  LIGHT = 0.3; // under this, a car is only scuffed: nobody is asked what to do and there is no bill
+/** What a hard blow breaks under the bodywork: how hard it has to be, and what is lost to it, as DAMAGE_PACE. */
+export const MECH: Record<string, {n: string; from: number; pace: number}> = {
+  steering: {n: 'Steering', from: 0.5, pace: 0.03},
+  suspension: {n: 'Suspension', from: 0.6, pace: 0.035}
+};
+/** Seconds in the pits to change it: 3 to 4 minutes. */
+export const mechTime = (bad: number) => 120 + 120 * bad;
 /** The parts a car is cut into, by the names in the models (.glb): what the player reads, the ground it covers [from x, to x,
     from z, to z] (model metres: front −x, left +z) and how much of a blow there it takes. */
 export const PART: Record<string, {n: string; box: number[]; soft: number}> = {
@@ -292,12 +300,12 @@ export const repairTime = (damage: number) => (damage ? 30 + 105 * damage : 0);
 export const JAM = 40, // more seconds in a stop in the first 5 minutes of rain: the whole field is in the pit lane
   RAIN_WIN = 35, // wets fitted before the rain: seconds won if it comes and lost if not (measured: sim --rain)
   RAIN_LOSS = 160;
-/** Seconds of each job of a stop; fuel = share of a full tank. */
-export const pitJobs = (fuel: number, tyres: boolean, change: boolean, damage: number) => ({
+/** Seconds of each job of a stop; fuel = share of a full tank, repair = seconds (toFix() in race.ts). */
+export const pitJobs = (fuel: number, tyres: boolean, change: boolean, repair: number) => ({
   fuel: 40 * fuel,
   tyres: tyres ? 20 : 0,
   driver: change ? 25 : 0,
-  repair: repairTime(damage)
+  repair
 });
 export type Jobs = ReturnType<typeof pitJobs>;
 /** Fuel, tyres and driver go on at the same time (IMSA allows it), repairs after them. */
