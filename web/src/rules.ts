@@ -160,6 +160,7 @@ export const TYRE_LIFE = 45, // laps of a set of slicks with the Balanced preset
   NO_STANDARD = 1800, // and all of them this close to the flag
   FCY_DAMAGE = 0.4, // from this damage on, a car in the wall brings out the safety car; under it, a local yellow does
   LOCAL_SLOW = 0.15, // share of its speed a car loses past a local yellow
+  LOCAL_GAP = 0.0012, // laps kept there to the car ahead, ≈ 7 m
   LOCAL_ZONE = [0.025, 0.008], // laps before and after the trouble with the flags out: no passing
   SPLASH = 0.15, // share of a tank a car may take with the pits closed (IMSA: six seconds)
   SC_PASS = 170, // lap time of a car waved past the queue, seconds

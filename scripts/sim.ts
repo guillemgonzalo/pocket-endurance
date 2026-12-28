@@ -34,6 +34,7 @@ import {
 } from '../web/src/rules.ts';
 import {
   contact,
+  localAt,
   pitsOpen,
   fuelLaps,
   newRace,
@@ -237,18 +238,32 @@ function checkFlags() {
   const lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r})),
     host: Host = {ask: (_, q, cb) => cb(q.b ? 'b' : 'a'), log: () => {}, night: () => false},
     classes = Object.keys(CLASSES),
-    seen = {short: 0, full: 0, emergency: 0, local: 0, open: 0, mixed: 0};
+    seen = {short: 0, full: 0, emergency: 0, local: 0, open: 0, mixed: 0, calm: 0};
   for (let seed = 1; seed < 5; seed++) {
     const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 2, seed);
     while (!R.done) {
       const was = R.cars.map(c => ({
           pit: c.pit,
           stint: c.stint,
-          open: pitsOpen(R, c)
+          open: pitsOpen(R, c),
+          at: c.dist,
+          calm: !c.pit && !c.dnf && !!localAt(R, c),
+          runs: !c.pit && !c.dnf
         })),
         yellow = yellowAt(R, R.t);
-      stepRace(R, STEP, host);
+      stepRace(R, R.local.length ? 1 : STEP, host); // a car is in the zone for some 4 s
       seen.local += R.local.length;
+      if (!yellow && !yellowAt(R, R.t))
+        R.cars.forEach((c, i) => {
+          if (!was[i].calm || !localAt(R, c) || c.pit || c.hold || c.dnf) return;
+          seen.calm++;
+          const lap = (x: number) => x - Math.round(x);
+          R.cars.forEach((o, j) => {
+            const gap = lap(was[j].at - was[i].at);
+            if (was[j].runs && !o.pit && !o.hold && !o.dnf && gap > 0 && gap < 0.05 && lap(o.dist - c.dist) < 0)
+              throw new Error(`#${c.num} passes #${o.num} under a local yellow`);
+          });
+        });
       if (yellow && !yellowAt(R, R.t)) {
         // the queue at the green: pairs of cars with the slower class ahead
         const queue = R.cars
@@ -275,7 +290,7 @@ function checkFlags() {
       if ((a < 1800 || a > (12 - 0.5) * 3600) && !short) throw new Error('A standard yellow at the start or the end');
     }
   }
-  if (!seen.short || !seen.full || !seen.emergency || !seen.local)
+  if (!seen.short || !seen.full || !seen.emergency || !seen.local || !seen.calm)
     throw new Error(`Yellow flags: ${JSON.stringify(seen)}`);
   if (seen.mixed / seen.open > 0.1)
     throw new Error(`Classes mixed at the green: ${((100 * seen.mixed) / seen.open).toFixed(0)} % of the pairs`);
