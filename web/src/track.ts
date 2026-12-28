@@ -1243,6 +1243,7 @@ for (const file of new Set(Object.values(CHASSIS).flatMap(l => l.map(h => h.file
         o.material = new THREE.MeshLambertMaterial({color: t.color, side: t.side, vertexColors: t.vertexColors});
       if (/^(far_)?dark$/.test(o.name)) (o.material as THREE.Material).onBeforeCompile = lining;
       o.castShadow = true;
+      if (o.name === 'inner') o.visible = false; // seen only where a part has come off
     });
     const far = new THREE.Group();
     far.add(...m.children.filter(o => o.name.startsWith('far_')));
