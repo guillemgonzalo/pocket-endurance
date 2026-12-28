@@ -6,6 +6,7 @@
 // (exit 1) on JavaScript errors, local files that don't load, black screens or a malformed web/public/updates.json.
 // Leaves screenshots in the folder (test-results/ by default).
 import {readFileSync, mkdirSync} from 'node:fs';
+import {setPriority} from 'node:os';
 import {chromium} from 'playwright';
 import {preview} from 'vite';
 
@@ -19,6 +20,8 @@ const SAVE = {
   boss: 'Test Driver'
 };
 const errs = [];
+const AT_ONCE = 6; // parts at a time: one for each fast core of the Mac that runs this
+setPriority(19); // it is also in use, and the browser below inherits it: whatever is on screen goes first
 
 function checkUpdates() {
   const ups = JSON.parse(readFileSync(new URL('../web/public/updates.json', import.meta.url), 'utf8'));
@@ -804,7 +807,7 @@ async function city(pg) {
 function panels() {
   const out = [],
     seen = e => e && e.offsetWidth && getComputedStyle(e).visibility !== 'hidden',
-    names = ['#race', '#wx', '#tower', '#radio', '#hud', '#mini', '#fps', '#side', '#vmenu', '#sideT'],
+    names = ['#race', '#wx', '#tower', '#radio', '#hud', '#mini', '#fps', '#side', '#vmenu', '#sideT', '#dash'],
     look = what => {
       const r = names
         .map(n => [n, document.querySelector(n)])
@@ -1869,11 +1872,50 @@ async function sounds() {
 }
 
 /** Cars that run wide after a mistake: a race of its own, green or under yellow. */
+/** Your car's panel: what it shows is what the car does on the track; retired, it goes off. */
+async function carPanel() {
+  const {G, R, cars, dashNow, renderAll} = window.PE,
+    frame = () => new Promise(ok => requestAnimationFrame(ok)),
+    g = cars.find(o => o.c === R.me).g,
+    bad = [],
+    seen = [];
+  Object.assign(R, {startMs: Date.now() - 130000, t: 130});
+  G.cam = 'chase';
+  renderAll();
+  for (let i = 0; i < 90; i++) await frame();
+  let [x, z, at] = [g.position.x, g.position.z, performance.now()];
+  const from = at,
+    pedals = () => seen.some(s => s.throttle > 0.5) && seen.some(s => s.brake > 0.2);
+  // until it has been on both pedals: it may start at the head of a long straight
+  while (performance.now() < from + 8000 || (!pedals() && performance.now() < from + 45000)) {
+    for (let i = 0; i < 12; i++) await frame();
+    const now = performance.now(),
+      gone = (Math.hypot(g.position.x - x, g.position.z - z) * TERRAIN.scale * 3600) / (now - at);
+    seen.push({...dashNow(), gone});
+    [x, z, at] = [g.position.x, g.position.z, now];
+  }
+  const off = seen.map(s => Math.abs(s.kmh - s.gone)).sort((a, b) => a - b)[seen.length >> 1];
+  if (off > 15) bad.push(`the car panel shows a speed ${off.toFixed(0)} km/h off what the car does`);
+  if (!pedals()) bad.push('the pedals of the car panel do not move');
+  if (seen.some(s => s.throttle > 0.1 && s.brake > 0.1)) bad.push('the car panel shows both pedals at once');
+  if (new Set(seen.map(s => s.gear)).size < 2) bad.push('the car panel never changes gear');
+  if (document.querySelector('#dSN').textContent !== String(dashNow().kmh))
+    bad.push('the car panel does not show its speed');
+  R.me.dnf = true;
+  R.me.stopped = 0;
+  for (let i = 0; i < 90; i++) await frame();
+  const end = dashNow();
+  if (end && (end.kmh > 3 || end.rpm > 100 || end.gear !== 'N' || end.throttle))
+    bad.push(`retired, the car panel shows ${JSON.stringify(end)}`);
+  return bad;
+}
 const inRace = (test, arg) => async pg => {
     await pg.evaluate("Object.assign(PE.G, {phase: 'arrived', view: 'track'}); PE.tickWeekend()");
     for (let i = 0; i < 3 && (await pg.locator('[data-skip]').count()); i++) await click(pg, '[data-skip]');
     await click(pg, '#cta');
     await pg.waitForTimeout(1500);
+    // on a busy computer the ground comes late: what is measured before is the loading screen's world
+    await pg.waitForFunction("document.getElementById('load').hidden", null, {timeout: 60000});
     for (const e of await pg.evaluate(test, arg)) errs.push(`cars: ${e}`);
   },
   slipsGreen = inRace(mistakes, false),
@@ -1892,12 +1934,13 @@ const inRace = (test, arg) => async pg => {
   lamps = inRace(lampLight),
   heads = inRace(beams),
   still = inRace(stills),
-  sound = inRace(sounds);
+  sound = inRace(sounds),
+  dash = inRace(carPanel);
 
 try {
-  // each on its own page, all at once
-  await Promise.all(
-    Object.entries({
+  // each on its own page, AT_ONCE at a time
+  const parts = Object.entries({
+      dash,
       newGame,
       stale,
       globe,
@@ -1921,7 +1964,8 @@ try {
       heads,
       still,
       sound
-    }).map(async ([name, part]) => {
+    }),
+    run = async ([name, part]) => {
       const t = Date.now();
       try {
         const pg = await open(name === 'newGame' ? null : SAVE);
@@ -1931,6 +1975,10 @@ try {
         errs.push(`${name}: ${e.message}`); // the others still get to finish
       }
       console.log(`${name} ${((Date.now() - t) / 1000).toFixed(1)} s`);
+    };
+  await Promise.all(
+    Array.from({length: AT_ONCE}, async () => {
+      while (parts.length) await run(parts.shift());
     })
   );
 } finally {

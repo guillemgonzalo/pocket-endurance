@@ -474,6 +474,119 @@ button:focus-visible,
   display: grid;
   gap: 8px;
 }
+/* your car: revs with the gear, speed and pedals (dash.ts); placed by layoutRace() */
+#dash {
+  position: fixed;
+  right: 10px;
+  bottom: 12px;
+  width: 248px;
+  padding: 8px;
+  z-index: 3;
+  display: grid;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+#dash[hidden],
+#dash.none,
+#dash.low .dials,
+#dash:not(.low) .flat {
+  display: none;
+}
+#dash .dials {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+#dash svg {
+  display: block;
+  width: 100%;
+}
+#dash path {
+  fill: none;
+  stroke: var(--mute);
+  stroke-width: 1.2;
+}
+#dash .rim {
+  stroke: var(--line);
+  stroke-width: 3;
+}
+#dash .red {
+  stroke: var(--red);
+  stroke-width: 3;
+}
+#dash .hand {
+  stroke: var(--amber);
+  stroke-width: 3;
+}
+#dash text {
+  fill: var(--mute);
+  font-size: 8px;
+  text-anchor: middle;
+}
+#dash .big {
+  fill: var(--ink);
+  font-size: 22px;
+  font-weight: 700;
+}
+#dash .pedals {
+  display: grid;
+  grid-template-columns: auto 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--mute);
+}
+#dash .pedals div,
+#dash .revs {
+  position: relative;
+  height: 8px;
+  background: var(--row2);
+  overflow: hidden;
+}
+#dash i {
+  display: block;
+  height: 100%;
+  background: var(--green);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+#dash #dB {
+  background: var(--red);
+}
+#dash #dV {
+  background: var(--amber);
+}
+#dash .revs u {
+  position: absolute;
+  inset: 0 0 0 auto;
+  border-left: 2px solid var(--red);
+}
+#dash.low {
+  width: 178px;
+}
+#dash .flat {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  align-items: baseline;
+  gap: 4px 6px;
+}
+#dash .flat b {
+  font-size: 18px;
+}
+#dash .flat #dG {
+  color: var(--amber);
+}
+#dash .flat #dK {
+  text-align: right;
+}
+#dash .flat span {
+  font-size: 10px;
+  color: var(--mute);
+}
+#dash .revs {
+  grid-column: 1 / -1;
+}
 /* frames a second (Options → Show FPS): top right, at the side panel's edge (the screen's when it is folded away), under
    the race HUD */
 #fps {
@@ -1390,6 +1503,7 @@ button:focus-visible,
   /* the open panel covers the lower half: its tab brings the HUD back */
   #side:not([hidden]) ~ #hud,
   #side:not([hidden]) ~ #hud:not([hidden]) ~ #fps,
+  #side:not([hidden]) ~ #dash,
   #tl:has(~ #side:not([hidden])) .radio {
     visibility: hidden;
   }

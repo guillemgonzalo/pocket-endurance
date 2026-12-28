@@ -4,7 +4,8 @@ import {queue, raining} from './sim';
 import {tripLeg} from './data';
 import {yellowAt, type Car} from './race';
 import {chassisOf} from './rules';
-import {gearing, loadEngines, makeEngine} from './sound/engines';
+import {driving} from './dash';
+import {loadEngines, makeEngine} from './sound/engines';
 import {loadTrackside, makeCarNoise, makeRain, oneShot, type ShotName} from './sound/trackside';
 import {loadAmbience, makeAmbience, radio, ui, type AlertName, type UiName} from './sound/ambience';
 /* ================= sound: what is heard, from where the camera is. The sounds themselves are in sound/ ================= */
@@ -247,22 +248,13 @@ function cars(dt: number, cut: boolean) {
       heard.set(c, h);
     }
     h.ways.forEach(p => p.set(at, cut || fresh));
-    const a = dt > 0 ? (speed - h.speed) / dt : 0;
-    h.speed = speed;
-    if (Math.abs(a) < 60) h.push += (a - h.push) * Math.min(1, dt * 12); // more is a skip, not driving
-    // the pedals: what the car does, against the air and with the power it has at this speed
-    const {gear, rpm} = gearing(key, speed, h.gear),
-      need = h.push + 0.4 + 7 * (speed / 85) ** 2,
-      throttle = speed < 0.5 ? 0 : Math.max(0, Math.min(1, need / Math.min(11, 336 / Math.max(speed, 1)))),
-      brake = Math.max(0, Math.min(1, (-h.push - 3) / 15)),
-      stop = pitNow(c),
+    const {gear, rpm, throttle, brake, stop, on} = driving(c, h, dt),
       // the camera round the car: 0 ahead of it, π behind
       dx = cam.position.x - g.position.x,
       dz = cam.position.z - g.position.z,
       turn = Math.atan2(dz, dx) + g.rotation.y,
       way = Math.atan2(Math.sin(turn), Math.cos(turn)),
       mine = c.me && G.cam !== 'tv' && G.cam !== 'aerial';
-    h.gear = gear;
     h.engine.set({
       rpm,
       throttle,
@@ -270,7 +262,7 @@ function cars(dt: number, cut: boolean) {
       gear,
       limiter: v.lane && speed > 12,
       damage: c.dnf ? 1 : 0,
-      on: !(c.dnf && speed < 1) && !(stop?.where === 'box' && speed < 0.3 && stop.jobs.some(j => j.f < 1)),
+      on,
       angle: Math.abs(way),
       side: Math.sin(way) < 0 ? -1 : 1,
       distance: at.d,

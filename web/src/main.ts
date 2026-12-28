@@ -65,6 +65,7 @@ import {FLOODS, lightUp, yours} from './crowd';
 import {drawBeams, glare, setLamps} from './lamps';
 import {PANELS, flagLights} from './lights';
 import {SND, frameSound, soundNow} from './sound';
+import {dashNow, frameDash} from './dash';
 import {crews, pits, yards} from './pitcrew';
 import {
   AMAX,
@@ -402,6 +403,7 @@ function frame(now: number) {
       renderer.render(track, cam);
     }
   }
+  frameDash(dt);
   frameSound(dt);
   // loading screen when entering a view whose imagery is not there yet (globe, or the circuit's ground; MAP needs none),
   // at least LOAD_MS so it doesn't flicker, at most LOAD_MAX on a slow network (the rest streams in while playing; the
@@ -673,6 +675,7 @@ window.PE = {
   flagLights,
   SND,
   soundNow,
+  dashNow: () => dashNow,
   WRECK,
   headlights,
   drawBeams,

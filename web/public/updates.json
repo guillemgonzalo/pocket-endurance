@@ -1,4 +1,5 @@
 [
+  {"v": "2026-12-28.37", "changes": ["Your car's panel, bottom right in the race: revs with the red zone, gear, speed, brake and throttle, live"]},
   {"v": "2026-12-28.36", "changes": ["Cars stop the headlights of others: the light no longer comes out on the far side of the car in front"]},
   {"v": "2026-12-28.35", "changes": ["The far side of a wall stays dark when headlights shine on the near one"]},
   {"v": "2026-12-28.34", "changes": ["Headlights stop at walls, tyre barriers and buildings: those in the pits no longer light the track, nor the other way round"]},
