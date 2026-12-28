@@ -237,6 +237,8 @@ export function drive(all: Driver[], road: Road, t: number, dt: number) {
   }
   for (let left = dt; left > 1e-6; left -= 1 / 60) tick(all, road, t, Math.min(left, 1 / 60));
 }
+/** Giving way, a car goes no slower than this share of its pace: two that wait for each other would end up stopped. */
+const YIELD = 0.6;
 function tick(all: Driver[], road: Road, t: number, dt: number) {
   const {n, step} = road;
   // the edge of the track to keep to while cars are waved past the queue (−1 left, 1 right), smoothed along the way
@@ -400,7 +402,8 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
       if (calm && d.file === o.file && d.wave === o.wave && wish > 0 && gap > -2 * CAR)
         v = Math.min(v, Math.max(pace * 0.4, o.b.v + (gap - CAR - b.v * 0.06) * 1.4));
       // two cars side by side with a faster one behind: the one that belongs behind tucks in and leaves it room
-      if (lapped && wish > 0 && Math.abs(gap) < CAR && !laps(o, d) && !laps(d, o)) v = Math.min(v, o.b.v * 0.96);
+      if (lapped && wish > 0 && Math.abs(gap) < CAR && !laps(o, d) && !laps(d, o))
+        v = Math.min(v, Math.max(pace * YIELD, o.b.v * 0.96));
       // side by side into a corner that the other one leaves by this side of the track: no room for both, and
       // the one that belongs behind gives way
       const by = Math.sign(b.lat - o.b.lat);
@@ -413,9 +416,16 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
         tightAhead &&
         !fits(o, by)
       )
-        v = Math.min(v, o.b.v * 0.9);
+        v = Math.min(v, Math.max(pace * YIELD, o.b.v * 0.9));
       if (gap < 0 || (gap === 0 && o.num > d.num)) continue;
       const side = Math.abs(o.b.lat - b.lat);
+      // going by a slower car, and both its own plan and the way the two are moving close the gap: it lifts in time
+      if (!calm && laps(d, o) && gap >= LONG && gap < CAR + b.v * 0.3 && side >= SIDE - 0.4) {
+        const way = Math.sign(b.lat - o.b.lat),
+          soon = side + way * (b.dOff + swing - slide(o)) * 0.4;
+        if (Math.max((want - o.b.lat) * way, soon) < SIDE - 0.4)
+          v = Math.min(v, Math.max(pace * YIELD, o.b.v + (gap - CAR) * 1.4));
+      }
       if (side < SIDE - 0.4 || (wish < 3 && gap < CAR + b.v * 0.3 && waits({o, gap})))
         v = Math.min(v, Math.max(0, o.b.v + (gap - CAR - b.v * 0.06) * 1.4));
     }
