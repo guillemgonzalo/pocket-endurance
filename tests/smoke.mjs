@@ -1177,6 +1177,59 @@ async function lampLight() {
   return bad;
 }
 
+/** At night the headlights light the track ahead of a car, away from the lamps, and shadows do not break the picture. */
+async function beams() {
+  const {R, cam, cars, renderer, headlights, FLOODS} = window.PE,
+    gl = renderer.getContext(),
+    raf = window.requestAnimationFrame,
+    n = TERRAIN.loop.length / 2;
+  let scene = cars[0].g;
+  while (scene.parent) scene = scene.parent;
+  const frame = async () => {
+      Object.assign(R, {t: 37000, caut: [], local: [], rain: []});
+      await new Promise(ok => raf(ok));
+    },
+    away = c => Math.min(...FLOODS.map(p => Math.abs(p.i / n - c.dist))),
+    // how bright the ground is from above
+    bright = (x, z) => {
+      cam.position.set(x, 30, z + 0.1);
+      cam.lookAt(x, 0, z);
+      cam.updateMatrixWorld();
+      renderer.render(scene, cam);
+      const px = new Uint8Array(4 * 100);
+      gl.readPixels(
+        (gl.drawingBufferWidth - 10) >> 1,
+        (gl.drawingBufferHeight - 10) >> 1,
+        10,
+        10,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        px
+      );
+      return px.reduce((s, v, i) => s + (i % 4 < 3 ? v : 0), 0) / 300;
+    },
+    bad = [];
+  window.PE.G.cam = 'aerial'; // the beams of the whole field
+  window.PE.VC.ah = 700;
+  for (let k = 0; k < 90; k++) await frame();
+  const on = headlights(),
+    far = cars
+      .map(o => o.c)
+      .filter(c => !c.dnf && !c.pit)
+      .sort((a, b) => away(b) - away(a))[0],
+    g = cars.find(o => o.c === far).g,
+    h = -g.rotation.y,
+    at = d => [g.position.x + Math.cos(h) * d, g.position.z + Math.sin(h) * d];
+  if (on.length < 40) bad.push(`only ${on.length} cars with their headlights on`);
+  cars.forEach(o => (o.g.visible = false));
+  const lit = bright(...at(9)),
+    dark = bright(at(9)[0] - Math.sin(h) * 45, at(9)[1] + Math.cos(h) * 45);
+  if (lit < dark * 1.3)
+    bad.push(`headlights do not light the track: ${lit.toFixed(0)}, and ${dark.toFixed(0)} away from it`);
+  if (gl.getError()) bad.push('the graphics card complains about the headlights');
+  return bad;
+}
+
 /** A local yellow: faster cars that catch slower ones there stay behind them on the screen until it ends. */
 function localYellow() {
   const {cars, R, placeCars, VIS} = window.PE,
@@ -1327,7 +1380,8 @@ const inRace = (test, arg) => async pg => {
   touches = inRace(contacts),
   flags = inRace(flagPanels),
   calm = inRace(localYellow),
-  lamps = inRace(lampLight);
+  lamps = inRace(lampLight),
+  heads = inRace(beams);
 
 try {
   // each on its own page, all at once
@@ -1347,7 +1401,8 @@ try {
       touches,
       flags,
       calm,
-      lamps
+      lamps,
+      heads
     }).map(async ([name, part]) => {
       const t = Date.now();
       try {

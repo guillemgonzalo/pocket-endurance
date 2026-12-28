@@ -8,6 +8,7 @@
 import {shower} from './rain';
 import {TURN, keep, kept} from './cams';
 import * as THREE from 'three';
+import {twoShadows} from './shadows';
 import {BufferGeometryUtils} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {PMTiles} from 'pmtiles';
@@ -1333,10 +1334,9 @@ function smoke(now: number, dt: number, on: boolean, rev: boolean) {
 }
 routeMesh.frustumCulled = false; // (laid again as the camera moves)
 routeMesh.renderOrder = FLAT.route;
-sun.shadow.mapSize.set(2048, 2048);
-// the sun 2570 units from its target (see frameSite, which sets the bias too)
-Object.assign(sun.shadow.camera, {near: 1400, far: 3800});
-scene.add(sun, sun.target, hemi, dome, floor, hq, ghost, truck, loader, routeMesh);
+const shade = twoShadows(scene, sun, 1900),
+  SUN_AT = new THREE.Vector3(-1800, 1500, 1050).normalize();
+scene.add(hemi, dome, floor, hq, ghost, truck, loader, routeMesh);
 scene.fog = fog;
 
 let city = '', // the city the chunks belong to
@@ -4834,21 +4834,14 @@ export function frameSite() {
   cam.updateProjectionMatrix();
   // the shadow covers the ground around the target, more of it from farther (coarser: big pixels, like the render)
   // (a plane's shadow falls away from it: the frame takes in both)
-  const S = clamp(O.d * 1.3, 60, 260) + lift * 0.7,
-    sc = sun.shadow.camera,
-    sx = O.x + lift * 0.6,
-    sz = O.z - lift * 0.35;
-  sun.target.position.set(sx, ground, sz);
-  sun.position.set(sx - 1800, ground + 1500, sz + 1050);
-  if (sc.right !== S) {
-    sc.left = sc.bottom = -S;
-    sc.right = sc.top = S;
-    sc.updateProjectionMatrix();
-    // one shadow pixel's worth: enough against stripes on the ground, and low things (a plane's wheels, 0.1 units)
-    // keep their shadow up close
-    sun.shadow.bias = (-2 * S) / sun.shadow.mapSize.x / (sc.far - sc.near);
-  }
   if (lift > 100) sun.castShadow = false;
+  shade(
+    SUN_AT,
+    new THREE.Vector3(O.x + lift * 0.6, ground, O.z - lift * 0.35),
+    clamp(O.d * 1.3, 60, 260) + lift * 0.7,
+    new THREE.Vector3(O.x, ground, O.z),
+    clamp(O.d * 0.4, 12, 80) + lift * 0.7
+  );
   renderer.setClearColor(skyC);
   routeMesh.visible = !!pts && !v.fly && siteReady(); // no line under a flight
   if (routeMesh.visible) layRoute(xzOf(pts!).xz, gap);

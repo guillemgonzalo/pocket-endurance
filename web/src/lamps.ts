@@ -10,7 +10,122 @@ const lamps: Lamp[] = [],
 /** A lamp over (x, z) that lights r units around. high = on a mast: it lights whatever is under some 9 m, not under 2.5. */
 export const lamp = (x: number, z: number, r: number, high = false) => void lamps.push({x, z, r, high});
 /** How much they light, 0 to 1. Only for the circuit: 0 in any other view. */
-export const setLamps = (k: number) => void (night.value = k);
+export function setLamps(k: number) {
+  night.value = k;
+  beamOn.value = 0; // until drawBeams()
+}
+
+/* headlights: a second map, around what the camera sees, with the beam of every car drawn on it each frame */
+const CARS = 64,
+  REACH = 42, // units a beam reaches, ≈ 70 m
+  spots = new THREE.InstancedBufferAttribute(new Float32Array(CARS * 4), 4), // x, z, heading, length
+  beamMap = {value: new THREE.WebGLRenderTarget(1024, 1024, {depthBuffer: false})},
+  beamTex = {value: beamMap.value.texture},
+  beamAt = {value: new THREE.Vector3()}, // its centre (x, z) and half its side, units
+  beamOn = {value: 0},
+  beams = new THREE.InstancedBufferGeometry(),
+  beamScene = new THREE.Scene(),
+  beamCam = new THREE.Camera();
+beams.setAttribute('position', new THREE.Float32BufferAttribute([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0], 3));
+beams.setIndex([0, 1, 2, 0, 2, 3]);
+beams.setAttribute('spot', spots);
+{
+  const m = new THREE.Mesh(
+    beams,
+    new THREE.ShaderMaterial({
+      uniforms: {at: beamAt},
+      side: THREE.DoubleSide,
+      transparent: true,
+      depthTest: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `attribute vec4 spot;
+        uniform vec3 at;
+        varying vec2 p;
+        void main() {
+          p = position.xy;
+          vec2 d = vec2(cos(spot.z), sin(spot.z)), w = spot.xy + d * p.x * spot.w + vec2(-d.y, d.x) * p.y * spot.w * 0.24;
+          gl_Position = vec4((w - at.xy) / at.z, 0.0, 1.0);
+        }`,
+      fragmentShader: `varying vec2 p;
+        void main() {
+          float wide = mix(0.12, 1.0, sqrt(p.x)), side = 1.0 - smoothstep(0.35, 1.0, abs(p.y) / wide);
+          gl_FragColor = vec4(vec3(side * smoothstep(0.0, 0.03, p.x) * pow(1.0 - p.x, 1.4)), 1.0);
+        }`
+    })
+  );
+  m.frustumCulled = false;
+  beamScene.add(m);
+  beamScene.background = new THREE.Color(0);
+}
+/* the glare of the headlights for who has them in front, day and night: two points of light a car */
+const glarePos = new THREE.BufferAttribute(new Float32Array(CARS * 6), 3),
+  glareDir = new THREE.BufferAttribute(new Float32Array(CARS * 4), 2),
+  glareSize = {value: 400},
+  glareOn = {value: 1},
+  glareGeo = new THREE.BufferGeometry().setAttribute('position', glarePos).setAttribute('dir', glareDir);
+export const glare = new THREE.Points(
+  glareGeo,
+  new THREE.ShaderMaterial({
+    uniforms: {high: glareSize, on: glareOn},
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `attribute vec2 dir;
+      uniform float high, on;
+      varying float k;
+      void main() {
+        vec3 to = cameraPosition - position;
+        k = pow(max(0.0, dot(normalize(to), vec3(dir.x, 0.0, dir.y))), 3.0) * on;
+        gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+        // it shrinks with the distance down to a few pixels, so that they show from far away
+        gl_PointSize = k > 0.02 ? clamp(high * projectionMatrix[1][1] * 0.5 / gl_Position.w, 3.0, high * 0.12) : 0.0;
+      }`,
+    fragmentShader: `varying float k;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0;
+        if (d > 1.0) discard;
+        gl_FragColor = vec4(vec3(1.0, 0.82, 0.42) * k * (pow(1.0 - d, 2.5) + 0.6 * (1.0 - smoothstep(0.1, 0.3, d))), 1.0);
+      }`
+  })
+);
+glare.frustumCulled = false;
+/** The beams of these cars (x, z of the nose, heading; reach 0..1), as strong as k, on a map of `half` units each way
+    around (x, z). */
+export function drawBeams(
+  gl: THREE.WebGLRenderer,
+  cars: {x: number; z: number; h: number; reach: number; g: THREE.Object3D; lamp: number[]}[],
+  k: number,
+  x: number,
+  z: number,
+  half: number
+) {
+  cars.slice(0, CARS).forEach(({g, h, lamp: [ahead, up, side]}, i) => {
+    const [c, s] = [Math.cos(h), Math.sin(h)];
+    [side, -side].forEach((w, j) => {
+      glarePos.setXYZ(
+        2 * i + j,
+        g.position.x + c * (ahead + 0.05) - s * w,
+        g.position.y + up,
+        g.position.z + s * (ahead + 0.05) + c * w
+      );
+      glareDir.setXY(2 * i + j, c, s);
+    });
+  });
+  glarePos.needsUpdate = glareDir.needsUpdate = true;
+  glareGeo.setDrawRange(0, 2 * Math.min(CARS, cars.length));
+  glareSize.value = gl.getContext().drawingBufferHeight;
+  glareOn.value = 0.45 + 0.55 * k; // by day they dazzle less
+  beamOn.value = cars.length ? k : 0;
+  if (!beamOn.value) return;
+  const px = (2 * half) / beamMap.value.width; // in whole texels, or the edges crawl
+  beamAt.value.set(Math.round(x / px) * px, Math.round(z / px) * px, half);
+  cars.slice(0, CARS).forEach((c, i) => spots.setXYZW(i, c.x, c.z, c.h, c.reach * REACH));
+  spots.needsUpdate = true;
+  beams.instanceCount = Math.min(CARS, cars.length);
+  gl.setRenderTarget(beamMap.value);
+  gl.render(beamScene, beamCam);
+  gl.setRenderTarget(null);
+}
 
 /** Draws the map, once all the lamps are up. Red: the low ones; green: the masts; blue: the height of the ground. */
 export function bakeLamps(groundY: (x: number, z: number) => number) {
@@ -33,7 +148,7 @@ export function bakeLamps(groundY: (x: number, z: number) => number) {
 }
 /** What a material with an onBeforeCompile of its own has to call in it, to be lit too. */
 export const lit = (sh: {uniforms: Record<string, any>}) =>
-  void Object.assign(sh.uniforms, {lampMap: map, lampNight: night});
+  void Object.assign(sh.uniforms, {lampMap: map, lampNight: night, beamMap: beamTex, beamAt, beamOn});
 THREE.Material.prototype.onBeforeCompile = lit;
 for (const s of [THREE.ShaderLib.lambert, THREE.ShaderLib.phong]) {
   s.vertexShader = s.vertexShader.replace('void main() {', 'varying vec4 vLamp;\nvoid main() {').replace(
@@ -49,7 +164,7 @@ for (const s of [THREE.ShaderLib.lambert, THREE.ShaderLib.phong]) {
   s.fragmentShader = s.fragmentShader
     .replace(
       'void main() {',
-      'varying vec4 vLamp;\nuniform sampler2D lampMap;\nuniform float lampNight;\nvoid main() {'
+      'varying vec4 vLamp;\nuniform sampler2D lampMap;\nuniform float lampNight;\nuniform sampler2D beamMap;\nuniform vec3 beamAt;\nuniform float beamOn;\nvoid main() {'
     )
     .replace(
       '#include <envmap_fragment>',
@@ -58,6 +173,12 @@ for (const s of [THREE.ShaderLib.lambert, THREE.ShaderLib.phong]) {
         float up = vLamp.y - lamp.b * ${DEEP.toFixed(1)} - ${LOW.toFixed(1)};
         float shine = lamp.r * (1.0 - smoothstep(1.45, 1.55, up)) + lamp.g * (1.0 - smoothstep(5.0, 7.5, up));
         outgoingLight += diffuseColor.rgb * vec3(1.0, 0.86, 0.63) * shine * vLamp.w * lampNight * 1.5;
+      }
+      if (beamOn > 0.0) {
+        vec2 at = (vLamp.xz - beamAt.xy) / beamAt.z * 0.5 + 0.5;
+        if (at == clamp(at, 0.0, 1.0)) // they hang low: little above the height of a car
+          outgoingLight += diffuseColor.rgb * vec3(1.0, 0.84, 0.52) * texture2D(beamMap, at).r * beamOn * 1.7
+            * (1.0 - smoothstep(0.1, 1.2, vLamp.y));
       }
       #include <envmap_fragment>`
     );
