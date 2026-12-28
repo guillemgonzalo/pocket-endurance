@@ -233,12 +233,11 @@ function checkQueue() {
 
 /** A faster car stays behind a rival until its luck comes, lapping costs both cars time, and AI teams do not all run alike. */
 /** Yellow flags as in the IMSA rules: with the pits closed only emergencies stop, and stop again; short yellows where
-    they belong; the classes in order at the green. */
+    they belong. */
 function checkFlags() {
   const lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r})),
     host: Host = {ask: (_, q, cb) => cb(q.b ? 'b' : 'a'), log: () => {}, night: () => false},
-    classes = Object.keys(CLASSES),
-    seen = {short: 0, full: 0, emergency: 0, local: 0, open: 0, mixed: 0, calm: 0};
+    seen = {short: 0, full: 0, emergency: 0, local: 0, calm: 0};
   for (let seed = 1; seed < 5; seed++) {
     const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 2, seed);
     while (!R.done) {
@@ -264,19 +263,6 @@ function checkFlags() {
               throw new Error(`#${c.num} passes #${o.num} under a local yellow`);
           });
         });
-      if (yellow && !yellowAt(R, R.t)) {
-        // the queue at the green: pairs of cars with the slower class ahead
-        const queue = R.cars
-          .filter(c => !c.dnf && !c.pit && !c.hold)
-          .map(c => ({k: classes.indexOf(c.cls), d: (((R.sc! - c.dist) % 1) + 1) % 1}))
-          .filter(c => c.d < 0.3)
-          .sort((a, b) => a.d - b.d);
-        let pairs = 0,
-          wrong = 0;
-        queue.forEach((c, i) => queue.slice(0, i).forEach(o => o.k !== c.k && (pairs++, (wrong += +(o.k > c.k)))));
-        seen.mixed += wrong / pairs;
-        seen.open++;
-      }
       R.cars.forEach((c, i) => {
         if (c.pit > was[i].pit && !was[i].open && !pitsOpen(R, c)) {
           seen.emergency++;
@@ -292,8 +278,6 @@ function checkFlags() {
   }
   if (!seen.short || !seen.full || !seen.emergency || !seen.local || !seen.calm)
     throw new Error(`Yellow flags: ${JSON.stringify(seen)}`);
-  if (seen.mixed / seen.open > 0.1)
-    throw new Error(`Classes mixed at the green: ${((100 * seen.mixed) / seen.open).toFixed(0)} % of the pairs`);
 }
 /** Contact between cars: only close together and under green, more with a bold driver, in the rain and at night. */
 function checkContact() {

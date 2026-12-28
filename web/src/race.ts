@@ -31,7 +31,6 @@ import {
   SC_CATCH,
   SC_FINAL,
   SC_OPEN,
-  SC_SPLIT,
   SHORT_AGAIN,
   SHORT_START,
   SPLASH,
@@ -831,19 +830,6 @@ function globalEvents(R: Race, prev: number, H: Host) {
   }
 }
 /** Moves the race on by dt seconds (at most ~10); at 12 h it sets `done`, with the Bronze penalty applied. */
-/** Before the green the classes sort themselves out behind the safety car: GTP, LMP2, GTD PRO and GTD. */
-const splitting = (R: Race) => {
-  const q = cautionNow(R);
-  return !!q && q.length > 2 && R.t > q[1] - SC_SPLIT;
-};
-const rank = (c: Car) => Object.keys(CLASSES).indexOf(c.cls);
-/** That a car is then going by slower ones that were ahead of it in the queue. */
-export const sorting = (R: Race, c: Car) =>
-  splitting(R) &&
-  R.sc != null &&
-  R.cars.some(
-    o => !o.dnf && !o.pit && !o.wave && rank(o) > rank(c) && behind(R, o) < behind(R, c) && behind(R, c) < 0.5
-  );
 /** How much of a stretch of `go` laps from where a car is lies under local yellow flags. */
 const flags = (R: Race, c: Car, go: number) =>
   R.local
@@ -893,12 +879,8 @@ export function stepRace(R: Race, dt: number, H: Host) {
   // racing, a car that catches a rival of its class needs a lap with some luck to pass it: the leaders move first
   const from = sc ? [] : R.cars.filter(c => !c.dnf && !c.pit).map(c => ({c, at: c.dist, d0: totalOf(c)})),
     front: Record<string, {c: Car; d0: number; go: number}> = {}; // the last car moved of each class
-  // before the green the classes sort themselves out: the faster ones go by, the others drop back
-  const split = splitting(R);
   for (const c of [...R.cars].sort(
-    sc
-      ? (a, b) => (split ? rank(a) - rank(b) : 0) || behind(R, a) - behind(R, b)
-      : (a, b) => totalOf(b) - totalOf(a) || a.num - b.num
+    sc ? (a, b) => behind(R, a) - behind(R, b) : (a, b) => totalOf(b) - totalOf(a) || a.num - b.num
   )) {
     if (c.dnf) continue;
     // standing still first (pits, then a spin); what is left of the step is driven, so long steps cost no extra time

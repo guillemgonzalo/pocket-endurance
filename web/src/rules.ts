@@ -154,7 +154,6 @@ export const TYRE_LIFE = 45, // laps of a set of slicks with the Balanced preset
   SC_WAVE = 240, // seconds from the start until the lapped cars ahead of their class leader are waved round
   SC_OPEN = [300, 520, 740], // and until the pits open: a lap for GTP and LMP2, one for the GT cars, then for all
   SC_FINAL = 750, // and until the last wave-by; all this only in a standard yellow (IMSA 46.3)
-  SC_SPLIT = 150, // seconds before the green when the classes sort themselves out: GTP, LMP2, GTD PRO, GTD
   SHORT_START = 1800, // a yellow this soon after the start is a short one: pits closed until the green
   SHORT_AGAIN = 900, // also the first one this soon after a restart
   NO_STANDARD = 1800, // and all of them this close to the flag

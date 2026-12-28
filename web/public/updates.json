@@ -1,4 +1,5 @@
 [
+  {"v": "2026-12-28.15", "changes": ["Behind the safety car the queue stays in single file to the green: the classes no longer pass each other in the last minutes, which sent cars into the dirt and into each other"]},
   {"v": "2026-12-28.14", "changes": ["Collisions have weight: the car that is hit is pushed on and turned, the one that hits slows down, and both slide apart", "Nobody stops dead in an accident any more: cars slide to a stop, scrape along the wall and those behind steer round them", "A car put out by a crash stays where the crash leaves it"]},
   {"v": "2026-12-28.13", "changes": ["Yellow headlights on every car, always on: they dazzle from ahead, and at night and in the rain they light the track, the walls and the cars in front", "Sharper shadows on the circuit and the city map (Options → Shadows)", "Smoother circuit: trees out of view are no longer drawn"]},
   {"v": "2026-12-28.10", "changes": ["At night the light comes from the lamps: over the crews and the garages in the pits, with no more glowing haze at wheel height", "New floodlights at the corners and at the pit entry and exit; the straights stay dark"]},

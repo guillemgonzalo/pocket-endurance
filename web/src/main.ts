@@ -616,6 +616,7 @@ window.PE = {
   aimTV,
   cam,
   placeCars,
+  step,
   VIS,
   PANELS,
   FLOODS,

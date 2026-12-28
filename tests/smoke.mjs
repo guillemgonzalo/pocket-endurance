@@ -1210,6 +1210,44 @@ function pileup() {
   return bad;
 }
 
+/** The end of a full course yellow, on the race engine: the queue runs to the green in file,
+    with nobody on the grass and next to no contact. */
+async function lastYellow() {
+  const {cars, R, placeCars, VIS, step} = window.PE,
+    n = TERRAIN.loop.length / 2,
+    {edge} = TERRAIN,
+    dt = 1 / 30;
+  window.requestAnimationFrame = () => 0; // the game's own clock stands still meanwhile
+  Object.assign(R, {t: 1, rain: [], warns: []});
+  while (R.t < 5000) {
+    step(5);
+    Object.assign(R, {caut: [], local: []});
+  }
+  const from = R.t;
+  R.caut = [[from, from + 1100, 0]];
+  R.sc = Math.max(...R.cars.filter(c => !c.dnf).map(c => c.laps + c.dist));
+  while (R.t < from + 860) step(1); // everybody is back from the pits
+  VIS.clear();
+  let off = 0,
+    knocks = 0;
+  while (R.t < from + 1095) {
+    step(dt);
+    placeCars(dt);
+    if (R.t < from + 875) continue; // they settle down first
+    for (const {c} of cars) {
+      const v = VIS.get(c);
+      if (!v || v.lane || c.dnf || c.pit || v.slip) continue;
+      const i = Math.floor(v.a) % n;
+      if (Math.max(edge[2 * i] - v.lat, v.lat - edge[2 * i + 1]) > 1.2) off += dt;
+      if (v.knock) knocks++;
+    }
+  }
+  return [
+    off > 1 && `under a full course yellow cars spend ${off.toFixed(1)} s on the grass`,
+    knocks > 30 && `cars in the queue run into each other: ${knocks} frames`
+  ].filter(Boolean);
+}
+
 /** At night the lamps light the track at the corners and the floor of the pits, not the straights. */
 async function lampLight() {
   const {R, FLOODS, pits, cam, cars, renderer} = window.PE,
@@ -1464,6 +1502,7 @@ const inRace = (test, arg) => async pg => {
   litter = inRace(debris),
   touches = inRace(contacts),
   pile = inRace(pileup),
+  queue = inRace(lastYellow),
   flags = inRace(flagPanels),
   calm = inRace(localYellow),
   lamps = inRace(lampLight),
@@ -1486,6 +1525,7 @@ try {
       litter,
       touches,
       pile,
+      queue,
       flags,
       calm,
       lamps,
