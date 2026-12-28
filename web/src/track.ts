@@ -9,6 +9,7 @@ import {FORM, makeCars, type Car} from './sim';
 import LINE_DATA from './line.json';
 import {MASS, bodyY, ride, still, type Ride, type Shape} from './springs';
 import {bits, mud, smoke, strips} from './dust';
+import {hurt, smears, swing, wreckage, type Blow, type Hurt} from './damage';
 import {sparks} from './sparks';
 import {CLEAR, dice, drive, kerbRoom, put, wrap, type Body, type Driver, type Way} from './drive';
 /* ================= 3D: circuit ================= */
@@ -1323,6 +1324,7 @@ const SPARKS = sparks();
 track.add(SPARKS.mesh);
 const MUD = mud(),
   BITS = bits(),
+  SMEARS = smears(),
   CLOUDS = smoke(), // of tyres and of dry earth
   MARKS = strips(1, 3600, 0.15), // dirt: a couple of dozen wheels clean it
   SKIDS = strips(20, 3600, 0.015), // rubber left by tyres that lock, slide, scrub or spin: it sticks much longer
@@ -1332,7 +1334,7 @@ const MUD = mud(),
     g: [0x9a8c62, 0x3d3420].map(c => new THREE.Color(c)), // dry earth and grass, and mud
     d: [0xb9a377, 0x4a3d26].map(c => new THREE.Color(c))
   };
-track.add(MUD.mesh, BITS.mesh, CLOUDS.mesh, ...MARKS.meshes.map(paint));
+track.add(MUD.mesh, BITS.mesh, SMEARS.mesh, CLOUDS.mesh, ...MARKS.meshes.map(paint));
 for (const mesh of SKIDS.meshes) {
   track.add(paint(mesh));
   mesh.name = 'skids';
@@ -1442,14 +1444,17 @@ function rideCars(dt: number) {
   const lit = Math.min(1, (sun.intensity + hemi.intensity) / 1.65);
   MUD.move(dt, lit);
   BITS.move(dt, ROAD_Y);
+  WRECK.move(dt, ROAD_Y);
   CLOUDS.move(dt, lit);
   MARKS.move(dt);
   SKIDS.move(R && rainAt(R, R.t) ? dt * 4 : dt); // the rain washes them off sooner
-  for (const {g, c, w} of carObjs) {
-    const file = chassisOf(c).file,
+  for (const o of carObjs) {
+    const {g, c, w} = o,
+      file = chassisOf(c).file,
       v = VIS.get(c),
       s = SHAPE[file];
     if (!w || !s) continue;
+    damage(g, c, w.m, v, dt);
     if (!v) {
       pose(w.m, file, still());
       continue;
@@ -1719,6 +1724,9 @@ type Seen = Body & {
   ready?: boolean; // standing in its stall: it may spin its wheels when it goes
   hard?: string; // braking or cornering hard, last frame
   skid?: {on: number[]; dark: number; left: number; lock?: boolean; burn?: boolean}; // the wheels leaving rubber, for `left` s more
+  hurt?: boolean; // the crash under way has already dented it
+  rub1?: number; // how much it has scraped since the last scratch
+  wall?: number; // and units along the wall since the last mark on it
   broke?: boolean; // its crash has already thrown its bits
   heat?: number; // of tyres that slide, 0..1: how much they smoke
   rub?: ({x: number; z: number} | undefined)[]; // where each of them left the last bit
@@ -1871,6 +1879,102 @@ const SOOT = new THREE.Color(0.35, 0.35, 0.37),
   CARBON = new THREE.Color(0x1d2026);
 /** A car that has retired stands by the track until the safety car it brought out leaves; then, in its garage. */
 const stranded = (c: Car) => !!R && !R.done && R.caut.some(([a, b]) => c.stopped >= a && c.stopped < b && R!.t < b);
+/** The blows a car takes on the track, and what it looks like after them. */
+function damage(g: THREE.Group, c: Car, m: THREE.Object3D, v: Seen | undefined, dt: number) {
+  const now = (c.blows ??= []) as Blow[],
+    s = v?.slip,
+    near = g.position.distanceTo(cam.position) < 200,
+    h = -g.rotation.y,
+    [x, z] = [Math.cos(h), Math.sin(h)],
+    round = (l: number[]) => l.map(q => Math.round(q * 100) / 100),
+    // the same place takes it again, or a new one; a few are enough to wreck a car
+    blow = (l: number[]) => {
+      const old = now.find(o => o[3] === l[3] && Math.hypot(o[0] - l[0], o[1] - l[1]) < 0.4);
+      if (old) old[2] = Math.min(1.5, Math.round((old[2] + l[2]) * 100) / 100);
+      else if (now.length < 14) now.push(round(l));
+    };
+  if (v && !v.lane) {
+    const turned = wrap(v.h + v.yaw - onTrack(v.a, 0).h, 2 * Math.PI);
+    if (s?.kind === 'crash' && s.hit && !v.hurt) {
+      const end = s.side * turned; // which end goes in first
+      blow([end > 0.08 ? -2.1 : end < -0.08 ? 2.1 : -0.6, -s.side * 0.9, c.damage || 0.6, 0]);
+    }
+    v.hurt = !!s?.hit;
+    if (v.knock) {
+      const [on, side, hard] = v.knock;
+      blow([Math.max(-2.2, Math.min(2.2, -on * 0.8)), Math.max(-0.92, Math.min(0.92, -side * 0.8)), hard, 2]);
+      if (near)
+        SPARKS.add(
+          Math.ceil(hard * 20),
+          g.position.x + x * on * 0.5 - z * side * 0.5,
+          ROAD_Y + 0.25,
+          g.position.z + z * on * 0.5 + x * side * 0.5,
+          x * v.v,
+          z * v.v
+        );
+    }
+    if (v.rubs && v.v > 3 && dt > 0) {
+      // little by little: its looks change a few times, not on every frame
+      v.rub1 = (v.rub1 ?? 0) + dt * 0.35;
+      if (v.rub1 > 0.12) {
+        blow([0, -v.rubs * 0.9, 0.12, 1]);
+        v.rub1 = 0;
+      }
+      const side = v.rubs * 0.62,
+        [px, pz] = [g.position.x - z * side, g.position.z + x * side];
+      v.wall = (v.wall ?? 0) + v.v * dt;
+      if (v.wall > 0.7) {
+        const out = v.rubs * 0.05;
+        SMEARS.add(
+          px - z * out,
+          ROAD_Y + 0.2 + Math.random() * 0.15,
+          pz + x * out,
+          h,
+          v.wall,
+          Math.random() < 0.3 ? bodyOf(c).color : CARBON
+        );
+        v.wall = 0;
+      }
+      if (near) {
+        const on = (Math.random() - 0.5) * 2.4;
+        SPARKS.add(
+          1 + Math.floor(Math.random() * 3),
+          px + x * on,
+          ROAD_Y + 0.15 + Math.random() * 0.3,
+          pz + z * on,
+          x * v.v,
+          z * v.v
+        );
+        if (Math.random() < dt * 14)
+          CLOUDS.add(px, ROAD_Y + 0.1, pz, x * v.v * 0.5, z * v.v * 0.5, 0.15, SMOKE, true, dt);
+      }
+    }
+  }
+  // hit while the page was closed: nobody saw where
+  if (c.crash && c.damage && !now.some(o => !o[3]) && s?.kind !== 'crash')
+    blow([dice(c.num, 1) < 0.7 ? -2.1 : 2.1, dice(c.num, c.laps) < 0.5 ? 0.9 : -0.9, c.damage, 0]);
+  // mended in its stall, not on the way there
+  if (!now.length && v?.lane && !v.ready && m.userData.hurt) return;
+  const fresh = !v || v.was < 0;
+  for (const {group, high, at} of hurt(m, MODEL[chassisOf(c).file], now, bodyOf(c))) {
+    if (fresh || !near) continue;
+    const o = new THREE.Group();
+    o.add(group);
+    m.updateWorldMatrix(true, false);
+    m.localToWorld(o.position.fromArray(at));
+    m.matrixWorld.decompose(new THREE.Vector3(), group.quaternion, group.scale);
+    WRECK.add(o, new THREE.Vector3(x * v!.v * 0.5, 0, z * v!.v * 0.5), high / M_UNIT);
+  }
+  const hurts = m.userData.hurt as Hurt | undefined;
+  if (!hurts || !near) return;
+  const speed = v ? (v.lane ? v.du : v.v) : 0;
+  swing(hurts, speed * M_UNIT, performance.now() / 1000, dt);
+  for (const p of hurts.hang) {
+    if (speed < 8 || !/bumper|nose|tail/.test(p.name) || Math.random() > dt * 25) continue;
+    const at = p.group.localToWorld(p.far.clone());
+    SPARKS.add(2, at.x, ROAD_Y + 0.05, at.z, x * speed, z * speed);
+  }
+}
 /** What a crash and a broken engine leave behind: bits, dust and dark smoke. */
 function wreck(v: Seen, c: Car, g: THREE.Group, dt: number) {
   const s = v.slip,
@@ -1878,7 +1982,7 @@ function wreck(v: Seen, c: Car, g: THREE.Group, dt: number) {
     [x, z] = [Math.cos(h), Math.sin(h)],
     p = g.position;
   if (!s || p.distanceTo(cam.position) > 200) return;
-  if (s.hit && !v.broke) {
+  if (s.kind === 'crash' && s.hit && !v.broke) {
     const out = onTrack(v.a, 0).h,
       [ox, oz] = [-Math.sin(out) * s.side, Math.cos(out) * s.side]; // towards the wall
     BITS.add(14, p.x + ox * 0.7, ROAD_Y, p.z + oz * 0.7, x * s.hit * 0.6, z * s.hit * 0.6, bodyOf(c).color, CARBON);
@@ -1892,8 +1996,28 @@ function wreck(v: Seen, c: Car, g: THREE.Group, dt: number) {
     if (heat > 0.05) CLOUDS.add(p.x - x, ROAD_Y + 0.4, p.z - z, x * v.v, z * v.v, heat, SOOT, false, dt);
   }
 }
+/** Units free past the edge at each point and side, to the face of the wall as it is drawn plus half a tyre wall: that
+ *  is what drive.ts takes off. VERGE.room goes to the middle of it, and concrete is much thinner than tyres. */
+const FREE_TO = VERGE.room.map((room, j) => {
+  if (room >= 12) return room;
+  const [i, side] = [j >> 1, j % 2 ? 1 : -1],
+    n = NOR[i],
+    lat = EDGE[i][j % 2] + side * room,
+    [x, z] = [PTS[i].x + n.x * lat, PTS[i].z + n.z * lat];
+  let best = 1,
+    thick = 0;
+  for (const [kind, r] of TER.barriers as [number, number[]][])
+    for (let k = 0; k + 3 < r.length; k += 2) {
+      const [dx, dz] = [r[k + 2] - r[k], r[k + 3] - r[k + 1]],
+        t = Math.max(0, Math.min(1, ((x - r[k]) * dx + (z - r[k + 1]) * dz) / (dx * dx + dz * dz || 1))),
+        far = Math.hypot(x - r[k] - dx * t, z - r[k + 1] - dz * t);
+      if (far < best) [best, thick] = [far, kind === 1 ? 0.8 : 0.25];
+    }
+  return room + (0.8 - thick) / M_UNIT;
+});
 const COURSE = {
-  room: (a: number, side: number) => VERGE.room[2 * (Math.floor(a + N) % N) + (side < 0 ? 0 : 1)],
+  junk: [] as {a: number; lat: number}[],
+  room: (a: number, side: number) => FREE_TO[2 * (Math.floor(a + N) % N) + (side < 0 ? 0 : 1)],
   // two wheels off cost little, all four a lot
   loose: (a: number, lat: number, h: number) => {
     const off = h - onTrack((a + N) % N, 0).h,
@@ -1928,6 +2052,19 @@ function homeward(c: Car, v: Seen, box: number): Car {
     return Object.assign(e, {in: true, dist: 99});
   const laps = c.dist + Math.max(0, over - c.pit) / COOL;
   return Object.assign(e, laps < 1 ? {dist: laps} : {dist: laps - 1, in: laps - 1 >= PIT_IN});
+}
+/** Parts of cars lying about, until the safety car goes in. */
+export const WRECK = wreckage(track);
+/** The race and the flag on the last frame. */
+const SWEPT = {R: null as unknown, yellow: false};
+/** The point of the lap and the lateral place of a spot of the ground. */
+function trackAt(x: number, z: number) {
+  let [a, best] = [0, Infinity];
+  for (let i = 0; i < N; i++) {
+    const far = (PTS[i].x - x) ** 2 + (PTS[i].z - z) ** 2;
+    if (far < best) [a, best] = [i, far];
+  }
+  return {a, lat: (x - PTS[a].x) * NOR[a].x + (z - PTS[a].z) * NOR[a].z};
 }
 function putCars(dt: number) {
   let me: {x: number; z: number; h: number} | null = null;
@@ -2046,13 +2183,14 @@ function putCars(dt: number) {
     if (oops) {
       // a corner where nobody else is off
       const crash = c.crash && c.hold < 40,
-        all = crash ? WALLS : WIDE,
+        all = crash || (dice(c.num, c.laps) >= 0.55 && dice(c.num, c.laps) < 0.75) ? WALLS : WIDE,
         free = all.filter(w => ![...VIS.values()].some(o => o.slip && Math.abs(o.slip.at - w.at) < 30)),
         pick = (free.length ? free : all)[(c.num * 7 + c.laps * 3) % (free.length || all.length)],
         {at, side} = pick,
         room = 'room' in pick ? (pick as {room: number}).room : 7.5,
         stage = c.hold > 40 ? 'limp' : yellow && !crash ? 'pay' : 'soon',
-        kind = crash ? 'crash' : dice(c.num, c.laps) < 0.6 ? 'spin' : undefined;
+        luck = dice(c.num, c.laps),
+        kind = crash ? 'crash' : luck < 0.55 ? 'spin' : luck < 0.75 ? 'graze' : undefined;
       v.slip = {stage, kind, at, side, far: Math.min(5.5, room - CLEAR), t: 0};
     }
     run.push(d);
@@ -2099,7 +2237,26 @@ function putCars(dt: number) {
     if (v.du > 1 && dt > 0) v.k = wrap(w.h + g.rotation.y, 2 * Math.PI) / (v.du * dt); // the wheel, for when it is back on track
     show(c, g, w);
   }
+  // the marshals clear the track before the safety car goes in
+  if (SWEPT.R !== R || (SWEPT.yellow && !yellow)) {
+    WRECK.clear();
+    BITS.clear();
+  }
+  Object.assign(SWEPT, {R, yellow});
+  const lying = WRECK.live.filter(l => !l.v.lengthSq());
+  COURSE.junk = lying.map(({o}) => (o.userData.at ??= trackAt(o.position.x, o.position.z)));
   drive(run, COURSE, R ? R.t : 0, dt);
+  // a car that runs over a part sends it flying
+  for (const {b, num} of run)
+    for (const l of lying) {
+      if (!l.o.userData.at) continue; // another one has just hit it
+      const {a, lat} = l.o.userData.at,
+        along = wrap(a - b.a, N) * STEP;
+      if (b.v < 4 || Math.abs(along) > 1.6 || Math.abs(lat - b.lat) > 0.8) continue;
+      l.v.set(Math.cos(b.h) * b.v * 0.6, 1.5 + 2 * dice(num, a), Math.sin(b.h) * b.v * 0.6);
+      l.turn.set(4, 6, 3);
+      l.o.userData.at = undefined;
+    }
   for (const {b, c, g} of run) show(c, g, {...onTrack(b.a, b.lat), h: b.h + b.yaw});
   return me;
 }

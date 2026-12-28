@@ -16,7 +16,10 @@ import {
   RAIN_LOSS,
   RAIN_WIN,
   RAT,
-  REPAIR,
+  COMES_OFF,
+  DAMAGE_PACE,
+  HANGS,
+  repairTime,
   SC_CATCH,
   SC_CLOSE,
   SC_GAP,
@@ -121,7 +124,8 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         comp: me ? tyresOf(cls)[tyresOf(cls).length >> 1] : tyresOf(cls)[Math.floor(r() * tyresOf(cls).length)], // slicks
         wets: false,
         holdWets: -1,
-        damage: false,
+        damage: 0, // how bad, 0..1
+        blows: [] as number[][], // where it is dented and scratched (damage.ts): only looks, written by the drawing
         dnf: false,
         stopped: -1, // race time it retired, -1 = not yet: it stands by the track until the safety car leaves
         crash: false, // its last mistake ended against a wall
@@ -317,7 +321,7 @@ function lapTime(R: Race, c: Car, H: Host) {
   if (c.wets && !rain) l *= 1.03;
   if (rain) l *= rainOf(d).pace;
   if (H.night(R.t)) l *= nightOf(d).pace;
-  if (c.damage) l *= 1.01;
+  l *= 1 + DAMAGE_PACE * c.damage;
   return l * c.noise;
 }
 /** Adds to the player's orders for stop n; an undefined field goes back to the team's choice. */
@@ -344,7 +348,7 @@ function autoStop(s: Car & {t: number}, o: Order) {
     driver = s.lineup.findIndex(d => d.r === 'Bronze');
   if (driver === s.driver && s.cont + stint * base > MAX_DRIVE) driver = (driver + 1) % 3; // the rules: a break is due
   // a fresh set goes on when it wins back the time it adds (none, while the car is refuelled for longer)
-  const work = (tyres: boolean) => workTime(pitJobs((s.fuel - fuel) / tank, tyres, driver !== s.driver, false)),
+  const work = (tyres: boolean) => workTime(pitJobs((s.fuel - fuel) / tank, tyres, driver !== s.driver, 0)),
     pays = s.tyre * TYRE_DEG * base * stint > work(true) - work(false),
     tyres = o.tyres === 'keep' ? '' : o.tyres || (worn || pays ? s.comp : ''); // '' = same set
   return {fuel, tyres, driver};
@@ -359,7 +363,7 @@ function doPit(R: Race, c: Car, H: Host) {
     tyres = !!d.tyres || wrong,
     repair = c.damage && (!c.me || (R.kit > 0 && !c.noFix)),
     change = d.driver !== c.driver;
-  const jobs = pitJobs(Math.min(1, (c.fuel - d.fuel) / tankOf(c)), tyres, change, repair);
+  const jobs = pitJobs(Math.min(1, (c.fuel - d.fuel) / tankOf(c)), tyres, change, repair ? c.damage : 0);
   c.pit = pitTime(yellowAt(R, R.t), jobs);
   if (rain && wrong && R.rain.some(([a]) => R.t >= a && R.t < a + 300)) c.pit += JAM;
   c.stop = {...jobs, t: c.pit};
@@ -370,7 +374,9 @@ function doPit(R: Race, c: Car, H: Host) {
     if (!wets && TYRES[d.tyres]) c.comp = d.tyres;
   }
   if (repair) {
-    c.damage = false;
+    c.damage = 0;
+    c.crash = false;
+    c.blows = [];
     if (c.me) R.kit--;
   }
   if (change) {
@@ -449,7 +455,7 @@ export function forecast(R: Race) {
     s.fuel += go * p.fuel;
     s.tyre += go * p.tyre;
     const d = autoStop(s, n === c.stint ? {...o, ...R.box} : o);
-    const pit = pitTime(false, pitJobs((s.fuel - d.fuel) / tank, !!d.tyres, d.driver !== s.driver, false));
+    const pit = pitTime(false, pitJobs((s.fuel - d.fuel) / tank, !!d.tyres, d.driver !== s.driver, 0));
     stops.push({n, lap, max: done + max, t: s.t, fuel: tank - d.fuel, tyres: d.tyres, driver: d.driver, pit, order: o});
     s.t += pit;
     s.fuel = d.fuel;
@@ -515,11 +521,11 @@ function onLap(R: Race, c: Car, H: Host) {
     c.hold += 8 + r() * 12;
     c.crash = r() < 0.1;
     if (c.crash) {
-      damageEvt(R, c, H, 'Driver error: hit a wall');
+      damageEvt(R, c, H, 'Driver error: hit a wall', 0.15 + 0.85 * r());
       caution(R, c, 'hit a wall', H);
-    } else if (c.me) H.log('Spin: you lose a few seconds.');
+    } else if (c.me) H.log('Driver error: you lose a few seconds.');
   }
-  if (c.preset === 'Speed' && r() < 0.0005) damageEvt(R, c, H, 'The bumps damage the suspension');
+  if (c.preset === 'Speed' && r() < 0.0005) damageEvt(R, c, H, 'The bumps damage the suspension', 0.45);
   if (c.tyre > lifeOf(c) && r() < 0.01) {
     c.hold += 90;
     c.tyre = 0;
@@ -575,22 +581,22 @@ function caution(R: Race, c: Car, what: string, H: Host) {
   R.sc = leadAt(R);
   note(R, H, `Safety car: ${c.me ? 'your car' : `#${c.num} (${c.cls})`} ${what}.`);
 }
-function damageEvt(R: Race, c: Car, H: Host, why: string) {
+function damageEvt(R: Race, c: Car, H: Host, why: string, hard: number) {
   const had = c.damage;
-  c.damage = true;
+  c.damage = Math.min(1, had + hard);
   if (!c.me || had) return;
   R.hits++;
   R.marks.push([R.t, why]);
   c.noFix = false;
-  const lap = CLASSES[c.cls].base * 0.01, // seconds a lap lost with the damage
+  const lap = CLASSES[c.cls].base * DAMAGE_PACE * c.damage, // seconds a lap lost with the damage
     all = Math.round(lapsTo(R, c) * lap),
-    fix = Math.round(REPAIR + Math.min(fuelLaps(c), lapsTo(R, c)) * lap);
+    fix = Math.round(repairTime(c.damage) + Math.min(fuelLaps(c), lapsTo(R, c)) * lap);
   if (!R.kit) return H.log(`${why}. No spares left: ${lap.toFixed(1)} s a lap slower to the flag.`);
   H.ask(
     'damage',
     {
       title: 'Car damage',
-      text: `${why}. The car is ${lap.toFixed(1)} s a lap slower. Repairs left: ${R.kit}.`,
+      text: `${why}. ${c.damage >= COMES_OFF ? 'Bodywork has come off' : c.damage >= HANGS ? 'Bodywork is hanging loose' : 'The bodywork is dented'}: the car is ${lap.toFixed(1)} s a lap slower. Repairs left: ${R.kit}.`,
       a: {t: 'Carry on to the flag', d: `No repair · lose about ${all} s by the end`, s: all},
       b: {t: 'Repair at the next stop', d: `Lose about ${fix} s in all · uses one repair`, s: fix}
     },
@@ -634,7 +640,7 @@ function globalEvents(R: Race, prev: number, H: Host) {
         H.log('The stop was near: the team calls the car in.');
         continue;
       }
-      const lane = pitTime(false, pitJobs(0, false, false, false)),
+      const lane = pitTime(false, pitJobs(0, false, false, 0)),
         last = lapsTo(R, c) <= tankOf(c), // a full tank now reaches the flag: no lap of it is wasted
         waste = last ? 0 : Math.round(lane * (1 - used)); // share of a normal stop thrown away
       H.ask(

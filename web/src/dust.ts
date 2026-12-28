@@ -210,6 +210,9 @@ export function bits(max = 150, lasts = 240) {
         });
       }
     },
+    clear() {
+      live.length = 0;
+    },
     move(dt: number, floor: number) {
       for (let i = live.length - 1; i >= 0; i--) if ((live[i].t += dt) > lasts) live.splice(i, 1);
       live.forEach(({p, v, turn, c, size, t}, i) => {

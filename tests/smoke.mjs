@@ -1023,7 +1023,11 @@ function crashes() {
         Object.assign(c, {dnf: true, stopped: R.t});
         R.caut = [[R.t, R.t + 90]];
       } else if (i % 5 === 1 && !seen.has(o) && !R.caut.length) {
-        Object.assign(c, {hold: 14, crash: i % 10 === 1});
+        Object.assign(c, {
+          hold: 14,
+          crash: i % 10 === 1,
+          damage: i % 10 === 1 ? [0.3, 0.6, 0.95][((i - 1) / 10) % 3] : 0
+        });
         seen.set(o, {crash: c.crash, turned: 0, hit: false, kind: ''});
       }
     });
@@ -1050,6 +1054,18 @@ function crashes() {
   if (!spins.length || spins.some(m => m.turned < 3)) bad.push(`${spins.length} spins, not all of them go round`);
   if (!hits.length || hits.some(m => !m.hit))
     bad.push(`${hits.filter(m => !m.hit).length} of ${hits.length} crashes miss the wall`);
+  // a light crash only dents the car, a harder one leaves a part hanging and the worst one tears it off
+  for (const [{c, w}, m] of seen) {
+    if (!m.crash) continue;
+    const {gone, hang} = w.m.userData.hurt ?? {},
+      n = gone && [[...gone], hang.map(h => h.name)].map(l => l.filter(p => !p.startsWith('mirror')).length),
+      ok = n && (c.damage < 0.5 ? !n[0] && !n[1] : c.damage < 0.75 ? !n[0] && n[1] : n[0]);
+    if (!ok)
+      bad.push(`a crash of ${c.damage} leaves ${n ? `${n[0]} parts off and ${n[1]} hanging` : 'no damage to see'}`);
+    Object.assign(c, {damage: 0, crash: false, blows: []});
+  }
+  placeCars(dt);
+  if ([...seen].some(([{w}, m]) => m.crash && w.m.userData.hurt)) bad.push('a repaired car still looks damaged');
   if (bits < 10) bad.push('no bits fly off in a crash');
   if (jump > 1) bad.push(`a car that retires jumps ${jump.toFixed(1)} units`);
   if (!(parked > 1)) bad.push(`a car that retires stands ${parked.toFixed(1)} units off the track`);
@@ -1067,6 +1083,43 @@ function crashes() {
   return bad;
 }
 
+/** A part of a car on the racing line: the others go round it, and it is gone when the safety car goes in. */
+function debris() {
+  const {cars, R, placeCars, VIS, WRECK} = window.PE,
+    base = {GTP: 108.5, LMP2: 111.5, 'GTD PRO': 122, GTD: 122},
+    dt = 1 / 60,
+    bad = [];
+  VIS.clear();
+  Object.assign(R, {t: 1000, caut: [], sc: null});
+  cars.forEach(({c}, i) =>
+    Object.assign(c, {pit: 0, hold: 0, stop: null, in: false, dnf: false, wave: false, dist: (i * 0.618) % 1})
+  );
+  const run = s => {
+    for (let i = 0; i < s * 60; i++) {
+      R.t += dt;
+      for (const {c} of cars) if ((c.dist += dt / base[c.cls]) >= 1) [c.dist, c.laps] = [c.dist - 1, c.laps + 1];
+      placeCars(dt);
+    }
+  };
+  run(20);
+  const {g} = cars[7],
+    part = g.clone(false),
+    away = part.position.clone().set(0, 0, 0);
+  run(2); // that car has gone by
+  WRECK.add(part, away, 0);
+  WRECK.live[0].v.set(0, 0, 0);
+  WRECK.live[0].turn.set(0, 0, 0);
+  const at = part.position.clone();
+  run(130);
+  if (part.position.distanceTo(at) > 0.01) bad.push('cars run over a part that lies on the track');
+  R.caut = [[R.t, R.t + 2]];
+  run(1);
+  if (!WRECK.live.length) bad.push('the parts are gone before the safety car goes in');
+  run(2);
+  if (WRECK.live.length) bad.push('parts stay on the track after the safety car');
+  return bad;
+}
+
 /** Cars that run wide after a mistake: a race of its own, green or under yellow. */
 const inRace = (test, arg) => async () => {
     const pg = await open(SAVE);
@@ -1080,18 +1133,29 @@ const inRace = (test, arg) => async () => {
   slipsYellow = inRace(mistakes, true),
   finish = inRace(home),
   solid = inRace(walls),
-  mishaps = inRace(crashes);
+  mishaps = inRace(crashes),
+  litter = inRace(debris);
 
 try {
   // each on its own page, all at once
   await Promise.all(
-    Object.entries({newGame, globe, city, cameras, weekend, slipsGreen, slipsYellow, finish, solid, mishaps}).map(
-      async ([name, part]) => {
-        const t = Date.now();
-        await part().catch(e => errs.push(`${name}: ${e.message}`)); // the others still get to finish
-        console.log(`${name} ${((Date.now() - t) / 1000).toFixed(1)} s`);
-      }
-    )
+    Object.entries({
+      newGame,
+      globe,
+      city,
+      cameras,
+      weekend,
+      slipsGreen,
+      slipsYellow,
+      finish,
+      solid,
+      mishaps,
+      litter
+    }).map(async ([name, part]) => {
+      const t = Date.now();
+      await part().catch(e => errs.push(`${name}: ${e.message}`)); // the others still get to finish
+      console.log(`${name} ${((Date.now() - t) / 1000).toFixed(1)} s`);
+    })
   );
 } finally {
   await b.close();
