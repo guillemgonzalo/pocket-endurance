@@ -1964,8 +1964,9 @@ function damage(g: THREE.Group, c: Car, m: THREE.Object3D, v: Seen | undefined, 
   if (v && !v.lane) {
     const turned = wrap(v.h + v.yaw - onTrack(v.a, 0).h, 2 * Math.PI);
     if (s?.kind === 'crash' && s.hit && !v.hurt) {
-      const end = s.side * turned; // which end goes in first
-      blow([end > 0.08 ? -2.1 : end < -0.08 ? 2.1 : -0.6, -s.side * 0.9, c.damage || 0.6, 0]);
+      const end = s.side * turned, // which end goes in first
+        [x, z, hard] = c.struck ?? [end > 0.08 ? -2.1 : end < -0.08 ? 2.1 : -0.6, -s.side * 0.9, c.damage || 0.6];
+      blow([x, z, hard ?? c.damage, 0]);
     }
     v.hurt = !!s?.hit;
     if (v.knock) {
@@ -2029,17 +2030,27 @@ function damage(g: THREE.Group, c: Car, m: THREE.Object3D, v: Seen | undefined, 
     blow([
       2.1 * hit.end,
       hit.num % 2 ? 0.6 : -0.6,
-      c.crash || !c.damage ? 0.4 : c.damage,
+      c.crash || !c.damage ? 0.4 : (c.struck?.[2] ?? c.damage),
       c.crash || !c.damage ? 2 : 0
     ]);
   }
   // hit while the page was closed: nobody saw where
   if (c.crash && c.damage && !now.some(o => !o[3]) && s?.kind !== 'crash')
-    blow([dice(c.num, 1) < 0.7 ? -2.1 : 2.1, dice(c.num, c.laps) < 0.5 ? 0.9 : -0.9, c.damage, 0]);
+    blow([
+      ...(c.struck?.slice(0, 2) ?? [dice(c.num, 1) < 0.7 ? -2.1 : 2.1, dice(c.num, c.laps) < 0.5 ? 0.9 : -0.9]),
+      c.struck?.[2] ?? c.damage,
+      0
+    ]);
   // mended in its stall, not on the way there
-  if (!now.length && v?.lane && !v.ready && m.userData.hurt) return;
+  if (v?.lane && !v.ready && m.userData.hurt) return;
+  // the engine already knows of a crash that is still to be seen
+  const yet =
+    v &&
+    !v.lane &&
+    (s ? s.stage === 'soon' || (s.kind === 'crash' && s.hit == null) : c.hold > 0 || (hit && !hit.seen));
+  if (c.me && yet) return;
   const fresh = !v || v.was < 0;
-  for (const {group, high, at} of hurt(m, MODEL[chassisOf(c).file], now, bodyOf(c))) {
+  for (const {group, high, at} of hurt(m, MODEL[chassisOf(c).file], now, bodyOf(c), c.me ? c.parts : undefined)) {
     if (fresh || !near) continue;
     const o = new THREE.Group();
     o.add(group);
@@ -2277,7 +2288,7 @@ function putCars(dt: number) {
       // the crash that puts it out: into the next wall, and there it stays
       const far = ({at}: {at: number}) => ((at - v!.a) * STEP - 40 + 2 * N * STEP) % (N * STEP),
         {at, side} = WALLS.reduce((m, w) => (far(w) < far(m) ? w : m));
-      v.slip = {stage: 'soon', kind: 'crash', out: true, at, side, far: 5.5, t: 0};
+      v.slip = {stage: 'soon', kind: 'crash', out: true, at, side, far: 5.5, t: 0, tail: (c.struck?.[0] ?? -1) > 0};
     } else if (dead && v.slip?.kind !== 'dead' && !v.slip?.out) {
       // the next place with room off the track where nobody stands; after a while away, it is already there
       const taken = [...VIS.values()].filter(o => o.slip?.kind === 'dead').map(o => o.slip!.at),
@@ -2312,7 +2323,15 @@ function putCars(dt: number) {
         stage = c.hold > 40 ? 'limp' : yellow && !crash ? 'pay' : 'soon',
         luck = dice(c.num, c.laps),
         kind = crash ? 'crash' : luck < 0.55 || c.touch?.off ? 'spin' : luck < 0.75 ? 'graze' : undefined;
-      v.slip = {stage, kind, at, side, far: Math.min(5.5, room - CLEAR), t: 0};
+      v.slip = {
+        stage,
+        kind,
+        at,
+        side,
+        far: Math.min(5.5, room - CLEAR),
+        t: 0,
+        tail: crash && (c.struck?.[0] ?? -1) > 0
+      };
     }
     run.push(d);
   });

@@ -597,6 +597,21 @@ button:focus-visible,
   color: var(--amber);
 }
 /* pit wall: the orders of the open stop */
+.topview {
+  display: block;
+  width: 100%;
+  aspect-ratio: 530 / 230;
+  margin: 6px 0;
+}
+.topview [data-fix] {
+  cursor: pointer;
+}
+.dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+}
 .ord {
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);

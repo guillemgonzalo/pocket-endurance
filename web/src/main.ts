@@ -56,8 +56,10 @@ import {
   shade,
   MARKS,
   lineOf,
-  arcAt
+  arcAt,
+  MODEL
 } from './track';
+import {chassisOf, partsOf, spread} from './rules';
 import {FLOODS, lightUp, yours} from './crowd';
 import {drawBeams, glare, setLamps} from './lamps';
 import {PANELS, flagLights} from './lights';
@@ -609,6 +611,10 @@ buildCars();
 renderAll();
 requestAnimationFrame(frame);
 window.PE = {
+  partsOf,
+  spread,
+  chassisOf,
+  MODEL,
   G,
   save,
   VC,
