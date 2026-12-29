@@ -402,7 +402,8 @@ export const ENGINES: Record<string, EngineSpec> = {
       gain: 2.7
     }
   },
-  // Ferrari 296 GT3: 3.0 V6 120° twin turbo, equal headers into one exhaust
+  // Ferrari 296 GT3: 3.0 V6 120° twin turbo. One bank is heard more than the other, so half the firing note is nearly as
+  // loud as the note itself: fitted to levels (orders 0.5 to 20, from 5,000 to 8,000 rpm) measured from behind the car
   gt3_5: {
     name: 'Cavallo C6 GT',
     idle: 1250,
@@ -418,24 +419,32 @@ export const ENGINES: Record<string, EngineSpec> = {
       ring: 640,
       shift: 'electric'
     },
-    place: {exhaust: 'rear', engine: 95, box: 150, intake: [50, 13, 5.9], cabin: 0.9},
+    place: {exhaust: 'rear', engine: 95, box: 150, intake: [50, 30, 13], cabin: 0.9},
     voice: {
       ...gt,
       crackle: 0.7,
-      pulse: [0.09, 0.4],
-      pipe: [0.95, 2.6],
-      ring: [0.6, 0.35],
-      side: [0.97, 0.04],
+      pulse: [0.04, 1.004],
+      pipe: [1.283, 5.509],
+      ring: [0.079, 0.271],
+      side: [0.53, 0.558],
       uneven: 0.035,
-      rough: 0.035,
-      rasp: 0.75,
-      drive: 1.6,
-      hp: 270,
-      bright: 5200,
-      intake: [0.12, 900, 2100],
-      block: [7.5, 1200, 3400],
+      rough: 0.064,
+      rasp: 1.066,
+      drive: 0.707,
+      hp: 85.894,
+      bright: 4494.265,
+      intake: [0.055, 271.129, 1892.62],
+      block: [3.929, 725.146, 2151.931],
       turbo: 1.1,
-      gain: 0.66
+      runners: [
+        [1.538, 0.883],
+        [0.49, 0],
+        [1.038, 0.681],
+        [0.449, 0.2],
+        [1.359, 0.671],
+        [1.278, 0.37]
+      ],
+      gain: 1.85
     }
   }
 };
