@@ -1,33 +1,37 @@
 import {G, R, nightF, raceMs, save, sebHour, showroom, wkNow} from './save';
-import {TER, VIS, WRECK, cam, carObjs, groundUnder, groundY, partsHang, pitNow} from './track';
+import {TER, VIS, WRECK, cam, carObjs, groundUnder, groundY, partsHang, pitNow, sees} from './track';
+import {wallAhead} from './lamps';
 import {queue, raining} from './sim';
 import {tripLeg} from './data';
 import {yellowAt, type Car} from './race';
 import {chassisOf} from './rules';
 import {driving} from './dash';
-import {loadEngines, makeEngine} from './sound/engines';
+import {ENGINES, loadEngines, makeEngine} from './sound/engines';
 import {loadTrackside, makeCarNoise, makeRain, oneShot, type ShotName} from './sound/trackside';
 import {loadAmbience, makeAmbience, radio, ui, type AlertName, type UiName} from './sound/ambience';
 /* ================= sound: what is heard, from where the camera is. The sounds themselves are in sound/ ================= */
 const M = 1 / TER.scale, // one metre, in units
   VOICES = 8, // cars heard at once, the closest: the cost of 55 would show
   FAR = 450, // metres from where a car is not heard
-  NEAR = 7, // and up to where it is as loud as it gets
+  NEAR = 7, // where it is at its own level
+  CLOSE = 4, // and up to where it still grows
   AIR = 343, // m/s
+  WALL = 45, // metres from a car to a wall that still answers
   CUT = 40, // metres the camera jumps in a frame: another camera, not a move
   GROUPS = ['engines', 'track', 'ambience', 'interface'] as const;
 type Group = (typeof GROUPS)[number];
 /** Sound options (Options menu), this browser's. */
-export const SND: Record<Group, number> & {on: boolean} = {
+export const SND: Record<Group | 'master', number> & {on: boolean} = {
   on: true,
+  master: 1,
   engines: 0.8,
   track: 0.8,
   ambience: 0.6,
   interface: 0.6,
   ...JSON.parse(localStorage.getItem('pe-snd') || '{}')
 };
-export const SOUND_GROUPS = GROUPS;
-export function setSnd(k: Group | 'on', v: number | boolean) {
+export const SOUND_GROUPS = ['master', ...GROUPS] as const;
+export function setSnd(k: keyof typeof SND, v: number | boolean) {
   Object.assign(SND, {[k]: v});
   localStorage.setItem('pe-snd', JSON.stringify(SND));
   volumes();
@@ -36,7 +40,7 @@ type Base = {
   ctx: AudioContext;
   master: GainNode;
   world: GainNode; // all that comes from somewhere: it dips when the camera cuts
-  echo: GainNode; // into the echo of the open air
+  echo: Record<'engines' | 'track', GainNode>; // into the echo of the open air
   bus: Record<Group, GainNode>;
   beds: ReturnType<typeof makeAmbience>;
   rain: ReturnType<typeof makeRain>;
@@ -46,29 +50,28 @@ let S: Base | undefined;
 const slow = (p: AudioParam, v: number, s = 0.06) => p.setTargetAtTime(v, S!.ctx.currentTime, s);
 function volumes() {
   if (!S) return;
-  slow(S.master.gain, SND.on ? 1 : 0, 0.03);
+  slow(S.master.gain, SND.on ? SND.master ** 2 : 0, 0.03);
   for (const k of GROUPS) slow(S.bus[k].gain, SND[k] ** 2); // the ear hears the square as even steps
+  for (const k of ['engines', 'track'] as const) slow(S.echo[k].gain, SND[k] ** 2);
   wake();
 }
 const wake = () => (document.hidden || !SND.on ? S?.ctx.suspend() : S?.ctx.resume())?.catch(() => {});
-/** The open air answers: the ground and the walls at once, then a short tail that loses its highs. */
+/** The open air answers: what is close at once, then the stands and the trees far away, one by one and ever duller. The
+    walls beside each car are not here: each answers from its own place (bounce()). */
 function openAir(ctx: AudioContext) {
-  const n = Math.floor(ctx.sampleRate * 0.9),
+  const n = Math.floor(ctx.sampleRate * 1.8),
     b = ctx.createBuffer(2, n, ctx.sampleRate);
   for (let ch = 0; ch < 2; ch++) {
-    const d = b.getChannelData(ch);
+    const d = b.getChannelData(ch),
+      far = [0.11, 0.19, 0.31, 0.46, 0.68].map(t => t * (1 + 0.12 * Math.random())); // not the same in both ears
     let low = 0;
     for (let i = 0; i < n; i++) {
       const t = i / ctx.sampleRate;
-      low += (Math.random() * 2 - 1 - low) * Math.max(0.05, 0.5 - t);
-      d[i] = t < 0.012 ? 0 : low * Math.exp(-t * 7) * 0.5;
+      low += (Math.random() * 2 - 1 - low) * Math.max(0.04, 0.45 * Math.exp(-t * 2.5));
+      let v = t < 0.015 ? 0 : 0.6 * Math.exp(-t * 9) + 0.12 * Math.exp(-t * 2.6);
+      for (const f of far) if (t > f) v += 0.3 * Math.exp(-f * 2.2 - (t - f) * 45);
+      d[i] = low * v;
     }
-    for (const [t, v] of [
-      [0.013, 0.5],
-      [0.031, 0.3],
-      [0.067, 0.2]
-    ])
-      d[Math.floor((t + ch * 0.004) * ctx.sampleRate)] += v;
   }
   return b;
 }
@@ -97,7 +100,7 @@ function start() {
     ctx,
     master,
     world,
-    echo: gain(air),
+    echo: {engines: gain(air, 0), track: gain(air, 0)},
     bus: {engines: gain(world, 0), track: gain(world, 0), ambience: gain(master, 0), interface: gain(master, 0)},
     beds: makeAmbience(ctx),
     rain: makeRain(ctx),
@@ -117,47 +120,96 @@ for (const e of ['pointerdown', 'keydown']) addEventListener(e, start, {capture:
 document.addEventListener('visibilitychange', wake);
 
 /* ---- cars ---- */
-type Place = {input: GainNode; set(at: At, cut: boolean): void; end(): void};
-type At = {d: number; pan: number};
-/** Where something is from the camera: metres away, −1 left … 1 right. A TV camera's zoom brings the sound closer too. */
+type Place = {input: GainNode; set(at: At, cut: boolean, room: number, hidden: boolean): void; end(): void};
+type At = {d: number; way: [number, number, number]};
+/** Where something is from the camera: metres away, and which way (right, up, back). A TV camera's zoom changes nothing:
+    the camera stays where it is. */
 function hear(x: number, y: number, z: number): At {
   const e = cam.matrixWorldInverse.elements,
     X = e[0] * x + e[4] * y + e[8] * z + e[12],
     Y = e[1] * x + e[5] * y + e[9] * z + e[13],
     Z = e[2] * x + e[6] * y + e[10] * z + e[14],
     d = Math.hypot(X, Y, Z),
-    zoom = G.cam === 'tv' ? Math.min(1, Math.tan((cam.fov * Math.PI) / 360) / 0.52) ** 0.5 : 1;
-  return {d: (d / M) * Math.max(0.35, zoom), pan: (X / Math.max(d, 4 * M)) * 0.8};
+    near = Math.max(d, 4 * M); // closer than that it does not jump from ear to ear
+  return {d: d / M, way: [X / near, Y / near, Z / near - (1 - d / near)]};
 }
-/** The way through the air to the camera: later, quieter and duller with distance. The delay that changes is the Doppler. */
-function place(bus: AudioNode): Place {
-  const {ctx, echo} = S!,
+const loud = (d: number) => (d > FAR ? 0 : (NEAR / Math.max(CLOSE, d)) ** 0.9),
+  bright = (d: number) => Math.max(700, 20000 * Math.exp(-d / 130)),
+  put = (p: AudioParam, v: number, cut: boolean, s = 0.06) => {
+    const now = S!.ctx.currentTime;
+    if (cut) (p.cancelScheduledValues(now), p.setValueAtTime(v, now + 0.03));
+    else p.setTargetAtTime(v, now, s);
+  },
+  aim = (p: PannerNode, [x, y, z]: At['way'], cut: boolean) => {
+    put(p.positionX, x, cut);
+    put(p.positionY, y, cut);
+    put(p.positionZ, z, cut);
+  };
+/** From a place round the head, which looks the way the camera does; how loud is not its job. */
+function around(model: PanningModelType) {
+  return new PannerNode(S!.ctx, {panningModel: model, rolloffFactor: 0, positionZ: -1});
+}
+/** The way through the air to the camera: later, quieter and duller with distance. The delay that changes is the Doppler.
+    room: 0 in the open to 1 between walls; hidden: behind a building. */
+function place(group: 'engines' | 'track'): Place {
+  const {ctx, echo, bus} = S!,
     input = ctx.createGain(),
     late = ctx.createDelay(3),
     dull = ctx.createBiquadFilter(),
     gain = ctx.createGain(),
-    pan = ctx.createStereoPanner(),
+    head = around('HRTF'),
     wet = ctx.createGain();
   dull.type = 'lowpass';
   dull.Q.value = 0;
   gain.gain.value = 0;
-  input.connect(late).connect(dull).connect(gain).connect(pan).connect(bus);
-  gain.connect(wet).connect(echo);
+  input.connect(late).connect(dull).connect(gain).connect(head).connect(bus[group]);
+  gain.connect(wet).connect(echo[group]);
   return {
     input,
-    set({d, pan: side}, cut) {
-      const now = ctx.currentTime,
-        put = (p: AudioParam, v: number, s = 0.06) =>
-          cut ? (p.cancelScheduledValues(now), p.setValueAtTime(v, now + 0.03)) : p.setTargetAtTime(v, now, s);
-      put(late.delayTime, d / AIR, 0.08);
-      put(gain.gain, d > FAR ? 0 : (NEAR / Math.max(NEAR, d)) ** 0.9);
-      put(dull.frequency, Math.max(700, 20000 * Math.exp(-d / 130)));
-      put(pan.pan, side);
-      put(wet.gain, Math.min(0.9, 0.12 + d / 250));
+    set({d, way}, cut, room, hidden) {
+      put(late.delayTime, d / AIR, cut, 0.08);
+      put(gain.gain, loud(d) * (hidden ? 0.45 : 1), cut);
+      put(dull.frequency, hidden ? Math.min(900, bright(d)) : bright(d), cut, hidden ? 0.15 : 0.06);
+      aim(head, way, cut);
+      put(wet.gain, Math.min(1.2, (0.1 + d / 220) * (0.7 + 1.1 * room)), cut, 0.2);
     },
     end() {
       gain.gain.setTargetAtTime(0, ctx.currentTime, 0.04);
-      setTimeout(() => [input, late, dull, gain, pan, wet].forEach(n => n.disconnect()), 400);
+      setTimeout(() => [input, late, dull, gain, head, wet].forEach(n => n.disconnect()), 400);
+    }
+  };
+}
+/** What the wall on one side of a car gives back: the engine again, from behind the wall, as far as the way there and back. */
+function bounce(from: AudioNode) {
+  const {ctx, bus} = S!,
+    late = ctx.createDelay(3),
+    dull = ctx.createBiquadFilter(),
+    gain = ctx.createGain(),
+    head = around('equalpower');
+  dull.type = 'lowpass';
+  dull.Q.value = 0;
+  gain.gain.value = 0;
+  from.connect(late).connect(dull).connect(gain).connect(head).connect(bus.engines);
+  let was = Infinity, // metres to the wall
+    quiet = 0; // until when, for the wall to change
+  return {
+    /** wall: metres from the car to it, Infinity = none that the camera can hear. */
+    set(wall: number, at: At | null, cut: boolean) {
+      const now = ctx.currentTime,
+        other = Math.abs(wall - was) > 4 || (wall === Infinity) !== (was === Infinity);
+      was = wall;
+      // another wall: its delay is not a move, or the engine would whine
+      if (other && !cut) quiet = now + 0.12;
+      if (!at || (!cut && now < quiet)) return put(gain.gain, 0, cut, 0.03);
+      const jump = cut || now < quiet + 0.05;
+      put(late.delayTime, at.d / AIR, jump, 0.08);
+      put(dull.frequency, Math.min(5000, bright(at.d)), jump);
+      aim(head, at.way, jump);
+      put(gain.gain, 0.5 * loud(at.d) * (1 - wall / WALL), cut);
+    },
+    end() {
+      gain.gain.setTargetAtTime(0, ctx.currentTime, 0.04);
+      setTimeout(() => (from.disconnect(late), [late, dull, gain, head].forEach(n => n.disconnect())), 380);
     }
   };
 }
@@ -165,6 +217,10 @@ type Heard = {
   engine: ReturnType<typeof makeEngine>;
   noise: ReturnType<typeof makeCarNoise>;
   ways: Place[]; // of the engine and of the tyres
+  walls: ReturnType<typeof bounce>[]; // on its left and on its right
+  room: number; // 0 in the open to 1 between walls
+  hidden: boolean; // behind a building
+  side: number; // −1 from the left … 1 from the right
   gear: number;
   speed: number;
   push: number; // m/s²
@@ -177,6 +233,7 @@ function drop(c: Car) {
   const h = heard.get(c)!;
   heard.delete(c);
   h.fuel?.stop();
+  h.walls.forEach(w => w.end());
   h.ways.forEach(w => w.end());
   setTimeout(() => (h.engine.dispose(), h.noise.dispose()), 300);
 }
@@ -206,17 +263,46 @@ function crew(c: Car, h: Heard, stop: ReturnType<typeof pitNow>, dt: number) {
     past = (k: string, f: number) => k in h.f && h.f[k] < f && at[k] >= f;
   for (const [f, name] of TYRES) if (past('tyres', f)) shot(c, name, 0.4 + Math.random() * 0.4);
   if (past('fuel', 0.02)) {
-    shot(c, 'fuelon', 0.5);
+    shot(c, 'fuelon', 0.25);
     h.fuel = shot(c, 'fuel', 0.4);
   }
   if (h.fuel && !(at.fuel < 0.97)) {
     h.fuel.stop();
     h.fuel = undefined;
-    shot(c, 'fueloff', 0.5);
+    shot(c, 'fueloff', 0.25);
   }
   if (at.repair > 0 && at.repair < 1 && Math.random() < dt * 1.3)
     shot(c, Math.random() < 0.7 ? 'hammer' : 'tape', 0.3 + Math.random() * 0.5);
   h.f = at;
+}
+/** Puts a car in its place: the engine where its exhaust is, or its intake from ahead, the tyres under it, and the walls beside it that answer. */
+function surround(
+  h: Heard,
+  {position: p, rotation}: (typeof carObjs)[number]['g'],
+  key: string,
+  at: At,
+  cut: boolean,
+  dt: number
+) {
+  const [u, v] = [Math.cos(rotation.y), -Math.sin(rotation.y)], // ahead
+    [cx, cz] = [cam.position.x - p.x, cam.position.z - p.z],
+    front = 0.5 + (0.5 * (cx * u + cz * v)) / Math.max(1e-6, Math.hypot(cx, cz)), // the camera: 1 ahead of it, 0 behind
+    out = ((ENGINES[key].place.exhaust === 'rear' ? -2 : 0.3) * (1 - front) + 1.5 * front) * M, // from ahead, what breathes in
+    y = p.y + 0.4 * M;
+  if (cut || Math.random() < dt * 8) h.hidden = at.d > 15 && !sees(cam.position, p.x, p.z); // a few times a second is enough
+  let room = 0;
+  h.walls.forEach((b, i) => {
+    const [a, c] = i ? [-v, u] : [v, -u],
+      wall = wallAhead(p.x, p.z, a, c, WALL * M),
+      past = (cam.position.x - p.x) * a + (cam.position.z - p.z) * c > wall; // the camera is behind that wall
+    if (wall < Infinity) room += 0.5 * (1 - wall / (WALL * M));
+    if (wall === Infinity || past || h.hidden) b.set(Infinity, null, cut);
+    else b.set(wall / M, hear(p.x + 2 * wall * a, y, p.z + 2 * wall * c), cut);
+  });
+  h.room += (room - h.room) * (cut ? 1 : Math.min(1, dt * 5));
+  h.ways[0].set(hear(p.x + u * out, y, p.z + v * out), cut, h.room, h.hidden);
+  h.ways[1].set(at, cut, h.room, h.hidden);
+  h.side = at.way[0];
 }
 let parts = 0; // lying on the track
 function cars(dt: number, cut: boolean) {
@@ -241,13 +327,27 @@ function cars(dt: number, cut: boolean) {
     if (!h) {
       const engine = makeEngine(S!.ctx, key),
         noise = makeCarNoise(S!.ctx),
-        ways = [place(S!.bus.engines), place(S!.bus.track)];
+        ways = [place('engines'), place('track')],
+        walls = [bounce(ways[0].input), bounce(ways[0].input)];
       engine.node.connect(ways[0].input);
       noise.node.connect(ways[1].input);
-      h = {engine, noise, ways, gear: 1, speed, push: 0, hit: v.knocked?.t ?? -1, f: {}};
+      h = {
+        engine,
+        noise,
+        ways,
+        walls,
+        room: 0,
+        hidden: false,
+        side: 0,
+        gear: 1,
+        speed,
+        push: 0,
+        hit: v.knocked?.t ?? -1,
+        f: {}
+      };
       heard.set(c, h);
     }
-    h.ways.forEach(p => p.set(at, cut || fresh));
+    surround(h, g, key, at, cut || fresh, dt);
     const {gear, rpm, throttle, brake, stop, on} = driving(c, h, dt),
       // the camera round the car: 0 ahead of it, π behind
       dx = cam.position.x - g.position.x,
@@ -266,7 +366,7 @@ function cars(dt: number, cut: boolean) {
       angle: Math.abs(way),
       side: Math.sin(way) < 0 ? -1 : 1,
       distance: at.d,
-      inside: mine ? Math.max(0, 1 - at.d / 12) : 0
+      inside: mine ? Math.max(0, 1 - at.d / 3) : 0 // the camera behind the car is out of it
     });
     const hard = v.hard === 'turn' ? 0.35 : 0;
     h.noise.set({
@@ -398,5 +498,6 @@ export function frameSound(dt: number) {
 export const soundNow = () => ({
   state: S?.ctx.state,
   ready: S?.ready,
-  cars: [...heard].map(([c, h]) => ({num: c.num, gear: h.gear, speed: h.speed}))
+  level: S?.master.gain.value,
+  cars: [...heard].map(([c, h]) => ({num: c.num, gear: h.gear, speed: h.speed, room: h.room, hidden: h.hidden}))
 });

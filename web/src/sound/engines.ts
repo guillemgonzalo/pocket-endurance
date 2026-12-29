@@ -14,6 +14,8 @@ export type Voice = {
   side: [number, number];
   /** Difference between cylinders and from one cycle to the next, 0–1. */
   uneven: number;
+  /** Instead of a chance one: level and delay, ms, of the header of each cylinder, in the order they fire. */
+  runners?: [number, number][];
   rough: number;
   /** Turbulence, distortion, and corners of the exhaust, Hz. */
   rasp: number;
@@ -301,7 +303,8 @@ export const ENGINES: Record<string, EngineSpec> = {
       gain: 0.91
     }
   },
-  // Porsche 911 GT3 R (992): 4.2 flat six, naturally aspirated
+  // Porsche 911 GT3 R (992): 4.2 flat six, naturally aspirated. Its headers are all of a different length, so each cylinder
+  // sounds its own way: fitted to the harmonics (orders 0.5 to 20, from 6,000 to 8,000 rpm) of the real car at Imola
   gt3_2: {
     name: 'Falke 92 GT',
     idle: 1300,
@@ -317,23 +320,31 @@ export const ENGINES: Record<string, EngineSpec> = {
       ring: 560,
       shift: 'electric'
     },
-    place: {exhaust: 'rear', engine: 120, box: 115, intake: [20, 1.8, 1.5], cabin: 1},
+    place: {exhaust: 'rear', engine: 120, box: 115, intake: [20, 14, 1.5], cabin: 1},
     voice: {
       ...gt,
-      pulse: [0.07, 0.42],
-      pipe: [1.45, 3.4],
-      ring: [0.5, 0.42],
-      side: [0.92, 0.12],
+      pulse: [0.04, 0.701],
+      pipe: [3.78, 4.353],
+      ring: [0, 0.102],
+      side: [0.858, 0],
       uneven: 0.09,
-      rough: 0.05,
-      rasp: 1,
-      drive: 1.7,
-      hp: 240,
-      bright: 7500,
-      intake: [0.65, 520, 1450],
-      block: [5.3, 1080, 3500],
+      rough: 0.098,
+      rasp: 0.99,
+      drive: 0.613,
+      hp: 241.43,
+      bright: 6866.533,
+      intake: [0.097, 522.861, 1716.304],
+      block: [1.943, 799.188, 4399.685],
       turbo: 0,
-      gain: 0.56
+      runners: [
+        [0.903, 0.993],
+        [0.684, 0.174],
+        [0.942, 0.209],
+        [0.764, 0.165],
+        [0.76, 0.456],
+        [1.182, 0.126]
+      ],
+      gain: 1.8
     }
   },
   // Ford Mustang GT3: 5.4 V8 of the Coyote family, naturally aspirated; cross-plane like the Coyote

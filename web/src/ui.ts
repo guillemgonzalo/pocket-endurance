@@ -177,7 +177,7 @@ function renderMenu() {
       <button class="mb" id="mFps">${GFX.fps ? '☑' : '☐'} Show FPS <span class="js">(frames a second, top right)</span></button>
       <div class="grp" style="color:var(--amber)">SOUND</div>
       <button class="mb" id="mSound">${SND.on ? '☑' : '☐'} Sound</button>
-      ${SOUND_GROUPS.map(k => `<label class="vol"><span>${k[0].toUpperCase() + k.slice(1)}</span><input type="range" min="0" max="1" step="0.05" value="${SND[k]}" data-vol="${k}" ${SND.on ? '' : 'disabled'} /></label>`).join('')}`;
+      ${SOUND_GROUPS.map(k => `<label class="vol${k === 'master' ? '' : ' sub'}"><span>${k[0].toUpperCase() + k.slice(1)}</span><input type="range" min="0" max="1" step="0.05" value="${SND[k]}" data-vol="${k}" ${SND.on ? '' : 'disabled'} /></label>`).join('')}`;
   } else if (G.menu === 'credits') {
     h =
       top('Credits', true) +

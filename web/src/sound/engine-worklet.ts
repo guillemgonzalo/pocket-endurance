@@ -107,6 +107,7 @@ class Engine extends AudioWorkletProcessor {
   cut = 0; // s without spark (upshift, limiter)
   gate = 0; // s until the limiter changes its mind
   firing = true;
+  skip = false; // the pit limiter is on
   blip = 0;
   // cylinders: firing point in the cycle, pipe, level, delay of its runner (samples)
   cyl: {at: number; bank: number; amp: number; late: number}[];
@@ -123,6 +124,7 @@ class Engine extends AudioWorkletProcessor {
   // after the pipes
   h1 = 0;
   h2 = 0;
+  dc = 0;
   b1 = 0;
   b2 = 0;
   boost = 0;
@@ -145,11 +147,11 @@ class Engine extends AudioWorkletProcessor {
     let s = 1234567 + Math.round(o.limit * o.pipe[0]); // the same for all cars of a model
     const r = () => (s = Math.imul(s, 1664525) + 1013904223) / 2 ** 31;
     r();
-    this.cyl = o.fire.map(([deg, bank]) => ({
+    this.cyl = o.fire.map(([deg, bank], i) => ({
       at: deg / 720,
       bank,
-      amp: 1 + o.uneven * r(),
-      late: ms(0.35) * (1 + r()) * o.uneven * 4
+      amp: o.runners?.[i][0] ?? 1 + o.uneven * r(),
+      late: o.runners ? ms(o.runners[i][1]) : ms(0.35) * (1 + r()) * o.uneven * 4
     }));
     this.in1 = new Band(o.intake[1], 0.35);
     this.in2 = new Band(o.intake[2], 0.3);
@@ -176,6 +178,7 @@ class Engine extends AudioWorkletProcessor {
     // uneven at idle and with a closed throttle; steady when it pulls
     let a = c.amp * (1 + (this.white() + this.white()) * (o.rough + 0.16 * (1 - load) * (1 - rev * 0.5)));
     a *= (0.3 + 0.7 * load) * (0.45 + 0.55 * rev) * (1 + Math.max(0, 1.2 - (0.6 * this.rpm) / o.idle));
+    if (this.skip && Math.abs(this.white()) < 0.3) a *= 0.45;
     if (!this.firing || this.crank > 0 || sick) {
       a *= 0.12; // only air
       if (Math.abs(this.white()) < o.crackle * 0.12 && !this.crank) a = 0.9; // the fuel burns in the pipe
@@ -239,12 +242,14 @@ class Engine extends AudioWorkletProcessor {
     this.speed +=
       ((want / o.limit) * o.gears[Math.min(gear, o.gears.length) - 1] - this.speed) * (1 - Math.exp(-dt / 0.06));
     if (this.blip > 0) ((this.blip -= dt), (thr = Math.max(thr, 0.65)));
-    // the limiters cut the spark in bursts, one side of the revs and the other
+    // the one of the pits skips a cylinder here and there (fire()); the one of the revs cuts the spark in bursts
     const top = this.gear >= o.gears.length ? (o.top ?? o.limit) : o.limit;
-    if (limiter || (rpm > top * 1.004 && thr > 0.5)) {
+    this.skip = limiter;
+    if (limiter) ((this.firing = true), (this.gate = 0), (thr = Math.max(thr, 0.4)));
+    else if (rpm > top * 1.004 && thr > 0.5) {
       if ((this.gate -= dt) <= 0) {
         this.firing = !this.firing;
-        this.gate = (this.firing ? 0.026 : limiter ? 0.034 : 0.016) * (1 + 0.3 * this.white());
+        this.gate = (this.firing ? 0.026 : 0.016) * (1 + 0.3 * this.white());
       }
       thr = Math.max(thr, 0.55);
     } else ((this.firing = true), (this.gate = 0));
@@ -290,8 +295,9 @@ class Engine extends AudioWorkletProcessor {
       suck = 1 + (place.intake[1] - 1) * front ** 3;
     aim[0] = mix(deep(out) / deep(ref), 0.5, inside);
     aim[1] = mix(sharp(out) / sharp(ref), 0.16, inside);
-    aim[2] = mix(suck, place.intake[2], inside) * far(60);
-    aim[3] = mix(suck, place.intake[2] * 0.8, inside) * far(35);
+    // straight ahead the intake carries as far as the exhaust does behind
+    aim[2] = mix(suck, place.intake[2], inside) * far(60 + 400 * front ** 6);
+    aim[3] = mix(suck, place.intake[2] * 0.8, inside) * far(35 + 200 * front ** 6);
     aim[4] = mix(0.08 + 0.92 * face(place.engine) ** 6, 0.8, inside) * far(14);
     aim[5] = mix(0.016 * (0.5 + 0.5 * face(place.box) ** 2) * far(14), 0.1 * place.cabin, inside) * box.level;
     aim[6] = mix(0.4 + 1.3 * front, 1.6, inside) * far(18);
@@ -331,6 +337,7 @@ class Engine extends AudioWorkletProcessor {
       lp2 = pole(2600),
       hp = pole(o.hp),
       hp2 = pole(35),
+      still = pole(5),
       top = pole(9000),
       open = pole(o.bright * (0.25 + 0.75 * load) * (0.45 + 0.55 * rev)), // the wave steepens with load
       cross = pole(700),
@@ -468,7 +475,9 @@ class Engine extends AudioWorkletProcessor {
             this.air.run(z2) * hiss * (this.sigh > 0.05 ? 0.55 + 0.45 * Math.sin(this.flut) : 1)) *
           lev[6];
       }
-      out[i] = soft(y * alive);
+      y = soft(y * alive);
+      this.dc += still * (y - this.dc); // a lopsided wave pushes the speaker to one side
+      out[i] = y - this.dc;
     }
     for (let i = 0; i < ph.length; i++) if (ph[i] > 1e4) ph[i] %= TAU * 16;
     return true;

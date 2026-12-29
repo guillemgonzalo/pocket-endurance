@@ -15,7 +15,6 @@ export type AmbienceState = {
 // Loop length in seconds. The files hold the loop with 0.15 s of its own end before it and 0.25 s of its start after it,
 // so the padding that each browser's mp3 decoder adds only shifts the phase and never leaves a gap.
 const LOOPS = {
-  birds: 45,
   night: 23,
   frogs: 29,
   crowd: 22,
@@ -49,7 +48,7 @@ function load(ctx: BaseAudioContext, name: string): Promise<AudioBuffer | null> 
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x || 0));
 
-// Loudness of each bed (all the files are at -23 LUFS, the birds at -26)
+// Loudness of each bed (all the files are at -23 LUFS)
 function levels(p: AmbienceState): Partial<Record<Bed, number>> {
   const night = clamp(p.night),
     rain = clamp(p.rain),
@@ -60,7 +59,6 @@ function levels(p: AmbienceState): Partial<Record<Bed, number>> {
     case 'circuit': {
       const ground = 1 - 0.8 * high;
       return {
-        birds: 0.45 * (1 - night) * (1 - rain) * ground,
         night: 0.35 * night * (1 - 0.8 * rain) * ground,
         frogs: 0.22 * night * (1 - 0.4 * rain) * ground,
         crowd: (0.06 + 0.6 * near ** 1.5) * (1 - 0.5 * night) * (1 - 0.4 * rain),

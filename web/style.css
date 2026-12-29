@@ -1096,6 +1096,9 @@ button:focus-visible,
   min-height: 34px;
   padding: 0 10px;
 }
+.vol.sub {
+  padding-left: 26px;
+}
 .vol input {
   accent-color: var(--amber);
 }

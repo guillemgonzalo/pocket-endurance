@@ -1,4 +1,11 @@
 [
+  {"v": "2026-12-29.10", "changes": ["The pit speed limiter sounds softer: the engine skips a beat here and there instead of cutting in and out"]},
+  {"v": "2026-12-29.7", "changes": ["Refuelling is much quieter"]},
+  {"v": "2026-12-29.5", "changes": ["Chase and aerial cameras: turn to the nose of a car and you hear its intake, louder the closer you get"]},
+  {"v": "2026-12-29.4", "changes": ["The Falke 92 GT coming towards you: you now hear its engine breathe in"]},
+  {"v": "2026-12-29.3", "changes": ["The Falke 92 GT has a new engine sound, matched to a real flat six on track"]},
+  {"v": "2026-12-29.2", "changes": ["Sound comes from each car: ahead, behind or beside you, from its exhaust, and duller behind a building", "Engines echo off the walls they pass", "Zooming a TV camera no longer brings the sound closer", "Master volume in Options"]},
+  {"v": "2026-12-29.1", "changes": ["No more birdsong round the circuit"]},
   {"v": "2026-12-28.37", "changes": ["Your car's panel, bottom right in the race: revs with the red zone, gear, speed, brake and throttle, live"]},
   {"v": "2026-12-28.36", "changes": ["Cars stop the headlights of others: the light no longer comes out on the far side of the car in front"]},
   {"v": "2026-12-28.35", "changes": ["The far side of a wall stays dark when headlights shine on the near one"]},

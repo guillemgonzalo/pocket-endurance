@@ -101,7 +101,7 @@ export function oneShot(ctx: BaseAudioContext, name: ShotName, hard: number) {
       if (name === 'fuel') {
         src = loopSource(ctx, 'fuel', sound.buf, 1, at);
         node.gain.setValueAtTime(0, at);
-        node.gain.linearRampToValueAtTime(0.2 * 5 ** h, at + 0.25);
+        node.gain.linearRampToValueAtTime(0.05 * 5 ** h, at + 0.25); // a hose: under the crew and the engines
         src.connect(node);
       } else {
         const dull = ctx.createBiquadFilter();
