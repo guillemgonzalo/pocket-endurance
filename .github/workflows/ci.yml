@@ -1,4 +1,6 @@
 name: CI
+# A pull request always runs everything. A job that passes leaves a note on the Mac with the exact content it tested (git
+# tree); the push to main that follows the merge does not repeat it if the content is the same.
 
 on:
   push:
@@ -18,11 +20,23 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+      - name: Already tested in its pull request?
+        id: tested
+        run: |
+          note="$RUNNER_TOOL_CACHE/pe-tested/web-$(git rev-parse 'HEAD^{tree}')"
+          echo "note=$note" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -f "$note" ]; then
+            echo "Same content as $(cat "$note"): not repeated"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v5
+        if: steps.tested.outputs.skip != 'true'
         with:
           node-version: 22 # no npm cache: the Mac keeps its own, and fetching GitHub's can hang
       - run: npm ci
+        if: steps.tested.outputs.skip != 'true'
       - name: Prettier, types (tsc) and balance simulator, at once
+        if: steps.tested.outputs.skip != 'true'
         run: |
           npm run format:check & format=$!
           npm run check & types=$!
@@ -32,6 +46,14 @@ jobs:
           echo "exit codes: format $format, types $types, simulator $sim"
           [ "$format$types$sim" = 000 ]
         shell: bash {0}
+      - name: Note what has passed
+        if: steps.tested.outputs.skip != 'true'
+        run: |
+          mkdir -p "$(dirname "$NOTE")"
+          echo "$GITHUB_REF, run $GITHUB_RUN_ID" > "$NOTE"
+          find "$(dirname "$NOTE")" -type f -mtime +30 -delete
+        env:
+          NOTE: ${{ steps.tested.outputs.note }}
 
   game:
     name: Game starts without crashing (Chromium)
@@ -43,17 +65,38 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+      - name: Already tested in its pull request?
+        id: tested
+        run: |
+          note="$RUNNER_TOOL_CACHE/pe-tested/game-$(git rev-parse 'HEAD^{tree}')"
+          echo "note=$note" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -f "$note" ]; then
+            echo "Same content as $(cat "$note"): not repeated"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v5
+        if: steps.tested.outputs.skip != 'true'
         with:
           node-version: 22 # no npm cache: the Mac keeps its own, and fetching GitHub's can hang
       - run: npm ci
+        if: steps.tested.outputs.skip != 'true'
       - name: Install Chromium
+        if: steps.tested.outputs.skip != 'true'
         run: npx playwright install chromium
       - name: Smoke test
+        if: steps.tested.outputs.skip != 'true'
         run: npm run smoke -- test-results
       - name: Screenshots
-        if: always()
+        if: always() && steps.tested.outputs.skip != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: test-results/
+      - name: Note what has passed
+        if: steps.tested.outputs.skip != 'true'
+        run: |
+          mkdir -p "$(dirname "$NOTE")"
+          echo "$GITHUB_REF, run $GITHUB_RUN_ID" > "$NOTE"
+          find "$(dirname "$NOTE")" -type f -mtime +30 -delete
+        env:
+          NOTE: ${{ steps.tested.outputs.note }}
