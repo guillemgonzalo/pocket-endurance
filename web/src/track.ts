@@ -2467,6 +2467,13 @@ function putCars(dt: number) {
       // out of its stall only when nobody is coming; after a wait, into the first gap
       if (mine > 0.9 && v.u >= box - 0.3 && gap < 2 && gap > (far > 12 ? -5 : -16) && o.v.du > 3 && his < 0.4) want = 0;
     }
+    // the lane ends on the track: whoever has just left it is still ahead of this one
+    if (v.u > PLEN - 60)
+      for (const {b} of run) {
+        const gap = PLEN - v.u + wrap(b.a - ENDS.out.a, N) * STEP;
+        if (gap > 0 && gap < 60 && wrap(b.a - ENDS.out.a, N) > -1 && Math.abs(b.lat - ENDS.out.lat) < 2.5)
+          want = Math.min(want, Math.max(b.v * 0.8, 0) + Math.max(0, gap - PIT_GAP - b.v * 0.12) * 1.4);
+      }
     v.du += Math.max(-26 * dt, Math.min(9 * dt, want - v.du));
     v.u = Math.min(PLEN, v.u + Math.max(0, v.du) * dt);
     if (v.du < 0.1 && Math.abs(v.u - box) < 0.3) v.ready = true;

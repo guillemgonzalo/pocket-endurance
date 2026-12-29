@@ -410,8 +410,12 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     if (oops) v = Math.min(v, oops.v);
     for (const {o, gap, wish} of near) {
       // single file: a car it belongs behind goes first, even from alongside
-      if (calm && d.file === o.file && d.wave === o.wave && wish > 0 && gap > -2 * CAR)
-        v = Math.min(v, Math.max(pace * 0.4, o.b.v + (gap - CAR - b.v * 0.06) * 1.4));
+      if (calm && d.file === o.file && d.wave === o.wave && wish > 0 && gap > -2 * CAR) {
+        // still right in front of it, it lifts but does not brake: the other one has to get out from behind first
+        const least =
+          gap < 0 && Math.abs(o.b.lat - b.lat) < SIDE - 0.4 ? Math.max(pace * 0.4, o.b.v * 0.85) : pace * 0.4;
+        v = Math.min(v, Math.max(least, o.b.v + (gap - CAR - b.v * 0.06) * 1.4));
+      }
       // two cars side by side with a faster one behind: the one that belongs behind tucks in and leaves it room
       if (lapped && wish > 0 && Math.abs(gap) < CAR && !laps(o, d) && !laps(d, o))
         v = Math.min(v, Math.max(least, o.b.v * 0.96));
