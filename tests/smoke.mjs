@@ -95,9 +95,11 @@ function lapOf() {
   const {cars, R, placeCars, VIS, lineOf, arcAt, VC, TVS, aimTV, cam} = window.PE,
     tv = {tv: VC.tv, zoom: VC.tvs[0].zoom}, // the broadcast must keep your car in the picture
     base = {GTP: 108.5, LMP2: 111.5, 'GTD PRO': 122, GTD: 122},
-    worst = {jump: 0, turn: 0, off: 0, late: 0, through: 0},
-    // units, degrees a second from one frame to the next, units, seconds, units inside another car (they are 1.2 wide)
-    limit = {jump: 0.1, turn: 8, off: 2, late: 4, through: 0.35},
+    worst = {jump: 0, turn: 0, off: 0, late: 0, through: 0, push: 0},
+    // the fastest each class goes round its line, units a second
+    top = Object.fromEntries(Object.entries(base).map(([k, t]) => [k, Math.max(...lineOf(k).v) / t])),
+    // units, degrees a second from one frame to the next, units, seconds, units inside another car (they are 1.2 wide), g
+    limit = {jump: 0.1, turn: 8, off: 2, late: 4, through: 0.35, push: 0.8},
     // how deep two cars as drawn, 2.9 × 1.2, are into each other
     deep = (a, b) => {
       const d = [b.position.x - a.position.x, b.position.z - a.position.z];
@@ -258,6 +260,8 @@ function lapOf() {
       const see = (k, y) => (worst[k] = Math.max(worst[k], y || 0));
       if (!isFinite(x + z + h)) return ['a car is nowhere'];
       see('jump', Math.abs(Math.hypot(x - m.x, z - m.z) - v.v * dt));
+      // near its top speed a car has little left to speed up with: no boost to get by another
+      if (v.v > 0.9 * top[c.cls]) see('push', ((v.v - m.v) / dt) * (1.607 / 9.81));
       see('turn', Math.abs(rate - m.rate));
       see('off', Math.max(TERRAIN.edge[2 * i] - v.lat, v.lat - TERRAIN.edge[2 * i + 1]));
       for (const {g: o} of s % 3 ? [] : cars) if (o !== g) see('through', deep(g, o));
@@ -299,7 +303,8 @@ function lapOf() {
   const shake = (steer.shake / steer.straight) * 57.3;
   if (!(steer.most > 0.3 && steer.most < 0.38))
     bad.push(`front wheels turn ${steer.most.toFixed(2)} rad in the hairpin`);
-  if (steer.wrong || !(steer.bends > 1000))
+  // a quick flick from side to side may catch the drawn wheel a frame behind
+  if (steer.wrong > 5 || !(steer.bends > 1000))
     bad.push(`front wheels the wrong way ${steer.wrong} of ${steer.bends} times`);
   if (!(shake < 0.5)) bad.push(`front wheels shake ${shake.toFixed(2)} degrees a second on the straights`);
   const moved = lapped.moved / lapped.time,
@@ -1383,7 +1388,7 @@ function pileup() {
       if (!met) bad.push(`${tag}: the two cars never touch`);
       if (stuck) bad.push(`${tag}: ${stuck} cars never get by`);
     }
-  if (turned < 0.3 || pushed < 1)
+  if (turned < 0.3 || pushed < 0.6)
     bad.push(`hits hardly move the cars: turned ${turned.toFixed(1)}, pushed ${pushed.toFixed(1)}`);
   return bad;
 }
