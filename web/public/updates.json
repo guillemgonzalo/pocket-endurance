@@ -1,4 +1,5 @@
 [
+  {"v": "2026-12-29.11", "changes": ["Cars coming out of the pits under a yellow flag no longer run into the one ahead"]},
   {"v": "2026-12-29.10", "changes": ["The pit speed limiter sounds softer: the engine skips a beat here and there instead of cutting in and out"]},
   {"v": "2026-12-29.9", "changes": ["Three kits to choose from: Bodywork, Mechanical or Full. What your kit has no spare for stays broken to the flag", "Contact breaks parts more often, and a damaged car loses more time until it is repaired", "The damage alert and the stop menu say which spares you have left and what will stay broken"]},
   {"v": "2026-12-29.8", "changes": ["W A S D move the aerial camera"]},

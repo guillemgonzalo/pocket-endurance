@@ -1351,8 +1351,14 @@ function pileup() {
 }
 
 /** The end of a full course yellow, on the race engine: the queue runs to the green in file,
-    with nobody on the grass and next to no contact. */
-async function lastYellow() {
+    with nobody on the grass and next to no contact, those coming out of the pits included. */
+async function lastYellow(seed) {
+  const now = Date.now();
+  Object.assign(PE.G, {
+    phase: 'arrived',
+    wk: {start: now, from: now, at: now, seed, done: 3, missed: 0, work: ['pace', 'tyres']}
+  });
+  PE.startRace();
   const {cars, R, placeCars, VIS, step} = window.PE,
     n = TERRAIN.loop.length / 2,
     {edge} = TERRAIN,
@@ -1961,7 +1967,8 @@ async function carPanel() {
   return bad;
 }
 const inRace = (test, arg) => async pg => {
-    await pg.evaluate("Object.assign(PE.G, {phase: 'arrived', view: 'track'}); PE.tickWeekend()");
+    // always the same race: a failure can be looked into
+    await pg.evaluate("Object.assign(PE.G, {phase: 'arrived', view: 'track'}); PE.tickWeekend(); PE.G.wk.seed = 1");
     for (let i = 0; i < 3 && (await pg.locator('[data-skip]').count()); i++) await click(pg, '[data-skip]');
     await click(pg, '#cta');
     await pg.waitForTimeout(1500);
@@ -1977,7 +1984,7 @@ const inRace = (test, arg) => async pg => {
   litter = inRace(debris),
   touches = inRace(contacts),
   pile = inRace(pileup),
-  queue = inRace(lastYellow),
+  queue = inRace(lastYellow, 87), // in this race they used to run into each other out of the pits
   menu = inRace(stopMenu),
   seen = inRace(sameDamage),
   flags = inRace(flagPanels),
