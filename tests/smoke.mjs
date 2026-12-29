@@ -758,6 +758,38 @@ async function cameras(pg) {
   await click(pg, '#vmenu [data-reset]');
   const back = await cams(pg);
   if (back.aerial !== first.aerial) errs.push('reset does not put AERIAL back');
+  // W A S D: the way it looks, and to its right
+  const at = () => pg.evaluate('[PE.VC.ax, PE.VC.az, PE.VC.ayaw]');
+  for (const [key, side] of [
+    ['w', 0],
+    ['d', 1]
+  ]) {
+    const [x, z, a] = await at();
+    await pg.keyboard.down(key);
+    await pg.waitForTimeout(400);
+    await pg.keyboard.up(key);
+    const [x1, z1] = await at(),
+      [u, v] = side ? [Math.sin(a), -Math.cos(a)] : [-Math.cos(a), -Math.sin(a)],
+      went = (x1 - x) * u + (z1 - z) * v;
+    if (!(went > 20) || Math.abs(Math.hypot(x1 - x, z1 - z) - went) > 1)
+      errs.push(`AERIAL goes the wrong way with ${key}`);
+    await pg.waitForTimeout(100);
+    if ((await at())[0] !== x1) errs.push(`AERIAL does not stop when ${key} is let go`);
+  }
+  // right down to the ground, anywhere on the track: near it, and never under it
+  await pg.mouse.move(250, 200);
+  for (let i = 0; i < 40; i++) await pg.mouse.wheel(0, -400);
+  const low = await pg.evaluate(async () => {
+    const {VC, cam, cars, groundY} = window.PE,
+      out = [];
+    for (const {g} of cars.slice(0, 5)) {
+      Object.assign(VC, {ax: g.position.x, az: g.position.z, apitch: 0.12});
+      for (let i = 0; i < 60; i++) await new Promise(ok => requestAnimationFrame(ok));
+      out.push([cam.position.distanceTo(g.position), cam.position.y - groundY(cam.position.x, cam.position.z)]);
+    }
+    return out;
+  });
+  if (low.some(([d, up]) => d > 20 || up < 0.5)) errs.push(`AERIAL does not come down well: ${JSON.stringify(low)}`);
   same(all, back, 'on resetting AERIAL', ['aerial', 'view']);
   // saved numbers that make no sense: the first framing
   await pg.addInitScript(() => localStorage.setItem('pe-cam', '{"chase":[0,99,null,1],"tv":[500],"globe":"x"}'));

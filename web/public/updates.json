@@ -1,6 +1,8 @@
 [
   {"v": "2026-12-29.10", "changes": ["The pit speed limiter sounds softer: the engine skips a beat here and there instead of cutting in and out"]},
+  {"v": "2026-12-29.8", "changes": ["W A S D move the aerial camera"]},
   {"v": "2026-12-29.7", "changes": ["Refuelling is much quieter"]},
+  {"v": "2026-12-29.6", "changes": ["The aerial camera comes down to some 20 metres"]},
   {"v": "2026-12-29.5", "changes": ["Chase and aerial cameras: turn to the nose of a car and you hear its intake, louder the closer you get"]},
   {"v": "2026-12-29.4", "changes": ["The Falke 92 GT coming towards you: you now hear its engine breathe in"]},
   {"v": "2026-12-29.3", "changes": ["The Falke 92 GT has a new engine sound, matched to a real flat six on track"]},

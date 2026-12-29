@@ -413,6 +413,7 @@ export let drag: {x: number; y: number; pan: boolean} | null = null;
 const touches = new Map<number, {x: number; y: number}>();
 /* zoom stops when each Blue Marble cell (21600 px: 1/60°, ≈ 1.85 km) is TEXEL_PX on screen: past that there is no more detail */
 export const TEXEL_PX = 64,
+  AMIN = 12, // units: some 20 m from the ground it looks at
   AMAX = 2600,
   globeBase = () => 330 * Math.max(1, 0.95 / (innerWidth / innerHeight));
 const zMax = () =>
@@ -455,7 +456,7 @@ function zoomBy(f: number, x: number, y: number) {
     const [la, lo] = centerLatLon();
     faceGlobe(la + a[0] - b[0], lo + ((a[1] - b[1] + 540) % 360) - 180);
   } else if (G.cam === 'aerial') {
-    VC.ah = clampN(VC.ah / f, 60, AMAX);
+    VC.ah = clampN(VC.ah / f, AMIN, AMAX);
   } else if (G.cam === 'tv') {
     const t = VC.tv < 0 ? holdTV() : tvOf(); // a still picture stays as it is: the player takes its tower
     t.zoom = clampN(t.zoom / f, VC.tv ? TV_ZOOM[0] : 0.3, VC.tv ? 2 : TV_ZOOM[1]);
@@ -487,6 +488,23 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if ((k === 'a' || k === 'd') && siteView() && !(e.target instanceof HTMLInputElement)) siteTurn(k === 'a' ? -1 : 1);
 });
+// W A S D: the aerial camera over the ground, the way it looks, for as long as they are held (by their place on the keyboard)
+const held = new Set<string>();
+addEventListener('keydown', e => {
+  if (/^Key[WASD]$/.test(e.code) && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target as Element).closest?.('input'))
+    held.add(e.code);
+});
+addEventListener('keyup', e => (e.key === 'Meta' ? held.clear() : held.delete(e.code))); // a Mac tells of no other key while ⌘ is down
+addEventListener('blur', () => held.clear());
+/** Every frame of the aerial camera: the higher it is, the faster it goes. */
+export function moveAerial(dt: number) {
+  const on = (k: string) => +held.has(`Key${k}`),
+    [ahead, right] = [on('W') - on('S'), on('D') - on('A')],
+    go = (VC.ah * 0.8 * dt) / (Math.hypot(ahead, right) || 1),
+    [x, z] = [-Math.cos(VC.ayaw), -Math.sin(VC.ayaw)];
+  VC.ax = clampN(VC.ax + (x * ahead - z * right) * go, -TER.far, TER.far);
+  VC.az = clampN(VC.az + (z * ahead + x * right) * go, -TER.far, TER.far);
+}
 addEventListener('pointercancel', e => {
   touches.delete(e.pointerId);
   drag = null;
