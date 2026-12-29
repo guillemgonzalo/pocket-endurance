@@ -796,6 +796,7 @@ button:focus-visible,
   transform: translateX(-50%);
   padding: 5px 10px;
   font-size: 13px;
+  text-align: center;
   white-space: nowrap;
 }
 .radio {
