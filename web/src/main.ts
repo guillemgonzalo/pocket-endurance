@@ -69,6 +69,8 @@ import {dashNow, frameDash} from './dash';
 import {crews, pits, yards} from './pitcrew';
 import {
   AMAX,
+  AMIN,
+  moveAerial,
   buildMap,
   clampN,
   drag,
@@ -203,7 +205,7 @@ function keepCams() {
 function restoreCams() {
   const far = [-TER.far, TER.far],
     c = kept('chase', [TURN, [0.05, 1.45], [3, 400], [0, 1]]),
-    a = kept('aerial', [far, far, [60, AMAX], TURN, [0.12, 1.5]]),
+    a = kept('aerial', [far, far, [AMIN, AMAX], TURN, [0.12, 1.5]]),
     v = kept('view', [[0, VIEWS.length - 1]]);
   if (c) Object.assign(VC, {yaw: c[0], pitch: c[1], dist: c[2], own: !!c[3]});
   if (a) Object.assign(VC, {ax: a[0], az: a[1], ah: a[2], ayaw: a[3], apitch: a[4]});
@@ -354,15 +356,22 @@ function frame(now: number) {
     crews(dt);
     showDots(G.cam === 'aerial' && VC.ah > 300);
     if (G.cam === 'aerial' || !me) {
-      // orbit around the circuit centre: left = rotate, right = pan, wheel = distance
+      // orbit around the circuit centre: left = rotate, right or W A S D = pan, wheel = distance
+      moveAerial(dt);
       const a = VC.ayaw,
         tB = clampN((VC.ah - 1200) / (AMAX - 1200), 0, 1),
         p = VC.apitch + (1.5 - VC.apitch) * tB * tB * (3 - 2 * tB),
         d = VC.ah,
-        want = tmpV.set(VC.ax + Math.cos(a) * Math.cos(p) * d, Math.sin(p) * d, VC.az + Math.sin(a) * Math.cos(p) * d);
+        low = groundY(VC.ax, VC.az) * clampN((60 - d) / 40, 0, 1), // up close it looks at the ground there is
+        want = tmpV.set(
+          VC.ax + Math.cos(a) * Math.cos(p) * d,
+          low + Math.sin(p) * d,
+          VC.az + Math.sin(a) * Math.cos(p) * d
+        );
+      want.y = Math.max(want.y, groundY(want.x, want.z) + 1); // never under a bank
       if (cam.position.distanceTo(want) > 3000) cam.position.copy(want);
       else cam.position.lerp(want, drag ? 0.5 : 0.2);
-      cam.lookAt(VC.ax, 0, VC.az);
+      cam.lookAt(VC.ax, low, VC.az);
     } else if (G.cam === 'tv') {
       aimTV(me, dt);
     } else {
