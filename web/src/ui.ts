@@ -109,6 +109,7 @@ import {
   PART,
   PREP,
   QUALI,
+  sparesText,
   SC_LAP,
   SESSIONS,
   SC_SAVE,
@@ -579,13 +580,13 @@ export function renderSide() {
           .join('');
     } else if (G.step === 'kit') {
       list =
-        `<div class="grp">What you take to Sebring · spare parts for the bodywork that breaks; dents need none</div>` +
+        `<div class="grp">What you take to Sebring · what breaks and has no spare stays broken to the flag; dents need none</div>` +
         KITS.map(k =>
           rowHTML({
             tag: 't-grey',
-            tg: 'KIT ' + k.id,
+            tg: k.id.toUpperCase(),
             t: k.n,
-            s: `${k.rep} spare parts`,
+            s: `Spares: ${sparesText(k.spares)}`,
             p: fmt(k.cost),
             sel: G.kit === k.id,
             data: `data-k="${k.id}"`
@@ -1327,7 +1328,7 @@ export function renderRaceUI() {
   $('bWall').setAttribute('aria-pressed', String(G.wall));
   const foe = R.t > 0 && !y && !c.dnf && !c.pit ? rivals(R, c).sort((a, b) => gapTo(a) - gapTo(b))[0] : null; // the closest rival
   $('hudN').innerHTML =
-    `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · ${PACES[c.pace].n} · kit ${R.kit}${
+    `<div class="st"><span class="tg ${tag[0]}">${tag[1]}</span><span>${esc(c.preset)} · ${PACES[c.pace].n} · kit ${R.kit.body}+${R.kit.mech}${
       Object.keys(c.mech).length
         ? ` · <span style="color:var(--red)">${Object.keys(c.mech).length > 1 ? 'car' : MECH[Object.keys(c.mech)[0]].n.toLowerCase()} broken</span>`
         : c.damage
@@ -1537,8 +1538,9 @@ function renderWall() {
         mech[p]
           ? `${MECH[p].n}, ${['left front', 'right front', 'left rear', 'right rear'][mech[p].wheel]}`
           : PART[p].n,
-      left = kit - x.fix.filter(spare).length,
-      stuck = (p: string) => !x.fix.includes(p) && spare(p) && left <= 0,
+      pool = (p: string) => (mech[p] ? 'mech' : 'body'), // the spares it takes from
+      left = (p: string) => kit[pool(p)] - x.fix.filter(q => spare(q) && pool(q) === pool(p)).length,
+      stuck = (p: string) => !x.fix.includes(p) && spare(p) && left(p) <= 0,
       col = (v: number) => `hsl(${Math.round(120 * (1 - Math.min(1, v)))} 70% 45%)`,
       pcOf = (p: string) => Math.round(bad(p) * 100) + '%',
       swap = (p: string) => (x.fix.includes(p) ? x.fix.filter(q => q !== p) : [...x.fix, p]).join(','),
@@ -1557,8 +1559,8 @@ function renderWall() {
       ),
       laps = Math.max(0, (RACE - x.t) / CLASSES[c.cls].base),
       mended = x.fix.reduce((s, p) => s + slow(p), 0),
-      can = names.some(p => !spare(p)) || kit > 0;
-    return `<div class="grp">Repairs · ${kit} spare part${kit === 1 ? '' : 's'} left</div><div>${car}</div>${
+      can = names.some(p => !spare(p) || kit[pool(p)] > 0);
+    return `<div class="grp">Repairs · spares left: ${sparesText(kit)}</div><div>${car}</div>${
       !names.length
         ? '<div class="grp">Nothing to repair: scratches cost no time.</div>'
         : `<div class="tabs"><button data-fix="${x.n}:${names.join(',')}" ${can ? '' : 'disabled'} class="${x.fix.length === names.length ? 'on' : ''}">Repair all</button><button data-fix="${x.n}:" class="${x.fix.length ? '' : 'on'}">Nothing</button></div>
@@ -1569,7 +1571,7 @@ function renderWall() {
                 ? `${Math.round(x.jobs.repair)} s in the pits · wins back about ${Math.round(laps * mended)} s by the flag`
                 : can
                   ? `Left as it is: about ${Math.round(laps * names.reduce((s, p) => s + slow(p), 0))} s lost by the flag`
-                  : 'No spare parts left'
+                  : 'No spare parts for this'
           }</div>` +
           names
             .map(p =>
@@ -1577,7 +1579,7 @@ function renderWall() {
                 tag: 't-grey',
                 tg: `<i class="dot" style="background:${col(bad(p))}"></i>${pcOf(p)}`,
                 t: nameOf(p),
-                s: `${mech[p] ? 'broken · change it, 1 spare part' : parts[p] >= COMES_OFF ? 'torn off · replace it, 1 spare part' : parts[p] >= HANGS ? 'hanging loose · replace it, 1 spare part' : 'dented · repair it, no spare part'}${stuck(p) ? ' · none left' : ''}`,
+                s: `${mech[p] ? 'broken · change it, 1 spare part' : parts[p] >= COMES_OFF ? 'torn off · replace it, 1 spare part' : parts[p] >= HANGS ? 'hanging loose · replace it, 1 spare part' : 'dented · repair it, no spare part'}${stuck(p) ? (mech[p] ? ' · no mechanical ones left' : ' · no bodywork ones left') : ''}`,
                 p: x.fix.includes(p) ? 'Repair' : 'Leave',
                 ps: `${slow(p).toFixed(1)} s a lap`,
                 sel: x.fix.includes(p),

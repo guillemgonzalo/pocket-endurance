@@ -31,6 +31,7 @@ import {
   repairBill,
   tyresOf,
   type Skills,
+  type Spares,
   RACE
 } from '../web/src/rules.ts';
 import {
@@ -55,6 +56,7 @@ import {
 } from '../web/src/race.ts';
 
 const POLICIES = ['safe', 'aggressive', 'smart', 'tyres', 'damage', 'rain', 'yellow', 'lasthour'];
+const FULL = {body: 3, mech: 1}; // the spares of the full kit (KITS in data.ts)
 const START_H = 10 + 10 / 60, // Sebring hour at the green flag
   STEP = 10; // seconds, as the game when it catches up
 
@@ -79,7 +81,7 @@ function race(
       night: t => nightF((START_H + t / 3600) % 24) > 0.5
     },
     entry = {cls, car: 0, name: 'Player', lineup: lineup.map(r => ({n: r, r})), preset, work: ['pace', 'tyres']},
-    R = newRace(entry, ['AI'], 4, seed); // medium kit: 4 spare parts
+    R = newRace(entry, ['AI'], FULL, seed);
   orders?.(R);
   while (!R.done) stepRace(R, STEP, host);
   const results: Record<string, Car[]> = {};
@@ -125,7 +127,7 @@ const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length,
   pct = (n: number, d: number) => `${Math.round((100 * n) / d)}%`.padStart(6),
   sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0),
   cr = (n: number) => (n < 0 ? '-' : '+') + Math.round(Math.abs(n)).toLocaleString('en-US') + ' cr',
-  entryCost = (lineup: string[]) => CLASSES.GTD.fee + lineup.reduce((s, r) => s + RAT[r].cost, 0) + 12000 + 10000; // + transport + medium kit
+  entryCost = (lineup: string[]) => CLASSES.GTD.fee + lineup.reduce((s, r) => s + RAT[r].cost, 0) + 12000 + 10000; // + transport + full kit
 
 function single(seed: number) {
   const {R, results, alerts} = race(seed);
@@ -149,7 +151,7 @@ function checkSeed() {
   const host: Host = {ask: (_, q, cb) => cb(q.b ? 'b' : 'a'), log: () => {}, night: t => t > 28000},
     lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r})),
     run = (reload: boolean) => {
-      let R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Speed'}, ['AI'], 4, 7);
+      let R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Speed'}, ['AI'], FULL, 7);
       while (!R.done) {
         stepRace(R, STEP, host);
         if (reload && R.t === 20000) {
@@ -168,7 +170,7 @@ function checkSeed() {
 function checkOrders() {
   const host: Host = {ask: (_, q, cb) => cb(q.b ? 'b' : 'a'), log: () => {}, night: t => t > 28000},
     lineup = ['Platinum', 'Gold', 'Silver'].map(r => ({n: r, r})),
-    start = () => newRace({cls: 'GTP', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 4, 7);
+    start = () => newRace({cls: 'GTP', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], FULL, 7);
   const R = start(),
     c = R.me;
   setOrder(R, 0, {lap: 20, tyres: 'hard', fuel: 12, driver: 2});
@@ -214,7 +216,7 @@ function checkQueue() {
       night: t => t > 28000
     },
     lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r})),
-    R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 4, 7);
+    R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], FULL, 7);
   if (R.caut.length) throw new Error('Safety cars drawn before the start');
   const spread: number[] = [];
   while (!R.done) {
@@ -226,7 +228,7 @@ function checkQueue() {
   if (!spread.length || causes.length !== R.caut.length) throw new Error('A safety car without a cause');
   if (mean(spread) > 0.35) throw new Error(`The field does not bunch up: 80% of it in ${mean(spread)} laps`);
   // waved cars close to each other, in steps as short as the game's: once past the safety car none falls back behind it
-  const W = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 4, 7),
+  const W = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], FULL, 7),
     back = (c: Car) => (((W.sc! - c.dist) % 1) + 1) % 1;
   Object.assign(W, {t: 5000, sc: 0.5, caut: [[4700, 5600]]});
   W.cars.forEach((c, i) => Object.assign(c, {dist: 0.5 - (i + 1) * 0.0008, wave: i % 3 !== 1}));
@@ -247,7 +249,7 @@ function checkFlags() {
     host: Host = {ask: (_, q, cb) => cb(q.b ? 'b' : 'a'), log: () => {}, night: () => false},
     seen = {short: 0, full: 0, emergency: 0, local: 0, calm: 0};
   for (let seed = 1; seed < 5; seed++) {
-    const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 4, seed);
+    const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], FULL, seed);
     while (!R.done) {
       const was = R.cars.map(c => ({
           pit: c.pit,
@@ -289,7 +291,7 @@ function checkFlags() {
 }
 /** Repairs by part: what a stop mends, what it takes of the spares, and an old race that knew only of whole damage. */
 function checkRepairs() {
-  const start = (kit: number) =>
+  const start = (kit: Spares) =>
       newRace(
         {
           cls: 'GTD',
@@ -306,14 +308,14 @@ function checkRepairs() {
     near = (a: number, b: number) => Math.abs(a - b) < 1e-6,
     stop = (
       what: string,
-      kit: number,
+      body: number, // spares of each sort
       box: object,
       noFix: boolean,
       want: [string, number, number],
       parts: Record<string, number> = {bumper_f: 0.9, hood: 0.6, fender_fl: 0.3},
       damage = 0.9
     ) => {
-      const R = start(kit);
+      const R = start({body, mech: 1});
       while (R.t < 600) stepRace(R, STEP, host);
       Object.assign(R, {rain: [], warns: [], box, plan: {}});
       Object.assign(R.me, {parts, damage, noFix, dnf: false, hold: 0, stint: 0});
@@ -322,8 +324,8 @@ function checkRepairs() {
         Object.assign(R, {caut: [], local: []});
         stepRace(R, STEP, host);
       }
-      const got = [Object.keys(R.me.parts).join(), R.kit, R.me.damage] as const;
-      if (!R.me.stint || got[0] !== want[0] || got[1] !== want[1] || !near(got[2], want[2]))
+      const got = [Object.keys(R.me.parts).join(), R.kit.body, R.me.damage] as const;
+      if (!R.me.stint || R.kit.mech !== 1 || got[0] !== want[0] || got[1] !== want[1] || !near(got[2], want[2]))
         throw new Error(`Repairs, ${what}: ${JSON.stringify(got)}`);
       if (!near(plan.jobs.repair, R.me.stop!.repair)) throw new Error(`Repairs, ${what}: the plan says another time`);
     };
@@ -336,7 +338,7 @@ function checkRepairs() {
   stop('told to carry on', 4, {}, true, ['bumper_f,hood,fender_fl', 4, 0.9]);
   stop('a change of mind', 4, {fix: ['bumper_f']}, true, ['hood,fender_fl', 3, 0.45]);
   // what is broken under the car: for everybody, and slow to change
-  const broken = (what: string, t: number, box: object, kit: number, want: string) => {
+  const broken = (what: string, t: number, box: object, kit: Spares, want: string) => {
     const R = start(kit);
     Object.assign(R, {t, box});
     Object.assign(R.me, {mech: {steering: {bad: 0.6, wheel: 0}, suspension: {bad: 0.8, wheel: 0}}});
@@ -344,14 +346,32 @@ function checkRepairs() {
     if (got.names.join() !== want || got.sec > 0 !== !!want)
       throw new Error(`Repairs, ${what}: ${JSON.stringify(got)}`);
   };
-  broken('broken', 3600, {}, 4, 'suspension,steering');
-  broken('broken, one spare', 3600, {}, 1, 'suspension');
-  broken('broken, no spares', 3600, {}, 0, '');
-  broken('broken near the flag', RACE - 1200, {}, 4, '');
-  broken('broken near the flag, but ordered', RACE - 1200, {fix: ['steering']}, 4, 'steering');
+  const two = {body: 0, mech: 2};
+  broken('broken', 3600, {}, two, 'suspension,steering');
+  broken('broken, one spare', 3600, {}, {body: 0, mech: 1}, 'suspension');
+  broken('broken, only bodywork spares', 3600, {}, {body: 6, mech: 0}, '');
+  broken('broken near the flag', RACE - 1200, {}, two, '');
+  broken('broken near the flag, but ordered', RACE - 1200, {fix: ['steering']}, two, 'steering');
+  // each kit changes what it is for; the rest stays on the car, its dents aside
+  for (const [body, mech, want] of [
+    [6, 0, 'suspension,steering'],
+    [1, 2, 'hood'],
+    [3, 1, 'steering']
+  ] as const) {
+    const R = start({body, mech});
+    Object.assign(R, {t: 3600, box: {}});
+    Object.assign(R.me, {
+      parts: {bumper_f: 0.9, hood: 0.6, fender_fl: 0.3},
+      damage: 0.6,
+      mech: {suspension: {bad: 0.8, wheel: 0}, steering: {bad: 0.6, wheel: 0}}
+    });
+    const {names} = toFix(R, R.me),
+      stays = [...Object.keys(R.me.mech), ...Object.keys(R.me.parts)].filter(p => !names.includes(p)).join();
+    if (stays !== want) throw new Error(`Repairs, a kit of ${body} + ${mech} leaves ${stays}`);
+  }
   // the knocks of the drawing: dents that cost nothing, gone at the next stop
   {
-    const R = start(4);
+    const R = start(FULL);
     for (let i = 0; i < 40; i++) scuff(R.me, -2.1, 0.6, 0.6);
     const worst = Math.max(...Object.values(R.me.parts)),
       got = toFix(R, R.me);
@@ -362,7 +382,7 @@ function checkRepairs() {
   stop('scuffs left alone', 4, {fix: []}, false, ['bumper_f,hood', 4, 0], {bumper_f: 0.2, hood: 0.1}, 0);
   // two cars that touch are both damaged, whoever comes off worse
   for (let seed = 1, seen = 0; seen < 5; seed++) {
-    const R = start(4),
+    const R = start(FULL),
       [c, o] = R.cars.filter(x => !x.me);
     Object.assign(R, {t: 9000, seed, caut: []});
     for (const x of R.cars) x.dist = x === c ? 0.5 : x === o ? 0.5001 : 0.1;
@@ -371,7 +391,8 @@ function checkRepairs() {
     seen++;
     if (!c.damage || !o.damage) throw new Error(`Contact: a car comes out of it untouched (seed ${seed})`);
   }
-  const old = start(2);
+  const old = start(FULL);
+  (old as any).kit = 2; // whole repairs, two parts each
   for (const c of old.cars) delete (c as Partial<Car>).parts;
   delete old.byPart;
   delete old.scuffs;
@@ -383,10 +404,11 @@ function checkRepairs() {
     ]
   }); // hit from behind, and a touch
   revive(old);
-  if (old.kit !== 4 || old.me.parts.bumper_r !== 0.8 || old.me.parts.bumper_f !== 0.15)
+  if (old.kit.body !== 4 || old.kit.mech !== 4 || old.me.parts.bumper_r !== 0.92 || old.me.parts.bumper_f !== 0.15)
     throw new Error('Repairs: an old race');
   // up to v0.2.0-alpha.13 the damage was yes or no
-  const older = start(2);
+  const older = start(FULL);
+  (older as any).kit = 2;
   for (const c of older.cars) Object.assign(c, {damage: !!c.me, parts: undefined, blows: undefined, mech: undefined});
   delete older.byPart;
   delete older.scuffs;
@@ -398,7 +420,7 @@ function checkRepairs() {
 function checkContact() {
   const lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r})),
     count = (o: {gap?: number; yellow?: boolean; night?: boolean; rain?: boolean; bold?: number}) => {
-      const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 4, 7),
+      const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], FULL, 7),
         host: Host = {ask: () => {}, log: () => {}, night: () => !!o.night},
         [a, b] = R.cars.filter(c => c.cls === 'GTD' && !c.me),
         seen = {light: 0, spin: 0, wall: 0, out: 0};
@@ -438,7 +460,7 @@ function checkRivals() {
     lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r})),
     /** Two cars alone on track, a starting `gap` laps behind b and faster: half a lap later. */
     duel = (cls: string, dare: number, gap = 0.004) => {
-      const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 4, 7),
+      const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], FULL, 7),
         a = R.cars.find(c => c.cls === cls)!,
         b = R.cars.filter(c => c.cls === 'GTD')[1];
       for (const c of R.cars) c.dnf = c !== a && c !== b;
@@ -457,7 +479,7 @@ function checkRivals() {
   if (!duel('GTD', 0).ahead) throw new Error('A rival cannot be passed');
   const lap = duel('GTP', 0.99);
   if (!lap.ahead || !lap.lost) throw new Error(`Traffic costs nothing: ${JSON.stringify(lap)}`);
-  const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 4, 7),
+  const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], FULL, 7),
     paces = new Set<string>();
   while (!R.done) {
     stepRace(R, STEP, host);
@@ -470,7 +492,7 @@ function checkRivals() {
 function checkDrivers() {
   const run = (skills: Skills, cont: number, o: {night?: boolean; rain?: boolean}) => {
     const lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r, ...skills})),
-      R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 4, 7);
+      R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], FULL, 7);
     for (const c of R.cars) c.dnf = !c.me;
     R.rain = o.rain ? [[0, 9999]] : [];
     R.t = 1;
@@ -524,7 +546,7 @@ function checkWake() {
   const R = newRace(
       {cls: 'GTD', car: 0, name: 'P', lineup: ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r})), preset: 'Balanced'},
       ['AI'],
-      4,
+      FULL,
       7
     ),
     of = (cls: string) => R.cars.find(c => c.cls === cls && !c.me)!,
@@ -546,7 +568,7 @@ function checkWake() {
 function checkGrid() {
   const lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r}));
   const at = (seed: number, o: {work?: string[]; noQuali?: boolean}) => {
-    const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced', ...o}, ['AI'], 4, seed),
+    const R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced', ...o}, ['AI'], FULL, seed),
       own = R.cars.filter(c => c.cls === 'GTD').sort((a, b) => b.dist - a.dist),
       timed = own.filter(c => c.ql);
     if (timed.some((c, i) => i && c.ql < timed[i - 1].ql)) throw new Error('The grid does not follow qualifying');
@@ -737,7 +759,7 @@ function yellowStops(runs: number) {
     won: Record<string, number[]> = {},
     lineup = ['Gold', 'Silver', 'Bronze'].map(r => ({n: r, r}));
   for (let s = arg('seed', 0), end = s + runs; s < end; s++) {
-    let R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], 4, s),
+    let R = newRace({cls: 'GTD', car: 0, name: 'Player', lineup, preset: 'Balanced'}, ['AI'], FULL, s),
       seen = 0,
       fork = '',
       used = 0;
