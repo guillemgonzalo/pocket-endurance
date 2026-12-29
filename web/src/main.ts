@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import './update';
 import {revive} from './race';
 import {TURN, keep, kept, storeCams} from './cams';
-import {$, DRIVERS, ICON, PRESETS, RACE, STEPS, plan} from './data';
+import {$, DRIVERS, ICON, KITS, PRESETS, RACE, STEPS, plan} from './data';
 import {
   G,
   canStep,
@@ -562,7 +562,7 @@ function restore(viewed: boolean) {
     car: g.car || 0,
     picks: g.picks || [2, 4, 6],
     livery: g.livery || 0,
-    kit: g.kit || 'M',
+    kit: KITS.some(k => k.id === g.kit) ? g.kit : 'full', // they used to be sizes
     preset: PRESETS[g.preset] ? g.preset : 'Balanced',
     arrival: g.arrival || 0,
     extra: g.extra || 0,

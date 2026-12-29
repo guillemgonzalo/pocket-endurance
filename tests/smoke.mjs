@@ -1402,7 +1402,7 @@ function stopMenu() {
     names = partsOf(chassisOf(c).file),
     [torn, hangs, dent] = names;
   Object.assign(c, {parts: {[torn]: 0.9, [hangs]: 0.6, [dent]: 0.3}, damage: 0.9, noFix: false});
-  Object.assign(R, {kit: 1, plan: {}});
+  Object.assign(R, {kit: {body: 1, mech: 0}, plan: {}});
   if (!$('#side .list') || $('#side').hidden) $('#bWall').click();
   renderAll();
   $('[data-stop]').click();

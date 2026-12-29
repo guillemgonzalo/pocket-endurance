@@ -1,5 +1,6 @@
 [
   {"v": "2026-12-29.10", "changes": ["The pit speed limiter sounds softer: the engine skips a beat here and there instead of cutting in and out"]},
+  {"v": "2026-12-29.9", "changes": ["Three kits to choose from: Bodywork, Mechanical or Full. What your kit has no spare for stays broken to the flag", "Contact breaks parts more often, and a damaged car loses more time until it is repaired", "The damage alert and the stop menu say which spares you have left and what will stay broken"]},
   {"v": "2026-12-29.8", "changes": ["W A S D move the aerial camera"]},
   {"v": "2026-12-29.7", "changes": ["Refuelling is much quieter"]},
   {"v": "2026-12-29.6", "changes": ["The aerial camera comes down to some 20 metres"]},

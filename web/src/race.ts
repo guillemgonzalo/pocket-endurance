@@ -17,6 +17,7 @@ import {
   RAIN_WIN,
   RAT,
   CLOSE,
+  BRITTLE,
   COMES_OFF,
   TOUCH,
   WALLED,
@@ -71,10 +72,12 @@ import {
   prepOf,
   rainOf,
   tiredOf,
+  sparesText,
   tyresOf,
   workTime,
   type Jobs,
   type Skills,
+  type Spares,
   type Use
 } from './rules.ts';
 
@@ -215,7 +218,7 @@ export type Race = {
   asked: {tyres?: boolean}; // alerts already given this stint
   scuffs?: boolean; // the knocks of the drawing count as dents
   byPart?: boolean; // the damage of the player's car is kept part by part
-  kit: number; // spare parts left: a part that hangs or is gone takes one, a dent none
+  kit: Spares; // spare parts left: a part that hangs, is gone or is broken takes one, a dent none
   plan?: Record<number, Order>; // the player's orders by stop number (0 = the first)
   box?: Order; // pit at the end of this lap, with these orders over the plan's
   done: boolean;
@@ -261,7 +264,7 @@ function qualify(cars: Car[], entry: Entry, r: Rnd) {
   }
 }
 /** A new race on the grid: its cars and weather. The same seed always gives the same rivals and grid. */
-export function newRace(entry: Entry, teams: string[], kit: number, seed: number): Race {
+export function newRace(entry: Entry, teams: string[], kit: Spares, seed: number): Race {
   const R = {seed: seed >>> 0} as Race,
     r = () => rnd(R),
     rain: number[][] = [],
@@ -337,7 +340,7 @@ export function revive(R: Race) {
     c.dirty ??= 0;
     // it used to be yes or no, and cost 1 % of the lap
     if (typeof c.damage !== 'number') c.damage = c.damage ? 0.57 : 0;
-    if (!c.parts && c.me) R.kit *= 2; // it used to count whole repairs
+    if (!c.parts && c.me) (R as any).kit *= 2; // it used to count whole repairs
     c.parts ??= {};
     if (c.me && !R.byPart && c.damage) {
       // the damage goes where the car shows it
@@ -350,6 +353,8 @@ export function revive(R: Race) {
       for (const [x, z, hard, kind] of c.blows ?? []) if (kind === 2) scuff(c, x, z, Math.min(0.6, hard));
     c.bold ??= (c.num * 0.37) % 1;
   }
+  // the spares used to fit any part
+  if (typeof R.kit === 'number') R.kit = {body: R.kit, mech: R.kit};
   R.byPart = R.scuffs = true;
 }
 /** Hours the class rules ask of the Bronze drivers, and how long they have driven (null: no such rule here). */
@@ -441,7 +446,11 @@ function autoStop(s: Car & {t: number}, o: Order) {
 }
 /** A stop, always at the end of a lap (from onLap): in the middle of one the car would jump to the pits. */
 function mend(R: Race, c: Car, {names, damage}: Fix) {
-  if (c.me) R.kit -= names.filter(p => c.mech[p] || c.parts[p] >= HANGS).length;
+  if (c.me)
+    R.kit = {
+      body: R.kit.body - names.filter(p => c.parts[p] >= HANGS).length,
+      mech: R.kit.mech - names.filter(p => c.mech[p]).length
+    };
   const all = partsOf(chassisOf(c).file),
     left = c.damage - damage;
   c.crash = false;
@@ -454,16 +463,16 @@ function mend(R: Race, c: Car, {names, damage}: Fix) {
 }
 type Fix = {names: string[]; damage: number; sec: number}; // what a repair takes in: the parts, how much of the damage, and seconds in the pits (0 = none)
 /** What a stop repairs at race time t: what the player orders, or whatever wins back its time by the flag; what is broken
-    under the car first, then its parts from the worst, while there are spares. */
+    under the car first, then its parts from the worst, while there are spares for them. */
 export function toFix(R: Race, c: Car, o: Order = {}, least = 0, t = R.t): Fix {
   const left = RACE - t, // seconds of race to win the time back in
     pays = (pace: number, sec: number) => !!o.fix || left * pace > sec;
-  let spares = c.me ? R.kit : 99;
+  const spares = c.me ? {...R.kit} : {body: 99, mech: 99};
   const wanted = (p: string) => (o.fix ? o.fix.includes(p) : !c.noFix),
     broken = Object.keys(c.mech)
       .sort((a, b) => c.mech[b].bad - c.mech[a].bad)
       .filter(p => c.mech[p].bad >= least && wanted(p) && pays(mechPace(c, [p]), mechTime(c.mech[p].bad)))
-      .filter(() => spares-- > 0);
+      .filter(() => spares.mech-- > 0);
   let names: string[] = [],
     damage = c.damage >= least ? c.damage : 0;
   if (c.me) {
@@ -471,7 +480,7 @@ export function toFix(R: Race, c: Car, o: Order = {}, least = 0, t = R.t): Fix {
     names = Object.keys(c.parts)
       .sort((a, b) => c.parts[b] - c.parts[a])
       .filter(p => c.parts[p] >= least && wanted(p))
-      .filter(p => c.parts[p] < HANGS || spares-- > 0);
+      .filter(p => c.parts[p] < HANGS || spares.body-- > 0);
     damage = names.length ? (c.damage * names.reduce((s, p) => s + c.parts[p], 0)) / all : 0;
   }
   if (damage && !pays(DAMAGE_PACE * damage, repairTime(damage))) [names, damage] = [[], 0];
@@ -574,7 +583,7 @@ export function forecast(R: Race) {
       pit: number;
       jobs: Jobs;
       fix: string[];
-      was: {parts: Record<string, number>; mech: Car['mech']; damage: number; kit: number}; // as it comes in
+      was: {parts: Record<string, number>; mech: Car['mech']; damage: number; kit: Spares}; // as it comes in
       order: Order;
     }[] = [];
   let done = stintLaps(c),
@@ -844,7 +853,7 @@ function hitAt(c: Car): [number, number] {
 /** A blow to the player's car, part by part. */
 function hurtParts(c: Car, x: number, z: number, hard: number) {
   for (const [p, v] of Object.entries(spread(partsOf(chassisOf(c).file), x, z, hard)))
-    c.parts[p] = Math.min(1, Math.round(((c.parts[p] ?? 0) + v) * 100) / 100);
+    c.parts[p] = Math.min(1, Math.round(((c.parts[p] ?? 0) + v ** BRITTLE) * 100) / 100);
 }
 const SCUFF = 0.3; // the most the knocks of the drawing dent a part
 /** A knock seen on the track that the race knows nothing of: it dents the player's car, but costs no pace, so a race
@@ -906,18 +915,21 @@ function damageEvt(R: Race, c: Car, H: Host, why: string, hard: number) {
           fix.names.filter(p => c.mech[p])
         )), // seconds a lap, once repaired
     then = Math.round(fix.sec + all - left * won),
-    spares = fix.names.filter(p => c.mech[p] || c.parts[p] >= HANGS).length;
+    needs = (p: string) => !!c.mech[p] || c.parts[p] >= HANGS,
+    spares = fix.names.filter(needs).length,
+    stays = [...Object.keys(c.mech), ...Object.keys(c.parts)].filter(p => needs(p) && !fix.names.includes(p)),
+    lack = stays.some(p => !(c.mech[p] ? R.kit.mech : R.kit.body));
   if (!fix.sec)
-    return H.log(`${why}. ${what}: ${slower}. ${R.kit ? 'Too late for a repair to pay off' : 'No spares left'}.`);
+    return H.log(`${why}. ${what}: ${slower}. ${lack ? 'No spares for it' : 'Too late for a repair to pay off'}.`);
   H.ask(
     'damage',
     {
       title: broke.length ? 'Something is broken' : 'Car damage',
-      text: `${why}. ${what}: the car is ${slower}. Spare parts left: ${R.kit}.`,
+      text: `${why}. ${what}: the car is ${slower}. Spares left: ${sparesText(R.kit)}.`,
       a: {t: 'Carry on to the flag', d: `No repair · lose about ${all} s by the end`, s: all},
       b: {
         t: 'Repair at the next stop',
-        d: `Lose about ${then} s in all · ${spares ? `uses ${spares} spare part${spares > 1 ? 's' : ''}` : 'no spare parts needed'}`,
+        d: `Lose about ${then} s in all · ${spares ? `uses ${spares} spare part${spares > 1 ? 's' : ''}` : 'no spare parts needed'}${stays.length ? ` · ${stays.map(p => (MECH[p] ?? PART[p]).n.toLowerCase()).join(', ')} stay${stays.length > 1 ? '' : 's'} broken` : ''}`,
         s: then
       }
     },

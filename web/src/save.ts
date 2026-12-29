@@ -82,7 +82,7 @@ export const G = {
   part: 0, // Class step: which part shows (ui.ts CLASS_PARTS: class, chassis, livery), not saved
   garage: '' as '' | 'car' | 'truck', // GARAGE (menu): the vehicle on the turntable, not saved
   trans: null as Trans | null,
-  kit: 'M',
+  kit: 'full',
   preset: 'Balanced',
   unlock: false,
   view: 'track',
@@ -189,7 +189,7 @@ export function lineupError(cls: string, rs: string[]) {
   return '';
 }
 const driverCost = () => G.picks.reduce((s, i) => s + RAT[DRIVERS[i].r].cost, 0);
-export const kitObj = () => KITS.find(k => k.id === G.kit) || KITS[1];
+export const kitObj = () => KITS.find(k => k.id === G.kit) || KITS[2]; // an old size: the full one
 export const entryCost = () => CLASSES[G.cls].fee + driverCost(); // paid when entering the race
 export const shipCost = () => kitObj().cost + (G.trans ? G.trans.cost : 0); // paid when shipping
 export const canStep = (k: string) => {

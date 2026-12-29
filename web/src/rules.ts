@@ -274,12 +274,16 @@ export function repairBill(cls: string, hits: number, dnf: boolean, money: numbe
 /** Damage goes from 0 (none) to 1: under 0.5 the bodywork is only dented, from there a part hangs, from 0.75 it comes off. */
 export const HANGS = 0.5,
   COMES_OFF = 0.75,
-  DAMAGE_PACE = 0.0175, // share of a lap lost with damage 1; about 1 % for an average crash
+  DAMAGE_PACE = 0.03, // share of a lap lost with damage 1; under 1 % for most contacts, up to 3 % for a hard crash
+  BRITTLE = 0.37, // parts break easily: a blow v (0..1) damages the part it hits by v ** BRITTLE; the pace it costs is still v
   LIGHT = 0.3; // under this, a car is only scuffed: nobody is asked what to do and there is no bill
+/** Spare parts by what they are for: the bodywork, and what breaks under it (MECH). Dents need none. */
+export type Spares = {body: number; mech: number};
+export const sparesText = (k: Spares) => `${k.body} bodywork, ${k.mech} mechanical`;
 /** What a hard blow breaks under the bodywork: how hard it has to be, and what is lost to it, as DAMAGE_PACE. */
 export const MECH: Record<string, {n: string; from: number; pace: number}> = {
-  steering: {n: 'Steering', from: 0.5, pace: 0.03},
-  suspension: {n: 'Suspension', from: 0.6, pace: 0.035}
+  steering: {n: 'Steering', from: 0.2, pace: 0.06},
+  suspension: {n: 'Suspension', from: 0.3, pace: 0.07}
 };
 /** Seconds in the pits to change it: 3 to 4 minutes. */
 export const mechTime = (bad: number) => 120 + 120 * bad;

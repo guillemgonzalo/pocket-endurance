@@ -182,7 +182,7 @@ export function skipWeekend(toRace: boolean) {
 /** Is session i on, or already over? Its work, or the preset once qualifying is on, can no longer change. */
 export const begun = (i: number) => wkNow() >= hour(SESSIONS[i].from);
 /** The race as it will start: its grid is the qualifying result. */
-export const gridNow = () => newRace(entry(), TEAMS, kitObj().rep, G.wk!.seed);
+export const gridNow = () => newRace(entry(), TEAMS, kitObj().spares, G.wk!.seed);
 
 /** A travel incident on the radio: a = risk (half the time `late` hours late), b = safe (pay `cost`, or `wait` hours). */
 type Incident = {title: string; text: string; a: string; late: number; b: string; cost: number; wait?: number};
@@ -303,7 +303,7 @@ export const makeCars = () => gridOf(entry(), TEAMS);
 export function startRace() {
   const w = G.wk;
   setR(
-    Object.assign(w ? gridNow() : newRace(entry(), TEAMS, kitObj().rep, Math.random() * 4294967296), {
+    Object.assign(w ? gridNow() : newRace(entry(), TEAMS, kitObj().spares, Math.random() * 4294967296), {
       startMs: w ? w.at + (w.start - w.from) / MULT() : Date.now() + ((FORM + GRID_WAIT) * 1000) / MULT(),
       clock: w?.start,
       log: []
