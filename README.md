@@ -43,7 +43,7 @@ scripts/sim.ts            balance simulator (Monte Carlo), run by Node with the 
 scripts/data.ts           real world data download and preparation (sharp)
 tests/smoke.mjs           game smoke test in Chromium (Playwright)
 .github/workflows/ci.yml  CI: Prettier, tsc, simulator and smoke test
-.githooks/                pre-commit (Prettier + tsc) and pre-push (simulator + smoke test)
+.githooks/                pre-commit (Prettier + tsc) and pre-push (simulator + smoke test of what has changed)
 data/raw/                 downloaded data (not committed)
 docs/                     data sources and notes
 ```
@@ -65,7 +65,10 @@ git config core.hooksPath .githooks   # once: checks before every commit and pus
 | --- | --- |
 | `npm run format:check` | Code format (Prettier; `npm run format` fixes it) |
 | `npm run check` | Code types (TypeScript, `tsc`) |
-| `npm run smoke` | Builds, then the game loads and goes through globe, race and every camera without JS errors or missing files; screenshots in `test-results/`. On Mac it uses the GPU (≈ 20 s); without a GPU, the CPU (≈ 2 min) |
+| `npm run smoke` | Builds, then the game loads and goes through globe, race and every camera without JS errors or missing files; screenshots in `test-results/`. On Mac it uses the GPU (≈ 75 s); without a GPU, the CPU (slower) |
+| `npm run smoke -- --changed` | The same, only the parts that the files changed since `main` can break (`AREAS` in `tests/smoke.mjs`); all of them for a file that is not listed there |
+
+CI runs everything on each pull request, and does not repeat it on `main` when the content is exactly what passed there.
 
 Branches: `main` is always playable. Each change goes on its own branch (`feat/…`, `fix/…`) and lands through a pull request (rebase only) once CI passes. Every change the player notices goes at the top of `web/public/updates.json` (the smoke test checks the format).
 

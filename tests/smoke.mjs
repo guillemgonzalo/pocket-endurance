@@ -1,16 +1,18 @@
 // Game smoke test in headless Chromium: it loads and doesn't crash.
 //
-//     npm run smoke [-- screenshots_dir]
+//     npm run smoke [-- screenshots_dir] [--changed]
 //
 // Serves the build (dist/, npm run build) on a free port, opens the game, goes through globe, race and every camera view, and fails
 // (exit 1) on JavaScript errors, local files that don't load, black screens or a malformed web/public/updates.json.
 // Leaves screenshots in the folder (test-results/ by default).
+// --changed: only the parts that what has changed since main can break (AREAS); CI always runs them all on a pull request.
+import {execSync} from 'node:child_process';
 import {readFileSync, mkdirSync} from 'node:fs';
 import {setPriority} from 'node:os';
 import {chromium} from 'playwright';
 import {preview} from 'vite';
 
-const OUT = process.argv[2] || 'test-results';
+const [OUT = 'test-results'] = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const MAC = process.platform === 'darwin';
 const SAVE = {
   money: 150000,
@@ -19,6 +21,42 @@ const SAVE = {
   team: 'Smoke Racing',
   boss: 'Test Driver'
 };
+/* What each file can break, for --changed. A file that is not here can break anything: every part runs. */
+const DRIVING =
+    'weekend slipsGreen slipsYellow finish solid mishaps litter touches pile queue calm seen still dash cameras sound',
+  AREAS = [
+    [/^(docs\/|scripts\/|\.github\/|\.githooks\/|[^/]*\.md$|web\/public\/updates\.json$)/, ''],
+    [/^web\/(src|public)\/sound(\/|\.ts)/, 'sound dash'],
+    [/^web\/src\/dash\.ts$/, 'dash sound'],
+    [/^web\/src\/(drive|dust|sparks|springs)\.ts$/, DRIVING],
+    [/^web\/src\/damage\.ts$/, DRIVING + ' menu'],
+    [/^web\/src\/pitcrew\.ts$/, 'weekend finish menu sound still'],
+    [/^web\/src\/(routemap|site|paint)\.ts$/, 'globe city cameras weekend']
+  ],
+  ALWAYS = ['newGame', 'stale']; // the game starts, and updates itself
+/** The parts to run after these changes, or null = all of them. */
+function partsFor(files) {
+  const parts = new Set(ALWAYS);
+  for (const f of files) {
+    const area = AREAS.find(([where]) => where.test(f));
+    if (!area) return null;
+    for (const p of area[1].split(' ').filter(Boolean)) parts.add(p);
+  }
+  return parts;
+}
+/** Files changed since this branch left main, those not committed yet included. */
+function changed() {
+  try {
+    const git = c => execSync('git ' + c, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).split('\n');
+    const base = git('merge-base origin/main HEAD')[0];
+    return [...git('diff --name-only --no-renames ' + base), ...git('ls-files --others --exclude-standard')].filter(
+      Boolean
+    );
+  } catch {
+    return ['?']; // no git, no main: everything
+  }
+}
+const ONLY = process.argv.includes('--changed') ? partsFor(changed()) : null;
 const errs = [];
 const AT_ONCE = 6; // parts at a time: one for each fast core of the Mac that runs this
 setPriority(19); // it is also in use, and the browser below inherits it: whatever is on screen goes first
@@ -1997,7 +2035,7 @@ const inRace = (test, arg) => async pg => {
 
 try {
   // each on its own page, AT_ONCE at a time
-  const parts = Object.entries({
+  const every = {
       dash,
       newGame,
       stale,
@@ -2022,7 +2060,8 @@ try {
       heads,
       still,
       sound
-    }),
+    },
+    parts = Object.entries(every).filter(([name]) => !ONLY || ONLY.has(name)),
     run = async ([name, part]) => {
       const t = Date.now();
       try {
@@ -2034,6 +2073,9 @@ try {
       }
       console.log(`${name} ${((Date.now() - t) / 1000).toFixed(1)} s`);
     };
+  for (const name of AREAS.flatMap(([, l]) => l.split(' ')).concat(ALWAYS))
+    if (name && !every[name]) errs.push(`AREAS names a part that does not exist: ${name}`);
+  if (ONLY) console.log(`${parts.length} of ${Object.keys(every).length} parts, by what has changed`);
   await Promise.all(
     Array.from({length: AT_ONCE}, async () => {
       while (parts.length) await run(parts.shift());

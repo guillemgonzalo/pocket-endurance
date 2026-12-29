@@ -1,5 +1,5 @@
 #!/bin/sh
-# Before pushing: the game starts without crashing and the simulator runs, at once.
+# Before pushing: the parts of the smoke test that the changes can break and the simulator, at once. CI runs them all.
 npm run -s sim -- --runs 5 > /dev/null & sim=$!
-npm run -s smoke; smoke=$?
+npm run -s smoke -- --changed; smoke=$?
 wait $sim && exit $smoke
