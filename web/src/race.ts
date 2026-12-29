@@ -241,6 +241,8 @@ function note(R: Race, H: Host, s: string) {
 }
 const WARN = 600; // the radar sees the rain 10 minutes ahead
 
+/** A qualifying lap against the best of the race: little fuel, new tyres and nobody in the way. */
+const QUALI_LAP = 0.99;
 /** Qualifying: one lap each with the fastest driver and tyre of the car; it sets the grid inside each class. */
 function qualify(cars: Car[], entry: Entry, r: Rnd) {
   const slots = cars.map(c => c.dist); // the classes start in order, each with its own block of the grid
@@ -254,6 +256,7 @@ function qualify(cars: Car[], entry: Entry, r: Rnd) {
         PRESETS[c.preset].pace *
         chassisOf(c).pace *
         c.prep.pace *
+        QUALI_LAP *
         (1 + c.q + gauss(r) * 0.002);
     c.ql = c.me && entry.noQuali ? 0 : lap;
   }

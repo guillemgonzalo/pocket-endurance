@@ -322,9 +322,24 @@ export function startRace() {
 }
 export const raining = (t: number) => rainAt(R, t);
 export const cautionAt = (t: number) => yellowAt(R, t);
-/** The flags in words: the whole track, and whether our class may stop; or the sectors with a local yellow. */
+/** The classes that may stop now under a full course yellow, and those that may not yet. */
+const pitsFor = () =>
+  [true, false].map(open =>
+    Object.keys(CLASSES)
+      .filter(cls => pitsOpen(R, {cls} as Car) === open)
+      .join(' & ')
+  );
+/** While the pits are open for some classes only: which ones. */
+export function pitsText() {
+  const [open, closed] = pitsFor();
+  return open && closed ? `Pits closed for ${closed}, open for ${open}` : '';
+}
+/** The flags in words: the whole track, and whether the pits are open; or the sectors with a local yellow. */
 export function flagText() {
-  if (yellowAt(R, R.t)) return `Full course yellow · pits ${pitsOpen(R, R.me) ? 'open' : 'closed'}`;
+  if (yellowAt(R, R.t)) {
+    const [open, closed] = pitsFor();
+    return 'Full course yellow' + (!closed ? ' · pits open' : !open ? ' · pits closed' : '');
+  }
   const at = [...new Set(yellowSpots().map(l => Math.floor(l.at * 3) + 1))].sort();
   return at.length ? `Yellow in sector ${at.join(' and ')}` : 'Green';
 }

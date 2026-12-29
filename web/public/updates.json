@@ -1,4 +1,6 @@
 [
+  {"v": "2026-12-29.15", "changes": ["Qualifying laps are about a second faster: the pole is now quicker than the best laps of the race"]},
+  {"v": "2026-12-29.14", "changes": ["Under a full course yellow, the notice at the top says which classes may pit and which may not yet"]},
   {"v": "2026-12-29.13", "changes": ["No more boost in overtakes: cars near their top speed gain it little by little, a bit more in a slipstream", "Cars side by side in a corner leave each other room"]},
   {"v": "2026-12-29.12", "changes": ["The Cavallo C6 GT has a new engine sound: deeper, with the growl of its two banks"]},
   {"v": "2026-12-29.11", "changes": ["Cars coming out of the pits under a yellow flag no longer run into the one ahead"]},
