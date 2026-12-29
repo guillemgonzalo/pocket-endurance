@@ -51,7 +51,16 @@ export function kerbRoom(kerbs: number[][], free: number[], n: number) {
   return room;
 }
 /** What a driver knows of its kind of car: the racing line (place, curvature and units per lap share, by point). */
-export type Way = {lat: number[]; k: number[]; v: number[]; mu: number; down: number};
+export type Way = {
+  lat: number[];
+  k: number[];
+  v: number[];
+  mu: number;
+  down: number;
+  power: number; // W/kg
+  drag: number; // 1/m
+  time: number; // seconds of a lap at these speeds
+};
 export type Body = {
   a: number; // float track point
   lat: number;
@@ -105,7 +114,11 @@ const CAR = 4, // units between the middles of two cars nose to tail (a car is �
   ROOM = 90, // from how far the queue moves over for a car waved past it
   JUNK = 1.3, // from the middle of a car to that of a part it goes round
   THICK = 0.5, // from the middle line of a tyre wall, where the free room ends, to its face
-  G = 9.81 / 1.607,
+  M = 1.607, // metres in a unit
+  SPARE = 1.15, // power a driver has in hand over what the racing line takes
+  TOW = 0.4, // share of the drag a car saves right behind another
+  BEND = 0.6, // units more between two cars side by side in a corner, at most
+  G = 9.81 / M,
   SCRUB = 9, // units/s² that a car sliding out of control loses, ≈ 1.5 g: less than on the brakes
   BUMP = 1.2, // units/s two cars come together at in an accident, to be a hit and not just leaning
   RUB = 4, // and in normal running, where drivers hold the car
@@ -320,6 +333,9 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
       want += Math.sign(ahead) * 1.1;
     if (d.place != null) want = d.place;
     if (oops?.place != null) want = oops.place;
+    // side by side in a corner the cars stand at an angle to each other: more room between them
+    const apart =
+      SIDE + Math.min(BEND, 25 * Math.max(Math.abs(at(way.k, b.a)), Math.abs(at(way.k, b.a + (b.v * 0.5) / step))));
     // on the asphalt here and in a moment: the edges move in and out
     const room = (x: number) => [0, 0.25, 0.5].reduce((y, s) => road.within(b.a + (b.v * s) / step, y, d.kerbs), x);
     // that side of a slower car has asphalt for both all the way past it
@@ -371,14 +387,15 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
           [want, drift],
           ...junk.flatMap(j => j.ways.map(y => [y, flow])),
           ...by
-            .flatMap(({o}) => [-SIDE, SIDE].map(x => [o.b.lat + x, slide(o)]))
+            .flatMap(({o}) => [-apart, -SIDE, SIDE, apart].map(x => [o.b.lat + x, slide(o)]))
             .filter(([x]) => Math.abs(room(x) - x) < 0.01)
         ].filter(([x]) => clear(x)),
         cost = ([x]: number[]) => {
           // changing sides behind a car is cheap, through one that is alongside it cannot be done
           const cross = by.some(({o, gap}) => Math.abs(gap) < CAR && (o.b.lat - b.lat) * (o.b.lat - x) < 0);
           const shut = by.some(({o, gap}) => gap >= CAR && laps(d, o) && !fits(o, Math.sign(x - o.b.lat)));
-          return Math.abs(x - want) * 0.6 + Math.abs(x - b.lat) + (cross ? 50 : 0) + (shut ? 8 : 0);
+          const close = by.some(({o}) => Math.abs(x - o.b.lat) < apart - 0.05);
+          return Math.abs(x - want) * 0.6 + Math.abs(x - b.lat) + (cross ? 50 : 0) + (shut ? 8 : 0) + (close ? 3 : 0);
         };
       [want, drift] = spots.length ? spots.reduce((m, x) => (cost(x) < cost(m) ? x : m)) : [room(b.lat), 0];
     }
@@ -393,19 +410,25 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
       if (calm) continue;
       for (const {o, gap} of near)
         if (Math.abs(gap) < CAR && Math.abs(o.b.lat - b.lat) > SIDE / 2) {
-          const y = x + Math.sign(o.b.lat - b.lat) * SIDE;
+          const y = x + Math.sign(o.b.lat - b.lat) * apart;
           want += road.within(p, y, d.kerbs) - y;
         }
     }
     // speed: the line's at this point, a bit more or less to be where the engine wants it, never into the car ahead
     // slower inside the line, where the corner is tighter
+    const tow = calm
+      ? 0
+      : near.reduce(
+          (m, {o, gap}) => (gap >= LONG && Math.abs(o.b.lat - b.lat) < 1 ? Math.max(m, 1 - gap / (b.v * 0.9)) : m),
+          0
+        );
     const inside = Math.max(0, at(way.k, b.a + (b.v * 0.4) / step) * b.off);
     const chased =
         !calm && near.some(({o, gap}) => gap < 0 && gap > -HOLD && laps(o, d) && Math.abs(o.b.lat - b.lat) < SIDE),
       least = pace * (chased ? CHASED : YIELD);
     let v =
       pace *
-      (1 + clamp(lag * 0.3, chased ? CHASED - 1 : -0.35, lag > 3 ? 0.12 : 0.07)) *
+      (1 + clamp(lag * 0.3, chased ? CHASED - 1 : -0.35, (lag > 3 ? 0.07 : 0.05) + 0.05 * tow)) *
       (1 - Math.min(0.15, inside * 0.8));
     if (oops) v = Math.min(v, oops.v);
     for (const {o, gap, wish} of near) {
@@ -446,19 +469,33 @@ function tick(all: Driver[], road: Road, t: number, dt: number) {
     }
     // side by side and too close: quick hands
     const tight = near.some(({o, gap}) => Math.abs(gap) < CAR + 1 && Math.abs(o.b.lat - b.lat) < SIDE);
-    return {want, v, line, slip: drift - swing, w: tight ? 4 : calm ? 1 : 1.9};
+    return {want, v, line, slip: drift - swing, w: tight ? 4 : calm ? 1 : 1.9, tow};
   });
   all.forEach((d, i) => {
     const {b, way} = d,
-      {want, v, line, slip, w} = plans[i],
+      {want, v, line, slip, w, tow = 0} = plans[i],
       hold = 1 - road.loose(b.a, b.lat, b.h + b.yaw),
-      grip = (way.mu + way.down * (b.v * 1.607) ** 2) * G * 1.25 * hold,
+      grip = (way.mu + way.down * (b.v * M) ** 2) * G * 1.25 * hold,
       // with wheels on the grass it lifts: no faster than what grip is left lets it turn with the track, here and ahead
       bends = hold < 1 ? Math.max(0.01, ...[0, 6, 12].map(j => Math.abs(bendAt(road, b.a + j)))) : 0,
       top = hold < 1 ? Math.min(v, Math.sqrt((0.7 * grip) / bends)) : v;
     // brakes and engine
     const wild = isOff(b) || b.slip?.kind === 'dead';
-    b.v = Math.max(0, b.v + clamp((top - b.v) * 6, -Math.min(grip, wild ? SCRUB : 22), 9 * hold) * dt);
+    // what the engine has left at this speed once the air has taken its part, less of it behind another car; the one
+    // about to run into another has to hit it as hard as the race has decided
+    const fast = Math.max(5, b.v * M),
+      push =
+        ((way.power * SPARE * Math.max(1, b.rate * way.time) ** 3) / fast - way.drag * (1 - TOW * tow) * fast ** 2) / M;
+    b.v = Math.max(
+      0,
+      b.v +
+        clamp(
+          (top - b.v) * 6,
+          -Math.min(grip, wild ? SCRUB : 22),
+          (d.ram ? 9 : Math.max(0, Math.min(9, push))) * hold
+        ) *
+          dt
+    );
     if (b.slide) {
       b.lat += b.slide * dt;
       b.off += b.slide * dt;

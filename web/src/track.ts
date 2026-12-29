@@ -55,7 +55,7 @@ const within = (i: number, lat: number, kerbs: boolean) =>
 type Line = {lat: number[]; arc: number[]} & Way;
 const STEP = PTS.reduce((l, p, i) => l + Math.hypot(PTS[(i + 1) % N].x - p.x, PTS[(i + 1) % N].z - p.z), 0) / N, // units between points
   // tyre grip and downforce (scripts/line.ts tunes them)
-  FEEL = {GTP: [1.4, 0.0021], LMP2: [1.35, 0.002], GT3: [1.32, 0.0009]};
+  FEEL = {GTP: [1.4, 0.0021, 400, 0.0007], LMP2: [1.35, 0.002, 370, 0.0007], GT3: [1.32, 0.0009, 262, 0.0006]};
 const LINES = Object.fromEntries(
   Object.entries(LINE_DATA).map(([k, {lat, v}]) => {
     const arc = [0],
@@ -78,7 +78,7 @@ const LINES = Object.fromEntries(
         )
       );
     }
-    const [mu, down] = FEEL[k as keyof typeof FEEL],
+    const [mu, down, power, drag] = FEEL[k as keyof typeof FEEL],
       way: Way = {
         lat,
         k: dir.map(
@@ -86,7 +86,10 @@ const LINES = Object.fromEntries(
         ),
         v: seg.map((d, i) => (d * arc[N]) / (arc[i + 1] - arc[i])),
         mu,
-        down
+        down,
+        power,
+        drag,
+        time: 2 * arc[N] * 1.607
       };
     return [k, {...way, arc: arc.map(t => t / arc[N])}];
   })
