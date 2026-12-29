@@ -215,6 +215,22 @@ export function bakeWalls(lines: number[][]) {
   wallMap.value = t;
 }
 
+/** Units from (x, z) to the first wall going the way of the unit vector (u, v), or Infinity if there is none within max. */
+export function wallAhead(x: number, z: number, u: number, v: number, max: number) {
+  const d = wallMap.value?.image.data,
+    n = 2 * SIZE,
+    px = (2 * HALF) / n;
+  for (let t = 0; d && t < max;) {
+    const i = Math.floor((x + u * t + HALF) / px),
+      j = Math.floor((z + v * t + HALF) / px);
+    if (i < 0 || j < 0 || i >= n || j >= n) break;
+    const free = (d[j * n + i] / 255) * CLEAR;
+    if (free < px) return t;
+    t += Math.max(px / 2, free - px / 2);
+  }
+  return Infinity;
+}
+
 /** Draws the map, once all the lamps are up. Red: the low ones; green: the masts; blue: the height of the ground. */
 export function bakeLamps(groundY: (x: number, z: number) => number) {
   const d = new Uint8Array(SIZE * SIZE * 4),

@@ -1842,7 +1842,7 @@ function debris() {
 /** Sound: silent until the player touches the page; then the closest cars, no more than eight, each in the gear for its speed,
     none from far up, and nothing at all once it is off. */
 async function sounds() {
-  const {G, R, cars, soundNow, SND, renderAll} = window.PE,
+  const {G, R, cam, cars, soundNow, SND, renderAll} = window.PE,
     wait = ms => new Promise(ok => setTimeout(ok, ms)),
     until = async f => {
       for (let i = 0; i < 150 && !f(); i++) await wait(100);
@@ -1861,11 +1861,30 @@ async function sounds() {
   if (now.length > 8) bad.push(`${now.length} cars heard at once`);
   if (!now.some(c => c.num === R.me.num)) bad.push('your own car is not heard from behind it');
   if (now.some(c => c.speed > 60 && c.gear < 4)) bad.push(`wrong gear: ${JSON.stringify(now)}`);
+  // each car is heard from the side it is on, its engine from the end with the exhaust, and the walls beside it answer
+  const e = cam.matrixWorldInverse.elements;
+  for (const {num, side} of now) {
+    const {x, y, z} = cars.find(o => o.c.num === num).g.position,
+      right = e[0] * x + e[4] * y + e[8] * z + e[12];
+    if (Math.abs(side) > 0.4 && side * right < 0) bad.push(`#${num} heard from the wrong side`);
+  }
+  const mine = cars.find(o => o.c === R.me).g,
+    from = mine.position.clone();
+  await wait(300);
+  const went = mine.position.clone().sub(from);
+  if (went.x * Math.cos(mine.rotation.y) - went.z * Math.sin(mine.rotation.y) < 0)
+    bad.push('exhaust at the front of the car');
+  let most = 0;
+  await until(() => (most = Math.max(most, ...soundNow().cars.map(c => c.room))) > 0.3);
+  if (most <= 0.3) bad.push('no wall answers the engines');
   G.cam = 'aerial';
   renderAll();
   if (!(await until(() => !soundNow().cars.length))) bad.push('cars heard from high above the circuit');
   G.menu = 'options';
   renderAll();
+  const all = document.querySelector('[data-vol="master"]');
+  Object.assign(all, {value: 0}).dispatchEvent(new Event('input'));
+  if (!(await until(() => soundNow().level < 0.01))) bad.push('the master volume does nothing');
   document.querySelector('#mSound').click();
   if (SND.on || !(await until(() => soundNow().state === 'suspended'))) bad.push('the sound does not go off');
   return bad;
