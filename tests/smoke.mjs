@@ -592,6 +592,69 @@ function stops() {
   };
 }
 
+/** Nobody is left standing in the pit lane, in the way of all the others: neither a car that comes late to its stall, fast
+    to make up for it, nor one that the engine holds back (a contact) when it has just left. */
+function laneClear() {
+  const {cars, R, placeCars, VIS} = window.PE,
+    kept = cars.map(({c}) => ({...c})),
+    {t, caut, sc} = R,
+    dt = 1 / 30,
+    bad = [];
+  for (const how of ['late', 'hit']) {
+    R.t = 2000;
+    R.caut = [];
+    R.sc = null;
+    VIS.clear();
+    cars.forEach(({c}) =>
+      Object.assign(c, {pit: 0, stop: null, in: false, dnf: true, crash: null, hold: 0, stopped: -1e9})
+    );
+    const {c} = cars[30];
+    Object.assign(c, {in: true, dnf: false, dist: 0.93, wave: false, touch: null});
+    let stall = 0, // where it stands, units along the lane
+      still = 0, // seconds stopped anywhere else
+      worst = 0,
+      state = 0,
+      done = false;
+    for (let s = 0; s < 150 && !done; s += dt) {
+      R.t += dt;
+      if (state !== 1 && !(state === 2 && c.hold > 0)) c.dist += dt / 115;
+      else if (state === 2) c.hold = Math.max(0, c.hold - dt);
+      if (!state && c.dist >= 1) {
+        state = 1;
+        c.laps++;
+        Object.assign(c, {dist: 0, in: false, out: c.laps, pit: 60});
+        c.stop = {fuel: 40, tyres: 0, driver: 0, repair: 0, t: 60};
+      } else if (state === 1 && (c.pit -= dt) <= 0) {
+        c.pit = 0;
+        state = 2;
+        if (how === 'hit') c.hold = 15;
+      }
+      placeCars(dt);
+      const v = VIS.get(c);
+      if (!v?.lane) {
+        done = state === 2;
+        continue;
+      }
+      // held up on the way in, for as long as a full pit lane may take
+      if (how === 'late' && v.u > 150 && still < 14) {
+        v.du = 0;
+        still += dt;
+        continue;
+      }
+      if (v.ready) stall = v.u;
+      if (v.du < 0.3 && !v.ready) worst = Math.max(worst, (v.stood = (v.stood ?? 0) + dt));
+      else v.stood = 0;
+    }
+    if (!stall) bad.push(`a car that is ${how} misses its stall`);
+    if (worst > 1) bad.push(`a car that is ${how} stands ${worst.toFixed(0)} s in the middle of the pit lane`);
+    if (!done) bad.push(`a car that is ${how} does not leave the pits`);
+  }
+  cars.forEach(({c}, i) => Object.assign(c, kept[i]));
+  Object.assign(R, {t, caut, sc});
+  VIS.clear();
+  return bad;
+}
+
 // via JS: without a GPU each frame takes ~1 s and Playwright's click times out
 const click = (pg, sel) => pg.evaluate(s => document.querySelector(s).click(), sel);
 
@@ -979,6 +1042,7 @@ async function weekend(pg) {
   for (const e of await pg.evaluate(lapOf)) errs.push(`cars: ${e}`);
   for (const e of await pg.evaluate(yellow)) errs.push(`cars: ${e}`);
   for (const e of (await pg.evaluate(stops)).errs) errs.push(`pit stops: ${e}`);
+  for (const e of await pg.evaluate(laneClear)) errs.push(`pit lane: ${e}`);
 }
 /** The asphalt of the track and the pit lane gets dark in the rain and dries again; the rubber is on the racing line. */
 function surface() {
