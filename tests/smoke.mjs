@@ -1220,7 +1220,7 @@ function walls() {
 /** What the engine says goes wrong is seen: spins go all the way round, crashes end against the wall and throw bits off,
     and a car that retires stands off the track until the safety car leaves, then is in its garage. */
 function crashes() {
-  const {cars, R, placeCars, VIS, cam, pits} = window.PE,
+  const {cars, R, placeCars, VIS, cam, pits, chassisOf, partsOf, spread} = window.PE,
     base = {GTP: 108.5, LMP2: 111.5, 'GTD PRO': 122, GTD: 122},
     dt = 1 / 60,
     n = TERRAIN.loop.length / 2,
@@ -1259,11 +1259,9 @@ function crashes() {
         Object.assign(c, {dnf: true, stopped: R.t});
         R.caut = [[R.t, R.t + 90]];
       } else if (i % 5 === 1 && !seen.has(o) && !R.caut.length) {
-        Object.assign(c, {
-          hold: 14,
-          crash: i % 10 === 1,
-          damage: i % 10 === 1 ? [0.3, 0.6, 0.95][((i - 1) / 10) % 3] : 0
-        });
+        const damage = i % 10 === 1 ? [0.3, 0.6, 0.95][((i - 1) / 10) % 3] : 0,
+          parts = damage ? spread(partsOf(chassisOf(c).file), -2.1, 0.6, damage) : {};
+        Object.assign(c, {hold: 14, crash: !!damage, damage, parts, struck: damage ? [-2.1, 0.6, damage] : null});
         seen.set(o, {crash: c.crash, turned: 0, hit: false, kind: ''});
       }
     });
@@ -1298,7 +1296,7 @@ function crashes() {
       ok = n && (c.damage < 0.5 ? !n[0] && !n[1] : c.damage < 0.75 ? !n[0] && n[1] : n[0]);
     if (!ok)
       bad.push(`a crash of ${c.damage} leaves ${n ? `${n[0]} parts off and ${n[1]} hanging` : 'no damage to see'}`);
-    Object.assign(c, {damage: 0, crash: false, blows: []});
+    Object.assign(c, {damage: 0, crash: false, blows: [], parts: {}, struck: null});
   }
   placeCars(dt);
   if ([...seen].some(([{w}, m]) => m.crash && w.m.userData.hurt)) bad.push('a repaired car still looks damaged');
@@ -1338,7 +1336,7 @@ function contacts() {
   Object.assign(R, {t: 1000, caut: [], sc: null});
   cars.forEach(({c}, i) => {
     Object.assign(c, {pit: 0, hold: 0, stop: null, in: false, dnf: false, wave: false, dist: (i * 0.618) % 1});
-    Object.assign(c, {damage: 0, crash: false, touch: null, blows: []});
+    Object.assign(c, {damage: 0, crash: false, touch: null, blows: [], parts: {}});
   });
   // the last ones, all of one class, two by two: they touch after the line, where the engine decides it
   for (let i = cars.length - 12; i < cars.length; i += 2) {
@@ -1392,7 +1390,7 @@ function pileup() {
       cars.forEach(({c}) => {
         const k = group.findIndex(o => o.c === c);
         Object.assign(c, {pit: 0, hold: 0, stop: null, in: false, dnf: false, wave: false, slow: 0, laps: 9});
-        Object.assign(c, {damage: 0, crash: false, touch: null, blows: []});
+        Object.assign(c, {damage: 0, crash: false, touch: null, blows: [], parts: {}});
         if (k < 0) Object.assign(c, {dnf: true, stopped: 0}); // in their garages: only these six are needed
         c.dist = 0.95 - Math.max(0, k) * 0.0045;
       });
@@ -1549,84 +1547,86 @@ function stopMenu() {
 /** What the car shows is what the menu says: the parts that are bent, hang or are gone are those with damage, and no other. */
 function sameDamage() {
   const {cars, R, MODEL, chassisOf, partsOf, spread, placeCars, VIS} = window.PE,
-    me = cars.find(o => o.c.me),
-    {c} = me,
-    file = chassisOf(c).file,
     bad = [];
   Object.assign(R, {t: 1000, caut: [], local: []});
-  // hours of knocks in traffic leave dents you can see, up to a limit, and none where the menu says nothing
-  const knocks = [-2.1, -1.4, 0, 1.4, 1.8, 2.2].flatMap(x => [
-    [x, 0.9, 1.5, 2],
-    [x, -0.9, 1.5, 2]
-  ]);
-  for (const [parts, most] of [
-    [{}, 0.001],
-    [Object.fromEntries(partsOf(file).map(p => [p, 0.3])), 0.27]
-  ]) {
-    Object.assign(c, {parts, blows: knocks, damage: 0, mech: {}, crash: false, touch: null, hold: 0, pit: 0});
-    VIS.delete(c);
-    placeCars(1 / 60);
-    const [a, b] = [me.w.m, MODEL[file]].map(
-      m => m.children.find(o => o.name === 'body').geometry.attributes.position.array
-    );
-    let deep = a.length === b.length ? 0 : 9; // 9 = parts hang or are gone
-    for (let i = 0; i < a.length; i++) deep = Math.max(deep, Math.abs(a[i] - b[i]));
-    if (deep > most) bad.push(`knocks in traffic bend the car ${deep.toFixed(2)} m`);
-    if (most > 0.1 && deep < 0.1) bad.push('knocks in traffic leave no dent');
-  }
-  // a broken suspension leans its wheel, and only that one; changed, it stands straight
-  for (const mech of [{suspension: {bad: 1, wheel: 2}}, {}]) {
-    Object.assign(c, {mech, crash: false, touch: null, hold: 0, pit: 0});
-    VIS.delete(c);
-    placeCars(1 / 60);
-    placeCars(1 / 60);
-    const lean = me.w.m.children
-      .filter(o => o.name.startsWith('wheel_') && Math.abs(o.rotation.x) > 0.1)
-      .map(o => o.name);
-    if (lean.join() !== (mech.suspension ? 'wheel_rl' : '')) bad.push(`wheels that lean: ${lean.join() || 'none'}`);
-  }
-  for (const [x, z, hard] of [
-    [-2.1, 0.6, 0.4],
-    [2.1, -0.6, 0.4],
-    [-2.1, -0.6, 0.95],
-    [2.1, 0.6, 0.95]
-  ]) {
-    const parts = spread(partsOf(file), x, z, hard),
-      // a touch at the other end, which only scratches
-      blows = [
-        [x, z, hard, 0],
-        [-x, z, 0.5, 2]
-      ];
-    Object.assign(c, {parts, blows, damage: hard, crash: false, touch: null, hold: 0, pit: 0});
-    VIS.delete(c);
-    placeCars(1 / 60);
-    const {gone, hang} = me.w.m.userData.hurt,
-      what = `hit ${hard} at ${x}`,
-      list = f =>
-        Object.keys(parts)
-          .filter(p => f(parts[p]))
+  for (const car of [cars.find(o => o.c.me), cars.find(o => !o.c.me && o.c.cls === 'GTP')]) {
+    const {c} = car,
+      file = chassisOf(c).file;
+    // hours of knocks in traffic leave dents you can see, up to a limit, and none where the menu says nothing
+    const knocks = [-2.1, -1.4, 0, 1.4, 1.8, 2.2].flatMap(x => [
+      [x, 0.9, 1.5, 2],
+      [x, -0.9, 1.5, 2]
+    ]);
+    for (const [parts, most] of [
+      [{}, 0.001],
+      [Object.fromEntries(partsOf(file).map(p => [p, 0.3])), 0.27]
+    ]) {
+      Object.assign(c, {parts, blows: knocks, damage: 0, mech: {}, crash: false, touch: null, hold: 0, pit: 0});
+      VIS.delete(c);
+      placeCars(1 / 60);
+      const [a, b] = [car.w.m, MODEL[file]].map(
+        m => m.children.find(o => o.name === 'body').geometry.attributes.position.array
+      );
+      let deep = a.length === b.length ? 0 : 9; // 9 = parts hang or are gone
+      for (let i = 0; i < a.length; i++) deep = Math.max(deep, Math.abs(a[i] - b[i]));
+      if (deep > most) bad.push(`#${c.num} ${c.cls}: knocks in traffic bend the car ${deep.toFixed(2)} m`);
+      if (most > 0.1 && deep < 0.1) bad.push(`#${c.num} ${c.cls}: knocks in traffic leave no dent`);
+    }
+    // a broken suspension leans its wheel, and only that one; changed, it stands straight
+    for (const mech of [{suspension: {bad: 1, wheel: 2}}, {}]) {
+      Object.assign(c, {mech, crash: false, touch: null, hold: 0, pit: 0});
+      VIS.delete(c);
+      placeCars(1 / 60);
+      placeCars(1 / 60);
+      const lean = car.w.m.children
+        .filter(o => o.name.startsWith('wheel_') && Math.abs(o.rotation.x) > 0.1)
+        .map(o => o.name);
+      if (lean.join() !== (mech.suspension ? 'wheel_rl' : ''))
+        bad.push(`#${c.num} ${c.cls}: wheels that lean: ${lean.join() || 'none'}`);
+    }
+    for (const [x, z, hard] of [
+      [-2.1, 0.6, 0.4],
+      [2.1, -0.6, 0.4],
+      [-2.1, -0.6, 0.95],
+      [2.1, 0.6, 0.95]
+    ]) {
+      const parts = spread(partsOf(file), x, z, hard),
+        // a touch at the other end, which only scratches
+        blows = [
+          [x, z, hard, 0],
+          [-x, z, 0.5, 2]
+        ];
+      Object.assign(c, {parts, blows, damage: hard, crash: false, touch: null, hold: 0, pit: 0});
+      VIS.delete(c);
+      placeCars(1 / 60);
+      const {gone, hang} = car.w.m.userData.hurt,
+        what = `hit ${hard} at ${x}`,
+        list = f =>
+          Object.keys(parts)
+            .filter(p => f(parts[p]))
+            .sort()
+            .join();
+      if ([...gone].sort().join() !== list(v => v >= 0.75))
+        bad.push(`#${c.num} ${c.cls}: ${what}: gone ${[...gone]}, not ${list(v => v >= 0.75)}`);
+      if (
+        hang
+          .map(h => h.name)
           .sort()
-          .join();
-    if ([...gone].sort().join() !== list(v => v >= 0.75))
-      bad.push(`${what}: gone ${[...gone]}, not ${list(v => v >= 0.75)}`);
-    if (
-      hang
-        .map(h => h.name)
-        .sort()
-        .join() !== list(v => v >= 0.5 && v < 0.75)
-    )
-      bad.push(`${what}: other parts hang`);
-    if (gone.size || hang.length) continue;
-    for (const name of ['body', 'dark', 'glass']) {
-      const mesh = me.w.m.children.find(o => o.name === name),
-        whole = MODEL[file].children.find(o => o.name === name);
-      if (!mesh || !whole) continue;
-      const [a, b] = [mesh, whole].map(m => m.geometry.attributes.position.array);
-      for (const [p, [from, count]] of Object.entries(whole.userData.parts ?? {})) {
-        let most = 0;
-        for (let i = 3 * from; i < 3 * (from + count); i++) most = Math.max(most, Math.abs(a[i] - b[i]));
-        if (p !== 'shell' && !parts[p] && most > 0.001)
-          bad.push(`${what}: ${p} is bent ${most.toFixed(2)} m with no damage`);
+          .join() !== list(v => v >= 0.5 && v < 0.75)
+      )
+        bad.push(`#${c.num} ${c.cls}: ${what}: other parts hang`);
+      if (gone.size || hang.length) continue;
+      for (const name of ['body', 'dark', 'glass']) {
+        const mesh = car.w.m.children.find(o => o.name === name),
+          whole = MODEL[file].children.find(o => o.name === name);
+        if (!mesh || !whole) continue;
+        const [a, b] = [mesh, whole].map(m => m.geometry.attributes.position.array);
+        for (const [p, [from, count]] of Object.entries(whole.userData.parts ?? {})) {
+          let most = 0;
+          for (let i = 3 * from; i < 3 * (from + count); i++) most = Math.max(most, Math.abs(a[i] - b[i]));
+          if (p !== 'shell' && !parts[p] && most > 0.001)
+            bad.push(`#${c.num} ${c.cls}: ${what}: ${p} is bent ${most.toFixed(2)} m with no damage`);
+        }
       }
     }
   }
