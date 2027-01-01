@@ -155,7 +155,7 @@ export function makeCars(entry: Entry, teams: string[], r: Rnd = Math.random) {
         wets: false,
         holdWets: -1,
         damage: 0, // how bad, 0..1
-        parts: {} as Record<string, number>, // and part by part (PART in rules.ts), only the player's car
+        parts: {} as Record<string, number>, // and part by part (PART in rules.ts)
         mech: {} as Record<string, {bad: number; wheel: number}>, // what is broken under it (MECH), how bad and at which wheel (fl, fr, rl, rr)
         air: '' as '' | 'tow' | 'dirty', // what the car ahead does to it now
         tow: 0, // share of this lap in a tow, and in dirty air
@@ -216,8 +216,9 @@ export type Race = {
   local: Local[]; // yellow flags at one place of the track
   sc?: number; // where the safety car is, in laps
   asked: {tyres?: boolean}; // alerts already given this stint
-  scuffs?: boolean; // the knocks of the drawing count as dents
-  byPart?: boolean; // the damage of the player's car is kept part by part
+  allParts?: boolean; // the damage of every car is kept part by part, with the knocks of the drawing
+  byPart?: boolean; // in old races, that of the player's car
+  scuffs?: boolean; // and its knocks
   kit: Spares; // spare parts left: a part that hangs, is gone or is broken takes one, a dent none
   plan?: Record<number, Order>; // the player's orders by stop number (0 = the first)
   box?: Order; // pit at the end of this lap, with these orders over the plan's
@@ -292,8 +293,7 @@ export function newRace(entry: Entry, teams: string[], kit: Spares, seed: number
     local: [],
     asked: {},
     kit,
-    byPart: true,
-    scuffs: true,
+    allParts: true,
     done: false
   });
 }
@@ -345,20 +345,21 @@ export function revive(R: Race) {
     if (typeof c.damage !== 'number') c.damage = c.damage ? 0.57 : 0;
     if (!c.parts && c.me) (R as any).kit *= 2; // it used to count whole repairs
     c.parts ??= {};
-    if (c.me && !R.byPart && c.damage) {
+    const known = R.allParts || (c.me && R.byPart);
+    if (!known && c.damage) {
       // the damage goes where the car shows it
-      if (!c.blows?.some(b => !b[3])) (c.blows ??= []).push([...hitAt(c), c.damage, 0]);
+      if (!c.blows?.some(b => !b[3])) (c.blows ??= []).push([...(c.struck?.slice(0, 2) ?? hitAt(c)), c.damage, 0]);
       c.parts = {};
       for (const [x, z, hard, kind] of c.blows) if (!kind) hurtParts(c, x, z, hard);
     }
     // the knocks it had when they only scratched
-    if (c.me && !R.scuffs)
+    if (!R.allParts && !(c.me && R.scuffs))
       for (const [x, z, hard, kind] of c.blows ?? []) if (kind === 2) scuff(c, x, z, Math.min(0.6, hard));
     c.bold ??= (c.num * 0.37) % 1;
   }
   // the spares used to fit any part
   if (typeof R.kit === 'number') R.kit = {body: R.kit, mech: R.kit};
-  R.byPart = R.scuffs = true;
+  R.allParts = true;
 }
 /** Hours the class rules ask of the Bronze drivers, and how long they have driven (null: no such rule here). */
 export const BRONZE_MIN = 3 * 3600;
@@ -458,7 +459,6 @@ function mend(R: Race, c: Car, {names, damage}: Fix) {
     left = c.damage - damage;
   c.crash = false;
   c.mech = Object.fromEntries(Object.entries(c.mech).filter(([p]) => !names.includes(p)));
-  if (!c.me) return damage ? void Object.assign(c, {damage: 0, blows: []}) : undefined;
   c.damage = left < 1e-6 ? 0 : left;
   c.parts = Object.fromEntries(Object.entries(c.parts).filter(([p]) => !names.includes(p)));
   // the marks go with the last part that has them
@@ -485,6 +485,11 @@ export function toFix(R: Race, c: Car, o: Order = {}, least = 0, t = R.t): Fix {
       .filter(p => c.parts[p] >= least && wanted(p))
       .filter(p => c.parts[p] < HANGS || spares.body-- > 0);
     damage = names.length ? (c.damage * names.reduce((s, p) => s + c.parts[p], 0)) / all : 0;
+  } else if (damage || !c.damage) {
+    // a rival has all of its bodywork done or none
+    names = Object.keys(c.parts)
+      .sort((a, b) => c.parts[b] - c.parts[a])
+      .filter(p => damage || c.parts[p] >= least);
   }
   if (damage && !pays(DAMAGE_PACE * damage, repairTime(damage))) [names, damage] = [[], 0];
   return {
@@ -853,13 +858,13 @@ function hitAt(c: Car): [number, number] {
     side = luck(1) < 0.5 ? 0.6 : -0.6;
   return [luck(2) < 0.7 ? -2.1 : 2.1, side];
 }
-/** A blow to the player's car, part by part. */
+/** A blow to a car, part by part. */
 function hurtParts(c: Car, x: number, z: number, hard: number) {
   for (const [p, v] of Object.entries(spread(partsOf(chassisOf(c).file), x, z, hard)))
     c.parts[p] = Math.min(1, Math.round(((c.parts[p] ?? 0) + v ** BRITTLE) * 100) / 100);
 }
 const SCUFF = 0.3; // the most the knocks of the drawing dent a part
-/** A knock seen on the track that the race knows nothing of: it dents the player's car, but costs no pace, so a race
+/** A knock seen on the track that the race knows nothing of: it dents the car, but costs no pace, so a race
     goes the same watched or not. Any stop puts it right in no time. */
 export function scuff(c: Car, x: number, z: number, hard: number) {
   for (const [p, v] of Object.entries(spread(partsOf(chassisOf(c).file), x, z, hard))) {
@@ -886,8 +891,8 @@ function damageEvt(R: Race, c: Car, H: Host, why: string, hard: number) {
     if (x < 0 && hard >= MECH.steering.from) snap('steering', hard, wheel);
     if (hard >= MECH.suspension.from) snap('suspension', hard, wheel);
   } else snap('suspension', 0.6, 2 + (c.num % 2));
-  if (!c.me) return;
   if (hard) hurtParts(c, c.struck![0], c.struck![1], hard);
+  if (!c.me) return;
   if (had < LIGHT && c.damage >= LIGHT) R.hits++;
   else if (!hard) R.hits++;
   R.marks.push([R.t, why]);

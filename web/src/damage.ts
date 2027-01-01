@@ -13,45 +13,24 @@ type Parts = Record<string, Part>;
 type Hanging = {name: string; group: THREE.Group; axis: THREE.Vector3; far: THREE.Vector3; angle: number};
 export type Hurt = {key: string; gone: Set<string>; hang: Hanging[]};
 
-// how much each part takes (HANGS in rules.ts is the bumper's) before it hangs (half as much again and it comes off), and how far it swings, radians
-const HOLD: Record<string, [number, number]> = {
-    mirror: [0.3, 1.3],
-    bumper: [0.5, 0.17],
-    nose: [0.5, 0.07],
-    tail: [0.5, 0.07],
-    wing: [0.75, 0.3],
-    fender: [0.65, 0.3],
-    hood: [0.85, 0.35],
-    cover: [1.1, 0.25],
-    door: [0.5, 0.5],
-    pod: [0.5, 0.2]
+// how far each part swings when it hangs, radians
+const WIDE: Record<string, number> = {
+    mirror: 1.3,
+    bumper: 0.17,
+    nose: 0.07,
+    tail: 0.07,
+    wing: 0.3,
+    fender: 0.3,
+    hood: 0.35,
+    cover: 0.25,
+    door: 0.5,
+    pod: 0.2
   },
   MESHES = ['body', 'dark', 'glass', 'light', 'taillight'],
-  kindOf = (part: string) => HOLD[part.split('_')[0]] ?? [9, 0],
   clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x)),
   dice = (x: number, y: number, z: number) =>
     Math.abs(Math.sin(Math.round(x * 50) * 12.99 + Math.round(y * 50) * 78.23 + Math.round(z * 50) * 37.7) * 43758.5) %
     1;
-
-/** What the blows leave of each part: how much of what it can take, 1 = it hangs, 1.5 = it is off. */
-export function wear(parts: Parts, blows: Blow[]) {
-  return Object.fromEntries(
-    Object.entries(parts).map(([name, {box}]) => {
-      const [lo, hi] = box,
-        hold = kindOf(name)[0];
-      let soft = 0;
-      const sum = blows.reduce((s, [x, z, hard, kind]) => {
-        if (kind === 1) return s + (name === (z > 0 ? 'mirror_l' : 'mirror_r') ? hard * 0.55 : 0);
-        const far = Math.hypot(x - clamp(x, lo[0], hi[0]), z - clamp(z, lo[2], hi[2]));
-        const got = hard * Math.max(0, 1 - far / 0.6);
-        if (kind === 2) soft += got * 0.3;
-        return kind === 2 ? s : s + got;
-      }, 0);
-      // touches between cars cost no time: on their own they never tear anything off
-      return [name, sum / hold + Math.min(0.4, soft / hold) * (sum ? 0 : 1)];
-    })
-  );
-}
 
 const MOST = 16; // blows a car's paint can show
 /** The same paint with dark streaks only where each blow landed, worked out pixel by pixel: a big triangle or a whole
@@ -172,31 +151,24 @@ export function hurt(
   model: THREE.Object3D,
   blows: Blow[],
   paint: THREE.Material,
-  known?: Record<string, number> // what the engine says of each part, 0..1: over what the blows would do
+  known: Record<string, number> // what the engine says of each part, 0..1
 ) {
   const was = m.userData.hurt as Hurt | undefined,
-    any = blows.length || Object.keys(known ?? {}).length,
-    key = any ? JSON.stringify([blows, known ?? 0]) : '[]';
+    any = blows.length || Object.keys(known).length,
+    key = any ? JSON.stringify([blows, known]) : '[]';
   if ((was?.key ?? '[]') === key) return [];
   const parts = (model.userData.parts ?? {}) as Parts,
     // the shell between the parts bends only next to one that is damaged, or whole parts would look loose
-    dents = blows.filter(
-      ([x, z]) =>
-        !known ||
-        Object.keys(known).some(p => {
-          const [lo, hi] = parts[p]?.box ?? [];
-          return lo && Math.hypot(x - clamp(x, lo[0], hi[0]), z - clamp(z, lo[2], hi[2])) < 0.7;
-        })
-    ),
-    state = Object.fromEntries(
-      Object.entries(wear(parts, blows)).map(([p, w]) => {
-        const v = known?.[p] ?? 0; // it hangs from HANGS and comes off from COMES_OFF
-        return [p, p === 'shell' || !known ? w : v < HANGS ? v / HANGS : 1 + (0.5 * (v - HANGS)) / (COMES_OFF - HANGS)];
+    dents = blows.filter(([x, z]) =>
+      Object.keys(known).some(p => {
+        const [lo, hi] = parts[p]?.box ?? [];
+        return lo && Math.hypot(x - clamp(x, lo[0], hi[0]), z - clamp(z, lo[2], hi[2])) < 0.7;
       })
     ),
-    gone = new Set(Object.keys(state).filter(p => state[p] >= 1.5)),
-    hang: Hanging[] = Object.keys(state)
-      .filter(p => state[p] >= 1 && !gone.has(p))
+    cut = Object.keys(parts).filter(p => p !== 'shell'),
+    gone = new Set(cut.filter(p => known[p] >= COMES_OFF)),
+    hang: Hanging[] = cut
+      .filter(p => known[p] >= HANGS && !gone.has(p))
       .map(name => {
         const {pivot, axis, box} = parts[name],
           group = new THREE.Group();
@@ -232,7 +204,7 @@ export function hurt(
     mesh.geometry = whole.geometry;
     if (!any) continue;
     const runs = (whole.userData.parts ?? {}) as Record<string, number[]>,
-      fine = known ? Object.keys(runs).filter(p => p !== 'shell' && !known[p]) : [],
+      fine = Object.keys(runs).filter(p => p !== 'shell' && !known[p]),
       g = batter(
         whole.geometry,
         dents,
@@ -273,7 +245,7 @@ export function hurt(
 /** Loose parts swing with the speed (m/s) and the bumps, t = seconds. */
 export function swing({hang}: Hurt, speed: number, t: number, dt: number) {
   for (const h of hang) {
-    const [, wide] = kindOf(h.name),
+    const wide = WIDE[h.name.split('_')[0]],
       air = Math.min(1, speed / 50),
       up = h.name === 'hood' || h.name === 'cover' || h.name.startsWith('door'), // the air opens these, the rest just hang
       to = wide * (up ? 0.15 + 0.85 * air : 1) * (1 + air * (0.18 * Math.sin(t * 17) + 0.12 * Math.sin(t * 29)));

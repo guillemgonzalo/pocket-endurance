@@ -2077,7 +2077,7 @@ function damage(g: THREE.Group, c: Car, m: THREE.Object3D, v: Seen | undefined, 
       const same = v.knocked && R!.t - v.knocked.t < 1 ? v.knocked.hard : 0;
       if (hard > same) {
         blow([...at, hard - same, 2]);
-        if (c.me) scuff(c, at[0], at[1], hard - same);
+        scuff(c, at[0], at[1], hard - same);
       }
       v.knocked = {t: R!.t, hard: Math.max(hard, same)};
       if (near)
@@ -2157,9 +2157,9 @@ function damage(g: THREE.Group, c: Car, m: THREE.Object3D, v: Seen | undefined, 
     !v.lane &&
     (s ? s.stage === 'soon' || (s.kind === 'crash' && s.hit == null) : c.hold > 0 || (hit && !hit.seen));
   if (!yet) m.userData.bent = c.mech;
-  if (c.me && yet) return;
-  const fresh = !v || v.was < 0;
-  for (const {group, high, at} of hurt(m, MODEL[chassisOf(c).file], now, bodyOf(c), c.me ? c.parts : undefined)) {
+  const fresh = !v || v.was < 0,
+    off = yet ? [] : hurt(m, MODEL[chassisOf(c).file], now, bodyOf(c), c.parts);
+  for (const {group, high, at} of off) {
     if (fresh || !near) continue;
     const o = new THREE.Group();
     o.add(group);

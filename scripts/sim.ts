@@ -29,6 +29,7 @@ import {
   prepOf,
   prizeFor,
   repairBill,
+  repairTime,
   tyresOf,
   type Skills,
   type Spares,
@@ -390,12 +391,25 @@ function checkRepairs() {
     if (!c.touch) continue;
     seen++;
     if (!c.damage || !o.damage) throw new Error(`Contact: a car comes out of it untouched (seed ${seed})`);
+    if ([c, o].some(x => !Object.keys(x.parts).length)) throw new Error(`Contact: no part is damaged (seed ${seed})`);
+  }
+  // a rival has all its bodywork done in the time of the whole damage, or none when it does not pay; its knocks cost nothing
+  for (const [what, t, damage, want, sec] of [
+    ['all', 3600, 0.6, 'hood,fender_fl', repairTime(0.6)],
+    ['near the flag', RACE - 600, 0.6, '', 0],
+    ['knocks', 3600, 0, 'hood,fender_fl', 0]
+  ] as const) {
+    const R = start({body: 0, mech: 0}),
+      c = R.cars.find(x => !x.me && x.cls === 'GTD')!;
+    Object.assign(c, {parts: {fender_fl: 0.2, hood: 0.3}, damage});
+    const got = toFix(R, c, {}, 0, t);
+    if (got.names.join() !== want || got.sec !== sec)
+      throw new Error(`Repairs, a rival, ${what}: ${JSON.stringify(got)}`);
   }
   const old = start(FULL);
   (old as any).kit = 2; // whole repairs, two parts each
   for (const c of old.cars) delete (c as Partial<Car>).parts;
-  delete old.byPart;
-  delete old.scuffs;
+  delete old.allParts;
   Object.assign(old.me, {
     damage: 0.8,
     blows: [
@@ -403,15 +417,17 @@ function checkRepairs() {
       [-2.1, 0, 0.3, 2]
     ]
   }); // hit from behind, and a touch
+  const foe = old.cars.find(c => !c.me)!;
+  Object.assign(foe, {damage: 0.8, struck: [-2.1, 0.6, 0.8]});
   revive(old);
+  if (!Object.keys(foe.parts).length) throw new Error('Repairs: an old race, a rival');
   if (old.kit.body !== 4 || old.kit.mech !== 4 || old.me.parts.bumper_r !== 0.92 || old.me.parts.bumper_f !== 0.15)
     throw new Error('Repairs: an old race');
   // up to v0.2.0-alpha.13 the damage was yes or no
   const older = start(FULL);
   (older as any).kit = 2;
   for (const c of older.cars) Object.assign(c, {damage: !!c.me, parts: undefined, blows: undefined, mech: undefined});
-  delete older.byPart;
-  delete older.scuffs;
+  delete older.allParts;
   revive(older);
   if (older.me.damage !== 0.57 || older.cars.some(c => !c.me && c.damage !== 0) || !Object.keys(older.me.parts).length)
     throw new Error(`Repairs: a race of alpha.13: ${JSON.stringify([older.me.damage, older.me.parts])}`);
