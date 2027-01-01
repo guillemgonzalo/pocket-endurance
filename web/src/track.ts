@@ -1946,7 +1946,7 @@ function pitClock(c: Car, i: number, v: Seen) {
     out = (fOut - f) * v.lap;
   // a mistake on the lap of a stop is lost in the stall: the clock stands still for both, first the stop
   const more = c.stop && c.laps === c.out ? c.hold : 0;
-  if (!(c.pit > 0) && more) return {e: 1e9, r: out + more, tIn: 0, tOut: 0};
+  if (!(c.pit > 0) && more && f < fOut) return {e: 1e9, r: out + more, tIn: 0, tOut: 0};
   if (c.pit > 0) {
     const t = (c.stop?.t ?? c.pit) + more,
       left = c.pit + more,
@@ -2334,7 +2334,8 @@ function putCars(dt: number) {
       l = lane(i, v.lap, lineOf(c.cls));
     // it turns in where it really is, not where the timetable has it
     const past = wrap(v.a - ENDS.in.a, N) * STEP;
-    if (t && !v.lane && (fresh || past >= 0 || past < -400)) {
+    const comes = c.in || c.pit > 0; // not one on its way out
+    if (t && !v.lane && (fresh || (comes && (past >= 0 || past < -400)))) {
       const u = !fresh && past >= 0 && past < 30 ? past : l.at(t.e, t.r);
       // no place yet when the page opens in the middle of a stop
       Object.assign(v, {lane: true, u, du: u < 30 ? v.v : 0, from: fresh ? ENDS.in.lat : v.lat, ease: [0, 0, 0]});
@@ -2345,8 +2346,12 @@ function putCars(dt: number) {
       }
     }
     // held up by others on the way out, it still drives to the end of the lane
-    if ((t && v.lane) || (v.lane && v.u < PLEN - 0.2 && PLEN - v.u < 250)) {
-      pits.push({c: car, g, v, box: l.box, to: t ? l.at(t.e, t.r) : PLEN});
+    if (v.lane && (v.u < PLEN - 0.2 ? t || PLEN - v.u < 250 : t && comes)) {
+      let to = t ? l.at(t.e, t.r) : PLEN;
+      // the engine held it back once it was on its way out (a contact): it drives on, standing there it would be in the
+      // way of all the others, and loses the time on the track
+      if (!(c.pit > 0) && v.u > l.box + 1 && to < v.u - 1) to = Math.min(PLEN, v.u + LANE_V * 0.6);
+      pits.push({c: car, g, v, box: l.box, to});
       return;
     }
     let f = form ? c.dist - 1 + Math.max(0, 1 + R.t / FORM) : c.dist; // formation lap: a lap behind the grid slot
@@ -2448,13 +2453,15 @@ function putCars(dt: number) {
     const {c, g, v, box, to} = p,
       far = to - v.u,
       mine = inStall(v, box);
-    if (Math.abs(far) > 250) v.u = to; // a skip
+    if (Math.abs(far) > 250 || (to <= box && v.u > box + 1)) v.u = to; // a skip, or past its stall (Time ×60)
     // the timetable's speed, or a bit over the lane's to make up for a wait
     let want = Math.max(
       0,
       Math.min(far / Math.max(dt, 1e-3), Math.max(far * 1.5, v.u < 30 || v.u > PLEN - 60 ? 60 : LANE_V))
     );
     if (to < PLEN && far < LANE_V * 0.4) want = Math.min(want, Math.max(0.3, far * 4));
+    // however late it is, it can still stop in its stall: past it, it would stand in the way
+    if (to <= box && v.u < box) want = Math.min(want, Math.max(0.3, Math.sqrt(40 * (box - v.u))));
     for (const o of pits) {
       if (o === p) continue;
       const gap = o.v.u - v.u,
